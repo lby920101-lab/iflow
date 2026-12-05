@@ -195,3 +195,21 @@ docs/adr/         决策记录
 - 插件 `apply` 里启动的服务/runner 是异步就绪的；`DispatchRunner` 发现项目/工人后每 idle 工人一条长轮询，等待中的工人不占 claim 连接（reconcile 会停 poller，唤醒后重启）。
 - `worker_wait` 的 output schema 不能用 `type: ['string','null']`（DSH `assertSupportedJsonSchema` 只接受单 type），未指定超时返回空字符串。
 - 租约在 `waiting` 时由 runner 先 settle done 再上报 waiting；因此「等待不占名额」成立（验收 7），但长 turn 的租约心跳仍未实现（见 P2 遗留）。
+
+## 10. P2 T2.9 端到端实测（2026-12-05）
+
+> 环境：DSH 0.2.1-rc.2 · 独立 `$DSH_HOME` + `$IFLOW_HOME` · 真实 `@iflow/plugin`（服务/runner/tools 全自动）· `deepseek-account/deepseek-flash`。项目 `maxConcurrentWorkers=3`；3 个长任务 + 第 4 个短任务 + 1 个 HR 工人。
+
+| 验收点 | 结果 | 实测 |
+|---|---|---|
+| 1 并发上限/排队 | PASS | 3 个长任务同时持有租约（`maxActive=3`）；第 4 个请求 `status=queued` 且 `activeLeaseCount=3`；一个长任务完成后第 4 个被 lease 并执行 |
+| 3 交接缺字段 | PASS（单测） | `collaboration.test.ts`：缺 `decisions` 等字段 → 400 + 字段路径；未知工人/跨项目 404 |
+| 4 日志定位工具调用 | PASS | 真实 HR 会话日志摘要中定位到 `worker_interrupt` 的 arguments/result、`worker_restart` 的 result（isError=false）；分页 raw/导出 NDJSON 由 `session-log.test.ts` 覆盖 |
+| 6 同 dedupe_key 10 次 | PASS（单测） | `dispatch.test.ts`：10 次触发只 1 个 request，后 9 次 `deduped=true` |
+| 7 等待不占名额/信号唤醒 | PASS（真机） | §9 场景 B/C：waiting 时 `activeLeaseCount=0`；新 interactive 请求把 waiting→idle 并恢复执行 |
+| 2 硬重启/冷恢复 | PASS（真机） | HR 调 `worker_restart(mode=hard)` 成功后 worker_session 仍只有 1 条且 sessionId 不变；随后新 request 在同 session 完成（turn=2、events=30） |
+| 5 插件被杀/TTL 回收 | PASS（单测/集成） | `dispatch.test.ts` 覆盖 TTL 回收、启动对账、晚到 settle 不复活；未做真机 kill 插件进程 |
+| 8 waiting 超时 attention | PASS（单测） | `session.test.ts`：wait 30ms 后 `attention(timeout)`；未做真机等待超时走查 |
+| 9 乱序 status_version | PASS（单测） | `worker.test.ts` + `workers.test.ts`：stale 上报 409，状态不回退 |
+
+**结论**：P2 的调度闭环、并发/排队、等待释放、硬重启/冷恢复、日志索引均有可复核证据；验收 5/8 为单测/集成覆盖，未做真机故障注入，留 P7 混沌阶段补齐。临时目录已清理（失败诊断目录亦手动删除），日用 GUI 未参与。
