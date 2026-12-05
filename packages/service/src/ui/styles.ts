@@ -1,8 +1,9 @@
 /**
- * 工作台样式（P5 T5.7 从 ui.ts 拆出；P11 现代化重做）。
+ * 工作台样式（P5 T5.7 从 ui.ts 拆出；P11 现代化重做；P11+ 主题切换）。
  *
  * 约束：无外部资源、无构建链；只依赖系统字体与 CSS 变量。
- * 明暗两套 token 跟随 `prefers-color-scheme`，组件只引用变量。
+ * 两套 token：浅色在 `:root`，深色有「系统偏好」与「手动 data-theme="dark"」两个来源。
+ * CSS 没有 mixin，所以两处深色 token 必须逐条保持一致（改一处请同步另一处）。
  */
 export const STYLES = `
   :root {
@@ -28,8 +29,10 @@ export const STYLES = `
     --radius: 14px;
     --space: 16px;
   }
+  /* 跟随系统（未手动选择，或选择「跟随系统」）。 */
   @media (prefers-color-scheme: dark) {
-    :root {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
       --bg: #0f1115;
       --sidebar: #12141a;
       --surface: #171a21;
@@ -48,6 +51,28 @@ export const STYLES = `
       --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 16px 40px rgba(0, 0, 0, .35);
     }
   }
+  /* 手动深色：与上面的系统深色 token 保持一致。 */
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0f1115;
+    --sidebar: #12141a;
+    --surface: #171a21;
+    --surface-2: #1d212a;
+    --fg: #e8eaf0;
+    --muted: #98a2b3;
+    --line: rgba(255, 255, 255, .07);
+    --line-strong: rgba(255, 255, 255, .14);
+    --accent: #7c9cff;
+    --accent-soft: rgba(124, 156, 255, .14);
+    --accent-border: rgba(124, 156, 255, .35);
+    --accent-ring: rgba(124, 156, 255, .25);
+    --ok: #4ade80;
+    --bad: #f87171;
+    --bubble: #1d212a;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 16px 40px rgba(0, 0, 0, .35);
+  }
+  /* 手动浅色：系统是深色时也强制浅色（含 select/滚动条等原生控件）。 */
+  :root[data-theme="light"] { color-scheme: light; }
   * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
   html, body { height: 100%; }
   body {
@@ -107,6 +132,20 @@ export const STYLES = `
   .navlink:hover { background: var(--surface-2); border-color: var(--line); }
   .top-hint { font-size: 12px; color: var(--muted); }
   .spacer { flex: 1; }
+
+  /* 主题切换：三态分段控件（跟随系统 / 浅色 / 深色），状态由 aria-pressed 表达。 */
+  .theme-switch {
+    display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+    border: 1px solid var(--line); border-radius: 999px;
+    background: var(--surface); flex: none;
+  }
+  .theme-switch button {
+    border: 0; background: transparent; color: var(--muted);
+    font-size: 12px; line-height: 1.4; padding: 4px 10px; border-radius: 999px;
+    transition: background .15s ease, color .15s ease;
+  }
+  .theme-switch button:hover { color: var(--fg); background: var(--surface-2); }
+  .theme-switch button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 
   #view { width: 100%; max-width: 1080px; margin: 0 auto; padding: 24px 24px 64px; }
 

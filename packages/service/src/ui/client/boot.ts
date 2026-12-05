@@ -47,10 +47,12 @@ export const CLIENT_BOOT = `
     state.locale = event.target.value;
     try { localStorage.setItem('iflow.locale', state.locale); } catch (e) { /* ignore */ }
     applyLabels();
+    syncThemeUI();
     route();
   });
   window.addEventListener('hashchange', route);
   applyLabels();
+  initTheme();
   loadProjects();
   setHealth();
   route();

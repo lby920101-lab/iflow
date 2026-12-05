@@ -20,7 +20,8 @@ export const CLIENT_CORE = `
       confirmInterrupt: '确认中止该工人？当前 turn 会被中断，工人进入 paused。',
       confirmRestart: '确认重启该工人？', budgetPrompt: '输入总额度（分，留空=不限）', audit: '审计流水',
       restartService: '重启服务', restarting: '正在重启…',
-      restartHint: '服务会在原地重启；页面每 3 秒探测一次，恢复后自动刷新。数据存在本地库，不会丢。'
+      restartHint: '服务会在原地重启；页面每 3 秒探测一次，恢复后自动刷新。数据存在本地库，不会丢。',
+      theme: '主题', themeSystem: '跟随系统', themeLight: '浅色', themeDark: '深色'
     },
     en: {
       title: 'iflow workbench', projects: 'Projects', status: 'Status', newProject: 'New project', slug: 'Slug',
@@ -36,7 +37,8 @@ export const CLIENT_CORE = `
       confirmInterrupt: 'Interrupt this worker? The current turn is cancelled and the worker becomes paused.',
       confirmRestart: 'Restart this worker?', budgetPrompt: 'Total budget in cents (blank = unlimited)', audit: 'Audit',
       restartService: 'Restart service', restarting: 'Restarting…',
-      restartHint: 'The service restarts in place. The page probes every 3 seconds and reloads when it is back. Local data is kept.'
+      restartHint: 'The service restarts in place. The page probes every 3 seconds and reloads when it is back. Local data is kept.',
+      theme: 'Theme', themeSystem: 'System', themeLight: 'Light', themeDark: 'Dark'
     }
   };
   var state = { locale: 'zh-CN', projects: [], current: null, eventsAbort: null, channelPoll: null, channelMessages: [], channelHasOlder: false, channelLastSeq: 0, adminPoll: null, queuePoll: null, restartPoll: null };

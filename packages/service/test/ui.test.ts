@@ -1,17 +1,79 @@
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { CLIENT_MARKDOWN } from '../src/ui/client/markdown.js';
+import { CLIENT_THEME } from '../src/ui/client/theme.js';
 import { renderWorkbench } from '../src/ui/index.js';
 import { renderMarkdown } from '@iflow/shared';
 
 const model = { version: '0.1.0', port: 5000, pid: 42, schemaVersion: 2, home: 'C:/tmp/iflow' };
 
+interface FakeElement {
+  attrs: Record<string, string>;
+  textContent: string;
+  getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): void;
+  addEventListener(type: string, listener: () => void): void;
+  press(): void;
+}
+
+function fakeElement(initial: Record<string, string> = {}): FakeElement {
+  const attrs: Record<string, string> = { ...initial };
+  const listeners: Array<() => void> = [];
+  return {
+    attrs,
+    textContent: '',
+    getAttribute: (name) => (name in attrs ? attrs[name] : null),
+    setAttribute: (name, value) => {
+      attrs[name] = value;
+    },
+    addEventListener: (type, listener) => {
+      if (type === 'click') listeners.push(listener);
+    },
+    press: () => {
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+/** 在 vm 里跑主题模块：返回可断言的假 DOM 与存储。 */
+function bootTheme(options: { stored?: string; prefersDark?: boolean } = {}) {
+  const storage = new Map<string, string>();
+  if (options.stored !== undefined) storage.set('iflow.theme', options.stored);
+  const root = fakeElement();
+  const meta = fakeElement({ content: '' });
+  const group = fakeElement();
+  const system = fakeElement({ 'data-theme-value': 'system' });
+  const light = fakeElement({ 'data-theme-value': 'light' });
+  const dark = fakeElement({ 'data-theme-value': 'dark' });
+  const buttons = [system, light, dark];
+  const context = vm.createContext({
+    document: {
+      documentElement: root,
+      getElementById: (id: string) => (id === 'theme-color' ? meta : id === 'theme-switch' ? group : null),
+      querySelectorAll: () => buttons,
+    },
+    window: {
+      matchMedia: () => ({ matches: options.prefersDark === true, addEventListener: () => undefined }),
+    },
+    localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        storage.set(key, value);
+      },
+    },
+    t: (key: string) => 'T:' + key,
+  }) as Record<string, unknown>;
+  new vm.Script(CLIENT_THEME).runInContext(context);
+  (context.initTheme as () => void)();
+  return { root, meta, group, buttons, storage };
+}
+
 describe('workbench SPA', () => {
-  it('emits a syntactically valid inline client script', () => {
+  it('emits syntactically valid inline client scripts', () => {
     const html = renderWorkbench(model);
-    const script = /<script>([\s\S]*?)<\/script>/u.exec(html)?.[1];
-    expect(script).toBeDefined();
-    expect(() => new vm.Script(String(script))).not.toThrow();
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gu)].map((match) => match[1]);
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const script of scripts) expect(() => new vm.Script(String(script))).not.toThrow();
   });
 
   it('ships both locales and the project/status routes', () => {
@@ -32,10 +94,87 @@ describe('workbench SPA', () => {
     expect(html).toContain('class="sidebar"');
     expect(html).toContain('class="brand"');
     expect(html).toContain('class="topbar"');
+    expect(html).toContain('<title>iflow 工作台</title>');
     expect(html).toContain('--surface');
-    expect(html).toContain('prefers-color-scheme: dark');
+    expect(html).toContain('@media (prefers-color-scheme: dark)');
+    expect(html).toContain(':root:not([data-theme="light"])');
     expect(html).toContain('.avatar');
     expect(html).toContain("'avatar'");
+  });
+
+  it('ships a tri-state theme switch in the topbar with system as the default', () => {
+    const html = renderWorkbench(model);
+    expect(html).toContain('class="theme-switch"');
+    expect(html).toContain('id="theme-switch"');
+    expect(html).toContain('role="group"');
+    expect(html).toContain('data-theme-value="system"');
+    expect(html).toContain('data-theme-value="light"');
+    expect(html).toContain('data-theme-value="dark"');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('跟随系统');
+    // 三态文案进 i18n，切 locale 时同步
+    expect(html).toContain("themeSystem: '跟随系统'");
+    expect(html).toContain("themeDark: 'Dark'");
+  });
+
+  it('keeps dark tokens for both the system preference and the manual override', () => {
+    const html = renderWorkbench(model);
+    expect(html).toContain(':root[data-theme="light"] { color-scheme: light; }');
+    expect(html).toContain(':root[data-theme="dark"] {');
+    // 系统媒体查询 + 手动深色两块 token 必须同时存在（CSS 无 mixin，故重复一份）
+    expect(html.match(/--bg: #0f1115/gu)?.length).toBe(2);
+    expect(html).toContain('.theme-switch button[aria-pressed="true"]');
+  });
+
+  it('applies the saved theme in <head> before the body paints (no flash)', () => {
+    const html = renderWorkbench(model);
+    const head = html.slice(0, html.indexOf('\n<body>'));
+    expect(head).toContain("localStorage.getItem('iflow.theme')");
+    expect(head).toContain("setAttribute('data-theme', mode)");
+    expect(head).toContain('matchMedia');
+    expect(head).toContain('id="theme-color"');
+  });
+
+  it('defaults to system, honours the stored mode, and persists clicks', () => {
+    const fresh = bootTheme();
+    expect(fresh.root.getAttribute('data-theme')).toBe('system');
+    expect(fresh.buttons[0].getAttribute('aria-pressed')).toBe('true');
+    expect(fresh.buttons[1].getAttribute('aria-pressed')).toBe('false');
+    expect(fresh.meta.getAttribute('content')).toBe('#f5f6f8');
+
+    const stored = bootTheme({ stored: 'dark' });
+    expect(stored.root.getAttribute('data-theme')).toBe('dark');
+    expect(stored.meta.getAttribute('content')).toBe('#0f1115');
+    expect(stored.buttons[2].getAttribute('aria-pressed')).toBe('true');
+    expect(stored.buttons[0].getAttribute('aria-pressed')).toBe('false');
+
+    // 非法存量值回落到 system
+    expect(bootTheme({ stored: 'neon' }).root.getAttribute('data-theme')).toBe('system');
+
+    // 点击立即生效并写入 localStorage
+    fresh.buttons[1].press();
+    expect(fresh.root.getAttribute('data-theme')).toBe('light');
+    expect(fresh.storage.get('iflow.theme')).toBe('light');
+    expect(fresh.buttons[1].getAttribute('aria-pressed')).toBe('true');
+    expect(fresh.buttons[0].getAttribute('aria-pressed')).toBe('false');
+    expect(fresh.meta.getAttribute('content')).toBe('#f5f6f8');
+
+    fresh.buttons[2].press();
+    expect(fresh.root.getAttribute('data-theme')).toBe('dark');
+    expect(fresh.storage.get('iflow.theme')).toBe('dark');
+    expect(fresh.meta.getAttribute('content')).toBe('#0f1115');
+
+    // 「跟随系统」也存下来，刷新后继续跟随
+    fresh.buttons[0].press();
+    expect(fresh.root.getAttribute('data-theme')).toBe('system');
+    expect(fresh.storage.get('iflow.theme')).toBe('system');
+  });
+
+  it('keeps system mode on the OS preference instead of freezing a colour', () => {
+    const darkOS = bootTheme({ prefersDark: true });
+    expect(darkOS.root.getAttribute('data-theme')).toBe('system');
+    expect(darkOS.meta.getAttribute('content')).toBe('#0f1115');
+    expect(bootTheme({ prefersDark: false }).meta.getAttribute('content')).toBe('#f5f6f8');
   });
 
   it('ships the channel list, message stream, members drawer, and archive/interrupt actions', () => {
