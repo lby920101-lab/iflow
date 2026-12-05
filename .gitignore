@@ -1,0 +1,20 @@
+# 依赖与构建产物
+node_modules/
+dist/
+.pnpm-store/
+coverage/
+*.tsbuildinfo
+
+# 本地数据与运行时文件（绝不入库）
+.iflow-data/
+runtime.json
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# 操作系统 / 编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
