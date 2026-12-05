@@ -33,7 +33,7 @@ P1 的项目隔离、事件流、插件生命周期可用；ADR-1 已确认会�
 
 - [x] T2.0 地基补强（**先于任何 worker 代码，必须带单测**）：`withTransaction`（`BEGIN IMMEDIATE`）、控制面 v3 `project.timezone`、`startService` 内 tick 宿主与关闭顺序（停 tick → 在途 claim 返回 503 → 关库）、`/dispatch/*` 独立限流、`host.ts` 增加 `agents` 结构性类型（`inject` 追加 `agents`）。
 - [x] T2.1 领域模型 + 5 态状态机（`idle/running/waiting/attention/paused` + `wait_reason` / `attention_reason`）+ 非法迁移拒绝 + `status_version` CAS（丢弃乱序上报）；单测覆盖全部边。
-- [ ] T2.2 会话管理器（宿主侧）：create/attach/steer/interrupt/dispose；错误与超时；状态同步到服务。
+- [x] T2.2 会话管理器（宿主侧）：create/attach/steer/interrupt/dispose；错误与超时；状态同步到服务。
 - [ ] T2.3 调度决策（服务）：`work_request` 入库/去重/排序/合并窗、闸门骨架、名额租约、TTL 回收、孤儿租约对账（启动扫描）、`claim`/`settle` 端点；基础设施见 T2.0。
 - [ ] T2.4 工具集与权限：工具可见性按工人策略裁剪；agent 权限位在工具层校验（能否创建工人、能否中断他人等）。**承接 P1 验收 2 的工具路径交叉访问测试**（项目 A 的工人工具不得读写项目 B）。
 - [ ] T2.5 会话日志：服务侧索引 `session_id → 日志路径/摘要`；SPA 分页/筛选/导出。
@@ -41,7 +41,7 @@ P1 的项目隔离、事件流、插件生命周期可用；ADR-1 已确认会�
 - [ ] T2.7 交接记录：schema + 校验 + 在频道/工人页可见。
 - [ ] T2.8 模板库：CRUD + 从模板创建工人（HR 场景），模板携带监听级别策略。
 - [ ] T2.9 端到端：建 3 工人并发跑 → 第 4 个排队 → 中断 → 重启 → 冷恢复，日志完整。
-- [ ] T2.10 承接 P0 遗留（ADR-1 §7）：`setup` 里挂 `agentPresets.mount` + 工具集/系统提示词；验证「resume 后重挂 preset」「长会话/压缩后 usage 仍完整」。
+- [x] T2.10 承接 P0 遗留（ADR-1 §7）：`setup` 里挂 `agentPresets.mount` + 工具集/系统提示词；验证「resume 后重挂 preset」「长会话/压缩后 usage 仍完整」。
 - [ ] T2.11 执行闭环（插件）：`claim`（长轮询，无活挂起 ≤25s；429 按退避处理）→ `agents.resume`（如需）→ `followup`（合并载荷）→ turn 结束 `settle`；失败分类（可重试 / 不可重试）与退避。
 - [ ] T2.12 触发入口：`POST /work` 统一入口（channel / board / schedule / api / manual 先留空实现），手动「运行一次」走同一路径。
 - [ ] T2.13 `worker.wait` 工具：登记等待原因（`worker_message / user_decision / external_signal / window`）与超时，turn 结束后生效；信号到达唤醒为新 request（interactive 优先）；超时 → `attention(timeout)`。
@@ -103,7 +103,7 @@ P1 的项目隔离、事件流、插件生命周期可用；ADR-1 已确认会�
 
 | 项 | 内容 |
 |---|---|
-| 实际工时 | 批次 1（T2.0 + T2.1）约 0.5 小时墙钟（AI 辅助）；全阶段尚未完成 |
-| 偏差 | ① tick 宿主已进 `startService` 并覆盖关闭顺序，但默认 tick 仍是空任务，调度器 tick 在 T2.3 接入；② `/dispatch/*` 独立限流桶已接线，claim/settle 端点未实现（T2.3），当前测试以未命中路由的 404 计数验证分桶；③ `host.ts` 的 agents 类型按 ADR-1 V3 形状最小化，preset/工具挂载的真实调用留 T2.2/T2.10 验证并回填 ADR；④ 关闭顺序额外修了 NDJSON 长连接会拖死 `close()` 的 P1 遗留问题（closing 时主动结束流）。 |
-| 遗留 | 批次 1 无已知缺陷；控制面升到 v3 后旧库自动回填 `timezone=Asia/Shanghai`。后续：T2.3 把 tick 从空任务换成调度器，并把 `/dispatch` 的 claim 长轮询挂到 `ServiceLifecycle.signal`；T2.2 用 `ctx.agents` 实测 preset/工具挂载。 |
-| 决策变更 | ① 契约未改：`project.timezone`、`/dispatch/*` 独立配额、claim 长轮询 ≤25s 已在 overall.md §3.3/§5，T2.0 按契约实现；② 新增实现约定：同状态上报视为幂等刷新（不涨 `status_version`），避免插件重复上报造成版本抖动；③ `withTransaction` 只接受同步回调（跨 `await` 持事务会让 BEGIN IMMEDIATE 失效），嵌套用 SAVEPOINT。 |
+| 实际工时 | 批次 1（T2.0 + T2.1）+ 批次 2（T2.2 + T2.10）约 1.5 小时墙钟（AI 辅助）；全阶段尚未完成 |
+| 偏差 | ① tick 宿主已进 `startService` 并覆盖关闭顺序，但默认 tick 仍是空任务，调度器 tick 在 T2.3 接入；② `/dispatch/*` 独立限流桶已接线，claim/settle 端点未实现（T2.3），当前测试以未命中路由的 404 计数验证分桶；③ 批次 2 额外落数据面 v3（`worker` / `worker_session`）与工人 CRUD/状态上报 HTTP，否则「状态同步到服务」无处落地；④ 关闭顺序额外修了 NDJSON 长连接会拖死 `close()` 的 P1 遗留问题（closing 时主动结束流）。 |
+| 遗留 | ① 批次 1 无已知缺陷；控制面升到 v3 后旧库自动回填 `timezone=Asia/Shanghai`；② T2.3 把 tick 从空任务换成调度器，并把 `/dispatch` 的 claim 长轮询挂到 `ServiceLifecycle.signal`；③ T2.10 的真机验证覆盖 create/attach + preset 重挂 + resume 后 usage（ADR-1 §8），**长会话/压缩后统计完整性仍未验证**，按 ADR-1 §7.4 留 P4 T4.1；④ 执行闭环（T2.11）不能在插件 `apply` 同步段建 agent（宿主 agent factory 晚注册），须由 tick/命令触发。 |
+| 决策变更 | ① 契约未改：`project.timezone`、`/dispatch/*` 独立配额、claim 长轮询 ≤25s 已在 overall.md §3.3/§5，T2.0 按契约实现；② 新增实现约定：同状态上报视为幂等刷新（不涨 `status_version`），避免插件重复上报造成版本抖动；③ `withTransaction` 只接受同步回调（跨 `await` 持事务会让 BEGIN IMMEDIATE 失效），嵌套用 SAVEPOINT；④ 工人 preset 只在 `setup` 里 mount，create/resume 共用同一 setup（ADR-1 §8）；⑤ 工人工具端点选择 `/v1/projects/{slug}/workers/...`，与 overall §3.5 `{slug}` 路径一致，未新增契约。 |

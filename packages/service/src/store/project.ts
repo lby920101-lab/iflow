@@ -3,7 +3,10 @@ import type { EventRecord } from '@iflow/shared';
 import { openSqlite } from './connection.js';
 import { runMigrations, type Migration } from './migrate.js';
 
-/** 数据面迁移：v1 = `_meta`，v2 = `event_log`（overall.md §5）。 */
+/**
+ * 数据面迁移：v1 = `_meta`，v2 = `event_log`，v3 = `worker` / `worker_session`
+ * （overall.md §5；P2 T2.2 起工人与会话落库）。
+ */
 const PROJECT_MIGRATIONS: Migration[] = [
   { version: 1, statements: [] },
   {
@@ -18,6 +21,46 @@ const PROJECT_MIGRATIONS: Migration[] = [
        )`,
       `CREATE INDEX IF NOT EXISTS idx_event_log_project_seq ON event_log (project_id, seq)`,
       `CREATE INDEX IF NOT EXISTS idx_event_log_type ON event_log (project_id, type)`,
+    ],
+  },
+  {
+    version: 3,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS worker (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         name TEXT NOT NULL,
+         kind TEXT NOT NULL DEFAULT 'normal',
+         persona TEXT,
+         preset_id TEXT,
+         model TEXT,
+         params_json TEXT NOT NULL DEFAULT '{}',
+         tools_json TEXT NOT NULL DEFAULT '{}',
+         listen_policy_json TEXT NOT NULL DEFAULT '{}',
+         status TEXT NOT NULL DEFAULT 'idle',
+         wait_reason TEXT,
+         wait_until TEXT,
+         attention_reason TEXT,
+         status_version INTEGER NOT NULL DEFAULT 1,
+         last_activity_at TEXT,
+         workspace_path TEXT NOT NULL,
+         account_id TEXT,
+         created_at TEXT NOT NULL
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_worker_project ON worker (project_id, created_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_worker_status ON worker (project_id, status)`,
+      `CREATE TABLE IF NOT EXISTS worker_session (
+         session_id TEXT PRIMARY KEY,
+         worker_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         cwd TEXT NOT NULL,
+         started_at TEXT NOT NULL,
+         ended_at TEXT,
+         exit_reason TEXT,
+         last_log_ref TEXT,
+         FOREIGN KEY (worker_id) REFERENCES worker (id)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_worker_session_worker ON worker_session (worker_id, started_at)`,
     ],
   },
 ];

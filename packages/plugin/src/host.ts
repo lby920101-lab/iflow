@@ -56,6 +56,20 @@ export interface HostAgentContext {
   get?(name: string): unknown;
 }
 
+/** 会话事件信封（`{type, seq, time, data}`，ADR-1 V4）。 */
+export interface HostSessionEvent {
+  type: string;
+  seq: number;
+  time?: number;
+  data?: Record<string, unknown>;
+}
+
+/** `agentCtx.get('agentPresets')` 的最小面；create 无 preset 参数，必须在 setup 里挂（ADR-1 §7.3）。 */
+export interface HostAgentPresetsService {
+  mount(agentCtx: HostAgentContext, presetId: string): Promise<{ id: string }> | { id: string };
+  select?(agent: HostAgent, presetId: string): Promise<unknown> | unknown;
+}
+
 /** 宿主 agent 实例（`ctx.agents.create/resume` 返回的 `handle.agent`）。 */
 export interface HostAgent {
   /** agent id 恒等于 session id（ADR-1 §2 V3.1）。 */
@@ -97,7 +111,14 @@ export interface HostAgentResumeOptions {
   signal?: AbortSignal;
 }
 
-/** iflow 依赖的 `ctx.agents` 面（ADR-1 §5 只依赖稳定子集）。 */
+/**
+ * iflow 依赖的 `ctx.agents` 面（ADR-1 §5 只依赖稳定子集）。
+ *
+ * 注意：agent factory 由 agent-loop 在宿主启动较晚时才注册；
+ * 在插件 `apply` 同步段直接 `create` 会报 `no agent factory registered`。
+ * T2.11 的执行闭环必须由服务/tick/命令触发，或像真机 spike 那样 `inject: ['agents','webServer']`
+ * 把执行推迟到端口绑定后（ADR-1 §8）。
+ */
 export interface HostAgentsService {
   create(options?: HostAgentCreateOptions): Promise<HostAgentHandle>;
   resume(options: HostAgentResumeOptions): Promise<HostAgentHandle>;

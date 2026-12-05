@@ -20,6 +20,7 @@ import {
 import { loadConfig } from './config.js';
 import { DomainError } from './domain/errors.js';
 import { ProjectService } from './domain/projects.js';
+import { WorkerService } from './domain/workers.js';
 import { TickHost, DEFAULT_DISPATCH_TICK_MS } from './dispatch/tick-host.js';
 import { createProjectsRouter } from './http/projects-router.js';
 import { createRateLimiter, DEFAULT_DISPATCH_RATE_LIMIT, isDispatchPath, type RateLimiterOptions } from './http/rate-limit.js';
@@ -165,8 +166,9 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
     throw error;
   }
   const projects = new ProjectService({ home, control, logger });
+  const workers = new WorkerService({ projects, logger });
   const lifecycle = createServiceLifecycle();
-  const router = createProjectsRouter(projects, { ...(options.events ?? {}), signal: lifecycle.signal });
+  const router = createProjectsRouter(projects, workers, { ...(options.events ?? {}), signal: lifecycle.signal });
   const limiter = createRateLimiter(options.rateLimit?.global);
   const dispatchLimiter = createRateLimiter({
     limit: DEFAULT_DISPATCH_RATE_LIMIT,

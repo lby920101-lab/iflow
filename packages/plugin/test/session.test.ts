@@ -1,0 +1,489 @@
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  applyWorkerStatusUpdate,
+  createInitialWorkerStatus,
+  type WorkerSessionCreateInput,
+  type WorkerStatusReport,
+} from '@iflow/shared';
+import type {
+  HostAgent,
+  HostAgentContext,
+  HostAgentCreateOptions,
+  HostAgentHandle,
+  HostAgentPresetsService,
+  HostAgentResumeOptions,
+  HostAgentsService,
+  HostCancelCause,
+  HostLogger,
+  HostUserMessage,
+} from '../src/host.js';
+import {
+  SessionExistsError,
+  SessionNotFoundError,
+  SessionStateError,
+  SessionTimeoutError,
+  WorkerSessionError,
+  WorkerSessionManager,
+  type WorkerSessionSpec,
+  type WorkerStatusSync,
+  type WorkerStatusSyncResult,
+  type WorkerSessionSync,
+} from '../src/session/manager.js';
+import { attachUsageCollector, type UsageSample } from '../src/session/usage.js';
+import { SessionSetupError } from '../src/session/preset.js';
+
+const silentLogger: HostLogger = {
+  debug: () => undefined,
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+};
+
+async function waitFor(check: () => boolean, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error('waitFor 超时');
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+}
+
+interface FakeContext extends HostAgentContext {
+  emit(event: string, ...args: unknown[]): void;
+}
+
+function fakeContext(services: Record<string, unknown> = {}): FakeContext {
+  const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+  return {
+    on: (event, listener) => {
+      const list = listeners.get(event) ?? [];
+      list.push(listener);
+      listeners.set(event, list);
+      return () => {
+        const current = listeners.get(event) ?? [];
+        listeners.set(
+          event,
+          current.filter((item) => item !== listener),
+        );
+      };
+    },
+    get: (name) => services[name],
+    emit: (event, ...args) => {
+      for (const listener of listeners.get(event) ?? []) listener(...args);
+    },
+  };
+}
+
+class FakeAgent implements HostAgent {
+  readonly ctx: FakeContext;
+  status = 'idle';
+  messages: HostUserMessage[] = [];
+  steers: HostUserMessage[] = [];
+  cancels: Array<{ cause: HostCancelCause; options?: { keepInbox?: boolean } }> = [];
+  disposed = false;
+  private idleResolve: (() => void) | undefined;
+  private idlePromise: Promise<void> | undefined;
+
+  constructor(
+    readonly id: string,
+    services: Record<string, unknown> = {},
+  ) {
+    this.ctx = fakeContext(services);
+  }
+
+  followup(message: HostUserMessage): void {
+    this.messages.push(message);
+    this.status = 'running';
+    this.idlePromise = new Promise((resolve) => {
+      this.idleResolve = resolve;
+    });
+  }
+
+  steer(message: HostUserMessage): void {
+    this.steers.push(message);
+  }
+
+  inject(message: HostUserMessage): void {
+    this.messages.push(message);
+  }
+
+  cancel(cause: HostCancelCause, options?: { keepInbox?: boolean }): void {
+    this.cancels.push({ cause, ...(options ? { options } : {}) });
+    this.finishIdle();
+  }
+
+  whenIdle(): Promise<void> {
+    return this.status === 'running' && this.idlePromise ? this.idlePromise : Promise.resolve();
+  }
+
+  complete(): void {
+    this.finishIdle();
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    this.finishIdle();
+  }
+
+  private finishIdle(): void {
+    this.status = 'idle';
+    this.idleResolve?.();
+    this.idleResolve = undefined;
+    this.idlePromise = undefined;
+  }
+}
+
+class FakeAgents implements HostAgentsService {
+  readonly createCalls: HostAgentCreateOptions[] = [];
+  readonly resumeCalls: HostAgentResumeOptions[] = [];
+  readonly agents: FakeAgent[] = [];
+  readonly presets: HostAgentPresetsService;
+  readonly mounts: string[] = [];
+
+  constructor(options: { presetService?: boolean } = {}) {
+    this.presets = {
+      mount: async (_ctx, presetId) => {
+        this.mounts.push(presetId);
+        return { id: presetId };
+      },
+    };
+    if (options.presetService === false) {
+      delete (this.presets as Partial<HostAgentPresetsService>).mount;
+    }
+  }
+
+  get last(): FakeAgent {
+    const agent = this.agents.at(-1);
+    if (!agent) throw new Error('还没有创建 agent');
+    return agent;
+  }
+
+  async create(options: HostAgentCreateOptions = {}): Promise<HostAgentHandle> {
+    this.createCalls.push(options);
+    const agent = new FakeAgent(options.sessionId ?? `sess-${this.agents.length + 1}`, {
+      agentPresets: this.presets,
+    });
+    this.agents.push(agent);
+    await options.setup?.(agent.ctx, agent);
+    return this.handle(agent);
+  }
+
+  async resume(options: HostAgentResumeOptions): Promise<HostAgentHandle> {
+    this.resumeCalls.push(options);
+    const agent = new FakeAgent(options.resumeSessionId, { agentPresets: this.presets });
+    this.agents.push(agent);
+    await options.setup?.(agent.ctx, agent);
+    return this.handle(agent);
+  }
+
+  private handle(agent: FakeAgent): HostAgentHandle {
+    return {
+      agent,
+      dispose: async () => {
+        await agent.dispose();
+      },
+    };
+  }
+}
+
+class FakeStatusSync implements WorkerStatusSync {
+  state = createInitialWorkerStatus();
+  readonly reports: WorkerStatusReport[] = [];
+
+  async update(_workerId: string, report: WorkerStatusReport): Promise<WorkerStatusSyncResult> {
+    const result = applyWorkerStatusUpdate(this.state, report);
+    if (!result.ok) throw new Error(result.code);
+    this.reports.push(report);
+    this.state = result.state;
+    return { status: result.state.status, statusVersion: result.state.statusVersion };
+  }
+}
+
+class FakeSessionSync implements WorkerSessionSync {
+  readonly starts: Array<{ workerId: string; input: WorkerSessionCreateInput }> = [];
+
+  async start(workerId: string, input: WorkerSessionCreateInput): Promise<unknown> {
+    this.starts.push({ workerId, input });
+    return input;
+  }
+}
+
+function spec(overrides: Partial<WorkerSessionSpec> = {}): WorkerSessionSpec {
+  return {
+    workerId: 'w1',
+    cwd: path.resolve('D:/work/w1'),
+    presetId: 'standard',
+    model: 'deepseek-flash',
+    provider: 'deepseek',
+    ...overrides,
+  };
+}
+
+function manager(
+  agents: FakeAgents,
+  status: FakeStatusSync = new FakeStatusSync(),
+  sessions: FakeSessionSync = new FakeSessionSync(),
+  timeoutMs?: number,
+): WorkerSessionManager {
+  return new WorkerSessionManager({
+    agents,
+    logger: silentLogger,
+    status,
+    sessions,
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+  });
+}
+
+function messageText(message: HostUserMessage): string {
+  return Array.isArray(message.content) ? message.content.map((block) => block.text).join('') : message.content;
+}
+
+describe('worker session manager', () => {
+  it('creates a session with cwd/preset/model and registers it with the service', async () => {
+    const agents = new FakeAgents();
+    const status = new FakeStatusSync();
+    const sessions = new FakeSessionSync();
+    const sessionsManager = manager(agents, status, sessions);
+    const info = await sessionsManager.create(spec());
+
+    expect(info.workerId).toBe('w1');
+    expect(info.sessionId).toBe('sess-1');
+    expect(info.statusVersion).toBe(1);
+    expect(info.cwd).toBe(path.resolve('D:/work/w1'));
+    expect(agents.mounts).toEqual(['standard']);
+    const options = agents.createCalls[0];
+    expect(options?.meta).toEqual({ cwd: path.resolve('D:/work/w1'), agentPreset: 'standard' });
+    expect(options?.agentOptions).toEqual({ provider: 'deepseek', model: 'deepseek-flash' });
+    expect(sessions.starts).toEqual([
+      { workerId: 'w1', input: { sessionId: 'sess-1', cwd: path.resolve('D:/work/w1') } },
+    ]);
+    expect(sessionsManager.info('w1')?.sessionId).toBe('sess-1');
+    await sessionsManager.disposeAll();
+  });
+
+  it('attaches an existing session and mounts the preset again (resume 重挂)', async () => {
+    const agents = new FakeAgents();
+    const sessionsManager = manager(agents);
+    await sessionsManager.create(spec());
+    await sessionsManager.dispose('w1');
+    agents.mounts.length = 0;
+
+    const info = await sessionsManager.attach({
+      workerId: 'w1',
+      sessionId: 'sess-1',
+      cwd: path.resolve('D:/work/w1'),
+      presetId: 'standard',
+    });
+    expect(info.sessionId).toBe('sess-1');
+    expect(agents.resumeCalls[0]?.resumeSessionId).toBe('sess-1');
+    expect(agents.mounts).toEqual(['standard']);
+    await sessionsManager.disposeAll();
+  });
+
+  it('runs a turn and syncs idle -> running -> idle through status_version CAS', async () => {
+    const agents = new FakeAgents();
+    const status = new FakeStatusSync();
+    const sessionsManager = manager(agents, status);
+    await sessionsManager.create(spec());
+
+    const sending = sessionsManager.send('w1', '写一份周报');
+    await waitFor(() => agents.last.messages.length === 1);
+    expect(status.state.status).toBe('running');
+    expect(status.state.statusVersion).toBe(2);
+
+    const message = agents.last.messages[0];
+    expect(message?.id).toMatch(/\w{8}-/u);
+    expect(message?.source).toEqual({ kind: 'iflow' });
+    expect(messageText(message!)).toBe('写一份周报');
+
+    agents.last.complete();
+    await sending;
+    expect(status.state.status).toBe('idle');
+    expect(status.state.statusVersion).toBe(3);
+    await sessionsManager.disposeAll();
+  });
+
+  it('steers a running turn and interrupts with keepInbox', async () => {
+    const agents = new FakeAgents();
+    const sessionsManager = manager(agents);
+    await sessionsManager.create(spec());
+
+    const sending = sessionsManager.send('w1', '开始');
+    await waitFor(() => agents.last.messages.length === 1);
+    sessionsManager.steer('w1', '补充一点');
+    expect(agents.last.steers).toHaveLength(1);
+    expect(messageText(agents.last.steers[0]!)).toBe('补充一点');
+
+    await sessionsManager.interrupt('w1');
+    await sending;
+    expect(agents.last.cancels[0]?.cause).toEqual({ kind: 'user' });
+    expect(agents.last.cancels[0]?.options).toEqual({ keepInbox: true });
+    await sessionsManager.disposeAll();
+  });
+
+  it('rejects steer when there is no running turn', async () => {
+    const agents = new FakeAgents();
+    const sessionsManager = manager(agents);
+    await sessionsManager.create(spec());
+    expect(() => sessionsManager.steer('w1', 'nope')).toThrow(SessionStateError);
+    await sessionsManager.disposeAll();
+  });
+
+  it('turns a timeout into attention(timeout), cancels the turn and surfaces a typed error', async () => {
+    const agents = new FakeAgents();
+    const status = new FakeStatusSync();
+    const sessionsManager = manager(agents, status, new FakeSessionSync(), 15);
+    await sessionsManager.create(spec());
+
+    const sending = sessionsManager.send('w1', '卡住');
+    await waitFor(() => agents.last.messages.length === 1);
+    await expect(sending).rejects.toBeInstanceOf(SessionTimeoutError);
+    expect(status.state.status).toBe('attention');
+    expect(status.state.attentionReason).toBe('timeout');
+    expect(status.state.statusVersion).toBe(3);
+    expect(agents.last.cancels).toHaveLength(1);
+    await sessionsManager.disposeAll();
+  });
+
+  it('turns a followup failure into attention(error)', async () => {
+    const agents = new FakeAgents();
+    const status = new FakeStatusSync();
+    const sessionsManager = manager(agents, status);
+    await sessionsManager.create(spec());
+    agents.last.followup = () => {
+      throw new Error('followup boom');
+    };
+
+    await expect(sessionsManager.send('w1', 'hi')).rejects.toThrow('followup boom');
+    expect(status.state.status).toBe('attention');
+    expect(status.state.attentionReason).toBe('error');
+    await sessionsManager.disposeAll();
+  });
+
+  it('keeps running when status sync is unavailable (best effort)', async () => {
+    const agents = new FakeAgents();
+    const warnings: string[] = [];
+    const logger: HostLogger = {
+      ...silentLogger,
+      warn: (format) => void warnings.push(String(format)),
+    };
+    const sessionsManager = new WorkerSessionManager({
+      agents,
+      logger,
+      status: {
+        update: async () => {
+          throw new Error('service down');
+        },
+      },
+    });
+    await sessionsManager.create(spec());
+    const sending = sessionsManager.send('w1', 'hi');
+    await waitFor(() => agents.last.messages.length === 1);
+    agents.last.complete();
+    await sending;
+    expect(warnings.some((line) => line.includes('状态同步失败'))).toBe(true);
+    await sessionsManager.disposeAll();
+  });
+
+  it('fails fast when the preset service is missing (no empty-shell worker)', async () => {
+    const agents = new FakeAgents({ presetService: false });
+    const sessions = new FakeSessionSync();
+    const sessionsManager = manager(agents, new FakeStatusSync(), sessions);
+    await expect(sessionsManager.create(spec())).rejects.toBeInstanceOf(SessionSetupError);
+    expect(sessions.starts).toEqual([]);
+    expect(sessionsManager.info('w1')).toBeUndefined();
+  });
+
+  it('rolls back the agent when session registration fails', async () => {
+    const agents = new FakeAgents();
+    const sessions: WorkerSessionSync = {
+      start: async () => {
+        throw new Error('db down');
+      },
+    };
+    const sessionsManager = new WorkerSessionManager({ agents, logger: silentLogger, sessions });
+    await expect(sessionsManager.create(spec())).rejects.toBeInstanceOf(WorkerSessionError);
+    expect(agents.last.disposed).toBe(true);
+    expect(sessionsManager.info('w1')).toBeUndefined();
+  });
+
+  it('guards duplicate/missing sessions and dispose is idempotent', async () => {
+    const agents = new FakeAgents();
+    const sessionsManager = manager(agents);
+    await sessionsManager.create(spec());
+    await expect(sessionsManager.create(spec())).rejects.toBeInstanceOf(SessionExistsError);
+    expect(() => sessionsManager.send('missing', 'x')).toThrow(SessionNotFoundError);
+    await sessionsManager.dispose('w1');
+    await sessionsManager.dispose('w1');
+    expect(agents.last.disposed).toBe(true);
+  });
+});
+
+describe('usage collector (T2.10)', () => {
+  it('normalizes assistant/message usage and dedupes by sessionId+seq', () => {
+    const agent = new FakeAgent('sess-usage');
+    const samples: UsageSample[] = [];
+    const detach = attachUsageCollector(agent, { onChange: (sample) => samples.push(sample) });
+
+    const event = {
+      type: 'assistant/message',
+      seq: 7,
+      time: 1_000,
+      data: {
+        turn: 2,
+        step: 3,
+        usage: { inputTokens: 10, outputTokens: 4, cacheReadTokens: 5, cacheWriteTokens: 1, totalTokens: 20 },
+        message: { source: { model: 'deepseek-flash' } },
+      },
+    };
+    agent.ctx.emit('session/event', { id: agent.id }, event);
+    agent.ctx.emit('session/event', { id: agent.id }, event);
+    // 无 usage 的取消消息不当 0 成本样本。
+    agent.ctx.emit('session/event', { id: agent.id }, { type: 'assistant/message', seq: 8, data: {} });
+
+    expect(samples).toEqual([
+      {
+        sessionId: 'sess-usage',
+        seq: 7,
+        turn: 2,
+        step: 3,
+        model: 'deepseek-flash',
+        usage: { inputTokens: 10, outputTokens: 4, cacheReadTokens: 5, cacheWriteTokens: 1, totalTokens: 20 },
+        at: 1_000,
+      },
+    ]);
+    detach();
+    agent.ctx.emit('session/event', { id: agent.id }, { ...event, seq: 9 });
+    expect(samples).toHaveLength(1);
+  });
+
+  it('uses the agent id when the session envelope shape is absent', () => {
+    const agent = new FakeAgent('sess-direct');
+    const samples: UsageSample[] = [];
+    attachUsageCollector(agent, { onChange: (sample) => samples.push(sample) });
+    agent.ctx.emit('session/event', {
+      type: 'assistant/message',
+      seq: 1,
+      data: { usage: { inputTokens: 1, outputTokens: 1 } },
+    });
+    expect(samples[0]?.sessionId).toBe('sess-direct');
+    expect(samples[0]?.model).toBeUndefined();
+  });
+
+  it('reports listener errors through onError instead of breaking the host', () => {
+    const agent = new FakeAgent('sess-error');
+    const errors: unknown[] = [];
+    attachUsageCollector(agent, {
+      onChange: () => {
+        throw new Error('ledger down');
+      },
+      onError: (error) => errors.push(error),
+    });
+    agent.ctx.emit('session/event', {
+      type: 'assistant/message',
+      seq: 1,
+      data: { usage: { inputTokens: 1, outputTokens: 1 } },
+    });
+    expect(errors).toHaveLength(1);
+  });
+});

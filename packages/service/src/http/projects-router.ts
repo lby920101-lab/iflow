@@ -7,6 +7,7 @@ import {
 } from '@iflow/shared';
 import type { ServerResponse } from 'node:http';
 import type { ProjectService } from '../domain/projects.js';
+import type { WorkerService } from '../domain/workers.js';
 import { Router } from './router.js';
 import { readJsonBody, sendError, sendJson } from './respond.js';
 
@@ -24,8 +25,12 @@ function writeLine(res: ServerResponse, line: unknown): void {
   res.write(`${JSON.stringify(line)}\n`);
 }
 
-/** 项目 CRUD 路由 + 事件流（T1.5）。 */
-export function createProjectsRouter(projects: ProjectService, options: ProjectsRouterOptions = {}): Router {
+/** 项目 CRUD 路由 + 事件流（T1.5）+ 工人/会话（T2.2）。 */
+export function createProjectsRouter(
+  projects: ProjectService,
+  workers: WorkerService,
+  options: ProjectsRouterOptions = {},
+): Router {
   const pollMs = options.pollMs ?? DEFAULT_EVENT_POLL_MS;
   const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
   const router = new Router();
@@ -53,6 +58,56 @@ export function createProjectsRouter(projects: ProjectService, options: Projects
   router.add('DELETE', '/v1/projects/:slug', ({ res, params }) => {
     sendJson(res, 200, projects.archive(params.slug ?? ''));
   });
+
+  // 工人 / 会话（T2.2）：全部按项目 slug 收口，workerId 跨项目一律 404。
+  router.add('GET', '/v1/projects/:slug/workers', ({ res, params }) => {
+    sendJson(res, 200, { items: workers.list(params.slug ?? ''), nextCursor: null });
+  });
+
+  router.add('POST', '/v1/projects/:slug/workers', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const worker = workers.create(params.slug ?? '', body);
+    sendJson(res, 201, worker, {
+      location: `/v1/projects/${encodeURIComponent(params.slug ?? '')}/workers/${worker.id}`,
+    });
+  });
+
+  router.add('GET', '/v1/projects/:slug/workers/:workerId', ({ res, params }) => {
+    sendJson(res, 200, workers.get(params.slug ?? '', params.workerId ?? ''));
+  });
+
+  router.add('PATCH', '/v1/projects/:slug/workers/:workerId', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, workers.update(params.slug ?? '', params.workerId ?? '', body));
+  });
+
+  router.add('POST', '/v1/projects/:slug/workers/:workerId/status', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, workers.reportStatus(params.slug ?? '', params.workerId ?? '', body));
+  });
+
+  router.add('GET', '/v1/projects/:slug/workers/:workerId/sessions', ({ res, params }) => {
+    sendJson(res, 200, { items: workers.listSessions(params.slug ?? '', params.workerId ?? ''), nextCursor: null });
+  });
+
+  router.add('POST', '/v1/projects/:slug/workers/:workerId/sessions', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const session = workers.startSession(params.slug ?? '', params.workerId ?? '', body);
+    sendJson(res, 201, session);
+  });
+
+  router.add(
+    'POST',
+    '/v1/projects/:slug/workers/:workerId/sessions/:sessionId/end',
+    async ({ req, res, params }) => {
+      const body = await readJsonBody(req);
+      sendJson(
+        res,
+        200,
+        workers.endSession(params.slug ?? '', params.workerId ?? '', params.sessionId ?? '', body),
+      );
+    },
+  );
 
   /**
    * `GET /v1/projects/{slug}/events?since=<seq>`：NDJSON。

@@ -151,9 +151,29 @@ docs/adr/         决策记录
 
 1. 【P1】客户端入口的**肉眼可见性**未自动化（见 V1 说明）；`slot` 组件的样式与宽窄态未走查。→ P1 T1.6 的「UI 状态条」会再次走到该入口，届时人工点一次确认。
 2. 【P1】客户端插件的 `dsh.client.inject`、懒加载与 HMR 行为未做运行时验证。→ 当前只用一个 bundle + `inject: []`，不构成风险；P1 做 SPA 壳时一并观察。
-3. 【P2】V3 的 preset / 工具 / 系统提示词未挂载；`resume` 后是否需在 `setup` 重挂 preset 未验证（V3 只验证了裸会话）。→ P2 T2.2（会话管理器）必须覆盖。
-4. 【P2/P4】V4 只验证 2 个短 turn：重试导致的 `(turn,step)` 重复未诱导（无 `llm/retry` 样本）、压缩/长会话后统计完整性未验证。→ P2 长会话 / P4 T4.1 对账时补测；账本已按 `sessionId+seq` 取保守键。
+3. ~~【P2】V3 的 preset / 工具 / 系统提示词未挂载；`resume` 后是否需在 `setup` 重挂 preset 未验证（V3 只验证了裸会话）。~~ **P2 T2.10 已回填（见 §8）：`setup` 里 `agentPresets.mount` 在 create/resume 两条路径均生效，`standard` preset 真机跑通。**
+4. 【P2/P4】V4 只验证 2 个短 turn：重试导致的 `(turn,step)` 重复未诱导（无 `llm/retry` 样本）、**压缩/长会话后统计完整性**未验证。→ P2 T2.10 已补「resume 后 usage 仍可采」；长会话/压缩对账留给 P4 T4.1；账本已按 `sessionId+seq` 取保守键。
 5. 【P7】POSIX 下的凭据 600 与路径/大小写差异未在本机实测。→ P7 T7.3 迁移演练 + 安全清单。
 6. 【—】`dsh-experimental-*` 只读源码参考，未运行时验证；**不进入依赖面**（R1），无需行动。
 7. 【P7】多实例共享 `$DSH_HOME` 的会话/存储争用未做压力验证（P7 加固项）。→ P7 T7.8；P1 的自动化测试改用独立 `DSH_HOME`（见 P1 §7），避免与日用 GUI 争用。
 8. 【已清理】spike 在 `~/.dsh/sessions` 留下的 8 个验证会话已删除（2026-12-05）。
+
+## 8. P2 T2.10 实测回填（2026-12-05）
+
+> 目的：验证「`setup` 挂 preset（工具/系统提示词由 preset 组合）」与「resume 后重挂 preset + usage 仍可采」。
+> 环境：DSH 0.2.1-rc.2 · **独立 `$DSH_HOME`**（复制 `profiles/iflow-dev` 四文件 + `.credentials.yaml`，sessions/storages 落在临时目录）· `--patch` 临时插件 · `deepseek-account/deepseek-flash` · 宿主跑完即 kill，日用 GUI 未参与。
+
+| 检查 | 结果 | 证据（临时目录已清理，日志摘录） |
+|---|---|---|
+| create 挂 preset | PASS | `ctx.agents.create({meta:{cwd,agentPreset:'standard'}, setup})`；`setup` 内 `agentCtx.get('agentPresets').mount(agentCtx,'standard')` 成功，未出现 empty-shell/`agentPresets` 缺失 |
+| create 后对话 | PASS | `followup` → `whenIdle()` 正常返回；agent id == session id（`session-1`） |
+| usage 采集 | PASS | `agent.ctx.on('session/event')` 取到 `assistant/message.data.usage`：input=8505、output=12、cacheRead=256（`totalTokens` 含 cache，符合 §4.1） |
+| dispose → resume | PASS | `handle.dispose()` 后 `ctx.agents.resume({resumeSessionId:'session-1', setup})` 成功；**setup 再次执行并重新 mount `standard`** |
+| resume 后对话 + usage | PASS | 第二个 turn 正常回复；usage：input=2651、output=9、cacheRead=8704；未因 resume 丢失采集 |
+| 长会话 / 压缩后完整 | **未验证** | 仍留给 P4 T4.1；本次只验证 resume 边界 |
+
+**新增实现约束（已进 `packages/plugin/src/host.ts` 注释与 `session/manager.ts`）**：
+
+- `create` 没有 `preset` 参数，preset 必须在 `setup` 里 mount；resume 走同一 setup，不能只在 create 时挂。
+- agent factory 在宿主启动较晚才注册：**在插件 `apply` 里立即 `ctx.agents.create` 会报 `no agent factory registered`**；真机 spike 需 `inject: ['agents','webServer']` 把执行推迟到端口绑定后。iflow 的 T2.11 执行闭环必须在服务/命令/tick 触发后再建会话，不能放在 apply 同步段。
+- 独立 `DSH_HOME` 方案可行：复制 profile 四文件 + 凭据 + `node_modules/@iflow/plugin` junction；`cordis.patch.yml` 必须是顶层 YAML 数组（空层写 `[]`），临时插件用 `--patch` overlay 挂载。

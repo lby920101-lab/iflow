@@ -168,3 +168,135 @@ export function applyWorkerStatusUpdate(current: WorkerStatusState, report: Work
     },
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* 工人 CRUD 契约（P2 T2.2；落库在 packages/service/store/worker.ts）   */
+/* ------------------------------------------------------------------ */
+
+export const WORKER_KINDS = ['normal', 'hr'] as const;
+export type WorkerKind = (typeof WORKER_KINDS)[number];
+export const WorkerKindSchema = z.enum(WORKER_KINDS);
+export const DEFAULT_WORKER_KIND: WorkerKind = 'normal';
+
+/** `worker_session` 的退出原因（T2.6 重启 / 冷恢复会用到）。 */
+export const WORKER_SESSION_EXIT_REASONS = ['turn_end', 'interrupted', 'disposed', 'crashed', 'restarted'] as const;
+export type WorkerSessionExitReason = (typeof WORKER_SESSION_EXIT_REASONS)[number];
+export const WorkerSessionExitReasonSchema = z.enum(WORKER_SESSION_EXIT_REASONS);
+
+const JsonObjectSchema = z.record(z.unknown());
+
+/**
+ * 工人（overall.md §5）。`status/wait/attention/statusVersion` 与状态机同形；
+ * 其余为身份、模型与工具集策略。
+ */
+export const WorkerSchema = z
+  .object({
+    id: z.string().min(1),
+    projectId: z.string().min(1),
+    name: z.string().min(1).max(120),
+    kind: WorkerKindSchema,
+    persona: z.string().nullable(),
+    presetId: z.string().nullable(),
+    model: z.string().nullable(),
+    params: JsonObjectSchema,
+    tools: JsonObjectSchema,
+    listenPolicy: JsonObjectSchema,
+    status: WorkerStatusSchema,
+    waitReason: WaitReasonSchema.nullable(),
+    waitUntil: z.string().datetime({ offset: true }).nullable(),
+    attentionReason: AttentionReasonSchema.nullable(),
+    statusVersion: z.number().int().positive(),
+    lastActivityAt: z.string().datetime({ offset: true }).nullable(),
+    workspacePath: z.string().min(1),
+    accountId: z.string().nullable(),
+    createdAt: z.string().min(1),
+  })
+  .strict();
+
+export const WorkerCreateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    kind: WorkerKindSchema.optional(),
+    persona: z.string().max(10_000).nullable().optional(),
+    presetId: z.string().min(1).max(120).nullable().optional(),
+    model: z.string().min(1).max(120).nullable().optional(),
+    params: JsonObjectSchema.optional(),
+    tools: JsonObjectSchema.optional(),
+    listenPolicy: JsonObjectSchema.optional(),
+    /** 高级用法：覆盖工作区；默认 `<project.root>/files/workers/<workerId>`。 */
+    workspacePath: z.string().min(1).optional(),
+    accountId: z.string().min(1).nullable().optional(),
+  })
+  .strict();
+
+export const WorkerPatchSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    persona: z.string().max(10_000).nullable().optional(),
+    presetId: z.string().min(1).max(120).nullable().optional(),
+    model: z.string().min(1).max(120).nullable().optional(),
+    params: JsonObjectSchema.optional(),
+    tools: JsonObjectSchema.optional(),
+    listenPolicy: JsonObjectSchema.optional(),
+    accountId: z.string().min(1).nullable().optional(),
+  })
+  .strict();
+
+/** 状态上报端点直接复用状态机的报告 schema。 */
+export const WorkerStatusUpdateSchema = WorkerStatusReportSchema;
+
+export const WorkerListSchema = z.object({
+  items: z.array(WorkerSchema),
+  nextCursor: z.string().nullable(),
+});
+
+/** 状态上报响应：`changed=false` 表示幂等自迁移（版本未变）。 */
+export const WorkerStatusResponseSchema = z.object({
+  worker: WorkerSchema,
+  changed: z.boolean(),
+});
+
+/** 一次工人会话（overall.md §5 worker_session）；`sessionId` 是 DSH 会话 id。 */
+export const WorkerSessionSchema = z
+  .object({
+    workerId: z.string().min(1),
+    sessionId: z.string().min(1),
+    cwd: z.string().min(1),
+    startedAt: z.string().min(1),
+    endedAt: z.string().nullable(),
+    exitReason: WorkerSessionExitReasonSchema.nullable(),
+    lastLogRef: z.string().nullable(),
+  })
+  .strict();
+
+export const WorkerSessionCreateSchema = z
+  .object({
+    sessionId: z.string().min(1),
+    cwd: z.string().min(1),
+  })
+  .strict();
+
+export const WorkerSessionEndSchema = z
+  .object({
+    exitReason: WorkerSessionExitReasonSchema,
+    lastLogRef: z.string().min(1).nullable().optional(),
+  })
+  .strict();
+
+export type Worker = z.infer<typeof WorkerSchema>;
+export type WorkerCreateInput = z.infer<typeof WorkerCreateSchema>;
+export type WorkerPatchInput = z.infer<typeof WorkerPatchSchema>;
+export type WorkerStatusResponse = z.infer<typeof WorkerStatusResponseSchema>;
+export type WorkerSession = z.infer<typeof WorkerSessionSchema>;
+export type WorkerSessionCreateInput = z.infer<typeof WorkerSessionCreateSchema>;
+export type WorkerSessionEndInput = z.infer<typeof WorkerSessionEndSchema>;
+
+export function workerStatusState(worker: Worker): WorkerStatusState {
+  return {
+    status: worker.status,
+    waitReason: worker.waitReason,
+    waitUntil: worker.waitUntil,
+    attentionReason: worker.attentionReason,
+    statusVersion: worker.statusVersion,
+  };
+}
