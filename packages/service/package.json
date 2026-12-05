@@ -1,0 +1,28 @@
+{
+  "name": "@iflow/service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "iflow 本地独立服务：HTTP/NDJSON + node:sqlite + 静态工作台",
+  "main": "./dist/main.js",
+  "exports": {
+    ".": {
+      "types": "./dist/main.d.ts",
+      "default": "./dist/main.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@iflow/shared": "workspace:*"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

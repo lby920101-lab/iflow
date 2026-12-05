@@ -1,0 +1,34 @@
+import { hostname } from 'node:os';
+
+/** 结构化日志（JSON Lines 写 stderr；stdout 只留给 IFLOW_READY 握手行）。 */
+export interface Logger {
+  info(message: string, fields?: Record<string, unknown>): void;
+  warn(message: string, fields?: Record<string, unknown>): void;
+  error(message: string, fields?: Record<string, unknown>): void;
+}
+
+export interface LoggerOptions {
+  /** 默认 process.stderr；测试可换成内存流。 */
+  write?: (line: string) => void;
+}
+
+export function createLogger(options: LoggerOptions = {}): Logger {
+  const write = options.write ?? ((line: string) => process.stderr.write(line));
+  const emit = (level: 'info' | 'warn' | 'error', message: string, fields?: Record<string, unknown>): void => {
+    write(
+      `${JSON.stringify({
+        ts: new Date().toISOString(),
+        level,
+        msg: message,
+        ...fields,
+      })}\n`,
+    );
+  };
+  return {
+    info: (message, fields) => emit('info', message, fields),
+    warn: (message, fields) => emit('warn', message, fields),
+    error: (message, fields) => emit('error', message, fields),
+  };
+}
+
+export const host = hostname();
