@@ -153,3 +153,6 @@ export function apiError(code: ErrorCode, message: string, details?: unknown): A
 
 /** 项目/事件契约（zod schema 与推导类型）。 */
 export * from './project.js';
+
+/** 工人状态模型（5 态 + 原因 + 迁移表 + status_version CAS）。 */
+export * from './worker.js';

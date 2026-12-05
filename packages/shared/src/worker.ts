@@ -1,0 +1,170 @@
+/**
+ * 工人状态模型（P2 T2.1）：5 态 + 原因字段 + 迁移表 + status_version CAS。
+ *
+ * 唯一真相在服务（overall.md §3.7 / D14）：
+ * - `idle / running / waiting / attention / paused` 是工人状态；
+ * - `queued` 是请求（work_request）状态，不是工人状态；
+ * - 「等模型 / 等工具」属于 running 的子活动，靠事件流展示；
+ * - 插件上报必须带它看到的 `statusVersion`，服务用 CAS 丢弃乱序上报。
+ *
+ * 本文件只放纯函数：无 IO、无时钟、浏览器与 Node 两侧可用；
+ * 落库与 HTTP 映射在 `packages/service`（T2.3 起）。
+ */
+import { z } from 'zod';
+
+export const WORKER_STATUSES = ['idle', 'running', 'waiting', 'attention', 'paused'] as const;
+export type WorkerStatus = (typeof WORKER_STATUSES)[number];
+export const WorkerStatusSchema = z.enum(WORKER_STATUSES);
+
+/** `waiting` 的原因（T2.13：worker_message / user_decision / external_signal / window）。 */
+export const WAIT_REASONS = ['worker_message', 'user_decision', 'external_signal', 'window'] as const;
+export type WaitReason = (typeof WAIT_REASONS)[number];
+export const WaitReasonSchema = z.enum(WAIT_REASONS);
+
+/** `attention` 的原因（overall.md §3.7：超时、异常、预算耗尽、会话损坏、租约丢失）。 */
+export const ATTENTION_REASONS = ['timeout', 'error', 'budget_exhausted', 'session_broken', 'lease_lost'] as const;
+export type AttentionReason = (typeof ATTENTION_REASONS)[number];
+export const AttentionReasonSchema = z.enum(ATTENTION_REASONS);
+
+/**
+ * 状态迁移表（不含自迁移；自迁移视为幂等刷新，由 `canTransition` 特判）。
+ *
+ * 设计依据：
+ * - 只有拿到租约 + 唤醒才进 `running`（idle → running）；
+ * - `waiting` 由 turn 结束后的 wait 登记进入（running → waiting），
+ *   信号到达先回 `idle` 重新排队（waiting → idle），不直接跳 running；
+ * - `attention` / `paused` 都先回 `idle` 再重新派工，避免绕过闸门；
+ * - `idle` 也可因异常直接进 `attention`（启动对账/会话损坏）。
+ */
+export const WORKER_STATUS_TRANSITIONS: Readonly<Record<WorkerStatus, readonly WorkerStatus[]>> = {
+  idle: ['running', 'attention', 'paused'],
+  running: ['idle', 'waiting', 'attention', 'paused'],
+  waiting: ['idle', 'attention', 'paused'],
+  attention: ['idle', 'paused'],
+  paused: ['idle'],
+};
+
+/** 当前状态的合法目标（不含自身）。 */
+export function allowedTransitions(from: WorkerStatus): readonly WorkerStatus[] {
+  return WORKER_STATUS_TRANSITIONS[from];
+}
+
+/** 是否允许迁移；同状态视为幂等刷新。 */
+export function canTransition(from: WorkerStatus, to: WorkerStatus): boolean {
+  return from === to || WORKER_STATUS_TRANSITIONS[from].includes(to);
+}
+
+/** 工人的状态投影（服务侧持久化字段的纯数据形状）。 */
+export interface WorkerStatusState {
+  status: WorkerStatus;
+  waitReason: WaitReason | null;
+  /** ISO-8601；仅 waiting 时有意义。 */
+  waitUntil: string | null;
+  attentionReason: AttentionReason | null;
+  /** 单调递增；每次被接受的状态变更 +1。 */
+  statusVersion: number;
+}
+
+export const WorkerStatusStateSchema = z
+  .object({
+    status: WorkerStatusSchema,
+    waitReason: WaitReasonSchema.nullable(),
+    waitUntil: z.string().datetime({ offset: true }).nullable(),
+    attentionReason: AttentionReasonSchema.nullable(),
+    statusVersion: z.number().int().positive(),
+  })
+  .strict();
+
+/** 插件上报的状态变更（`statusVersion` = 上报方看到的服务版本）。 */
+export interface WorkerStatusReport {
+  status: WorkerStatus;
+  statusVersion: number;
+  waitReason?: WaitReason | null;
+  waitUntil?: string | null;
+  attentionReason?: AttentionReason | null;
+}
+
+export const WorkerStatusReportSchema = z
+  .object({
+    status: WorkerStatusSchema,
+    statusVersion: z.number().int().positive(),
+    waitReason: WaitReasonSchema.nullable().optional(),
+    waitUntil: z.string().datetime({ offset: true }).nullable().optional(),
+    attentionReason: AttentionReasonSchema.nullable().optional(),
+  })
+  .strict();
+
+export const WORKER_STATUS_UPDATE_ERRORS = [
+  'stale_status_version',
+  'invalid_transition',
+  'missing_reason',
+  'unexpected_reason',
+] as const;
+export type WorkerStatusUpdateError = (typeof WORKER_STATUS_UPDATE_ERRORS)[number];
+
+export type WorkerStatusUpdate =
+  | { ok: true; changed: boolean; state: WorkerStatusState }
+  | { ok: false; code: WorkerStatusUpdateError; state: WorkerStatusState };
+
+/** 新建工人的初始状态：idle、无原因、version=1。 */
+export function createInitialWorkerStatus(): WorkerStatusState {
+  return { status: 'idle', waitReason: null, waitUntil: null, attentionReason: null, statusVersion: 1 };
+}
+
+function failed(code: WorkerStatusUpdateError, state: WorkerStatusState): WorkerStatusUpdate {
+  return { ok: false, code, state };
+}
+
+function hasReason(report: WorkerStatusReport): boolean {
+  return (
+    (report.waitReason !== undefined && report.waitReason !== null) ||
+    (report.waitUntil !== undefined && report.waitUntil !== null) ||
+    (report.attentionReason !== undefined && report.attentionReason !== null)
+  );
+}
+
+/**
+ * 应用一次状态上报。
+ *
+ * 顺序：先 CAS（丢弃乱序）→ 再查迁移表 → 再查原因字段 → 最后处理幂等自迁移。
+ * 失败时不修改 `current`，调用方可直接把返回的 `state` 当权威快照。
+ */
+export function applyWorkerStatusUpdate(current: WorkerStatusState, report: WorkerStatusReport): WorkerStatusUpdate {
+  if (report.statusVersion !== current.statusVersion) {
+    return failed('stale_status_version', current);
+  }
+  if (!canTransition(current.status, report.status)) {
+    return failed('invalid_transition', current);
+  }
+
+  const waitReason = report.waitReason ?? null;
+  const waitUntil = report.waitUntil ?? null;
+  const attentionReason = report.attentionReason ?? null;
+
+  if (report.status === 'waiting') {
+    if (waitReason === null) return failed('missing_reason', current);
+    if (attentionReason !== null) return failed('unexpected_reason', current);
+  } else if (report.status === 'attention') {
+    if (attentionReason === null) return failed('missing_reason', current);
+    if (waitReason !== null || waitUntil !== null) return failed('unexpected_reason', current);
+  } else if (hasReason(report)) {
+    return failed('unexpected_reason', current);
+  }
+
+  // 自迁移只用于幂等刷新：不涨 version，也不改原因字段。
+  if (report.status === current.status) {
+    return { ok: true, changed: false, state: current };
+  }
+
+  return {
+    ok: true,
+    changed: true,
+    state: {
+      status: report.status,
+      waitReason: report.status === 'waiting' ? waitReason : null,
+      waitUntil: report.status === 'waiting' ? waitUntil : null,
+      attentionReason: report.status === 'attention' ? attentionReason : null,
+      statusVersion: current.statusVersion + 1,
+    },
+  };
+}
