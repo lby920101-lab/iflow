@@ -21,7 +21,7 @@
 |---|---|---|---|---|---|
 | [P0](p0-spike.md) | 技术验证与工程脚手架 | 7 | — | — | `done` |
 | [P1](p1-service-core.md) | 服务核心与项目隔离 | 8 | P0 | — | `done` |
-| [P2](p2-workers.md) | AI 工人与调度 | 17 | P1 | — | `pending` |
+| [P2](p2-workers.md) | AI 工人与调度 | 17 | P1 | — | `in_progress` |
 | [P3](p3-channels.md) | 频道与消息 | 13 | P2 | — | `pending` |
 | [P4](p4-budget.md) | 预算、定时与工人管理 | 11 | P2 | P5 | `pending` |
 | [P5](p5-board-wiki.md) | 看板与百科 | 10 | P1 | P4 | `pending` |

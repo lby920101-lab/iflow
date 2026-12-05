@@ -3,7 +3,7 @@ phase: P2
 name: AI 工人与调度
 person_days: 17
 depends_on: [P1]
-status: pending
+status: in_progress
 updated: 2026-12-05
 ---
 
@@ -31,8 +31,8 @@ P1 的项目隔离、事件流、插件生命周期可用；ADR-1 已确认会�
 
 ## 4. 任务
 
-- [ ] T2.0 地基补强（**先于任何 worker 代码，必须带单测**）：`withTransaction`（`BEGIN IMMEDIATE`）、控制面 v3 `project.timezone`、`startService` 内 tick 宿主与关闭顺序（停 tick → 在途 claim 返回 503 → 关库）、`/dispatch/*` 独立限流、`host.ts` 增加 `agents` 结构性类型（`inject` 追加 `agents`）。
-- [ ] T2.1 领域模型 + 5 态状态机（`idle/running/waiting/attention/paused` + `wait_reason` / `attention_reason`）+ 非法迁移拒绝 + `status_version` CAS（丢弃乱序上报）；单测覆盖全部边。
+- [x] T2.0 地基补强（**先于任何 worker 代码，必须带单测**）：`withTransaction`（`BEGIN IMMEDIATE`）、控制面 v3 `project.timezone`、`startService` 内 tick 宿主与关闭顺序（停 tick → 在途 claim 返回 503 → 关库）、`/dispatch/*` 独立限流、`host.ts` 增加 `agents` 结构性类型（`inject` 追加 `agents`）。
+- [x] T2.1 领域模型 + 5 态状态机（`idle/running/waiting/attention/paused` + `wait_reason` / `attention_reason`）+ 非法迁移拒绝 + `status_version` CAS（丢弃乱序上报）；单测覆盖全部边。
 - [ ] T2.2 会话管理器（宿主侧）：create/attach/steer/interrupt/dispose；错误与超时；状态同步到服务。
 - [ ] T2.3 调度决策（服务）：`work_request` 入库/去重/排序/合并窗、闸门骨架、名额租约、TTL 回收、孤儿租约对账（启动扫描）、`claim`/`settle` 端点；基础设施见 T2.0。
 - [ ] T2.4 工具集与权限：工具可见性按工人策略裁剪；agent 权限位在工具层校验（能否创建工人、能否中断他人等）。**承接 P1 验收 2 的工具路径交叉访问测试**（项目 A 的工人工具不得读写项目 B）。
@@ -103,7 +103,7 @@ P1 的项目隔离、事件流、插件生命周期可用；ADR-1 已确认会�
 
 | 项 | 内容 |
 |---|---|
-| 实际工时 | — |
-| 偏差 | — |
-| 遗留 | — |
-| 决策变更 | — |
+| 实际工时 | 批次 1（T2.0 + T2.1）约 0.5 小时墙钟（AI 辅助）；全阶段尚未完成 |
+| 偏差 | ① tick 宿主已进 `startService` 并覆盖关闭顺序，但默认 tick 仍是空任务，调度器 tick 在 T2.3 接入；② `/dispatch/*` 独立限流桶已接线，claim/settle 端点未实现（T2.3），当前测试以未命中路由的 404 计数验证分桶；③ `host.ts` 的 agents 类型按 ADR-1 V3 形状最小化，preset/工具挂载的真实调用留 T2.2/T2.10 验证并回填 ADR；④ 关闭顺序额外修了 NDJSON 长连接会拖死 `close()` 的 P1 遗留问题（closing 时主动结束流）。 |
+| 遗留 | 批次 1 无已知缺陷；控制面升到 v3 后旧库自动回填 `timezone=Asia/Shanghai`。后续：T2.3 把 tick 从空任务换成调度器，并把 `/dispatch` 的 claim 长轮询挂到 `ServiceLifecycle.signal`；T2.2 用 `ctx.agents` 实测 preset/工具挂载。 |
+| 决策变更 | ① 契约未改：`project.timezone`、`/dispatch/*` 独立配额、claim 长轮询 ≤25s 已在 overall.md §3.3/§5，T2.0 按契约实现；② 新增实现约定：同状态上报视为幂等刷新（不涨 `status_version`），避免插件重复上报造成版本抖动；③ `withTransaction` 只接受同步回调（跨 `await` 持事务会让 BEGIN IMMEDIATE 失效），嵌套用 SAVEPOINT。 |
