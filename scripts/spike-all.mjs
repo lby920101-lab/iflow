@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { repoRoot, run } from './lib/repo.mjs';
 
-const all = ['v1', 'v2', 'v3', 'v4', 'v5', 'v6'];
+const all = ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'p1'];
 const requested = process.argv.slice(2).filter((name) => name.startsWith('v'));
 const candidates = requested.length > 0 ? requested : all;
 const available = candidates.filter((name) => fs.existsSync(path.join(repoRoot, 'spike', name, 'run.mjs')));

@@ -1,23 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
-import { apply, entryText, inject, name } from '../src/index.js';
-import type { HostCommandDefinition, HostContext, HostLogger, HostToolDefinition } from '../src/host.js';
+import { apply, inject, name, statusText } from '../src/index.js';
+import type { HostCommandDefinition, HostContext, HostLogger } from '../src/host.js';
+import type { ServiceStatus } from '../src/service/supervisor.js';
 
 interface FakeHost {
   ctx: HostContext;
   logs: string[];
   commands: HostCommandDefinition[];
-  tools: HostToolDefinition[];
   disposers: Array<() => void>;
 }
 
 function fakeHost(): FakeHost {
   const logs: string[] = [];
   const commands: HostCommandDefinition[] = [];
-  const tools: HostToolDefinition[] = [];
   const disposers: Array<() => void> = [];
   const logger: HostLogger = {
-    debug: (format, ...params) => void logs.push(String(format) + JSON.stringify(params)),
-    info: (format, ...params) => void logs.push(`${String(format)} ${params.join(' ')}`),
+    debug: (format) => void logs.push(String(format)),
+    info: (format) => void logs.push(String(format)),
     warn: () => undefined,
     error: () => undefined,
   };
@@ -30,60 +29,64 @@ function fakeHost(): FakeHost {
         return () => undefined;
       },
     },
-    tools: {
-      register: (definition) => {
-        tools.push(definition);
-        return () => undefined;
-      },
-    },
+    tools: { register: () => () => undefined },
     effect: (callback) => {
       const dispose = callback();
       if (typeof dispose === 'function') disposers.push(dispose);
       return () => undefined;
     },
   };
-  return { ctx, logs, commands, tools, disposers };
+  return { ctx, logs, commands, disposers };
 }
 
-/** 默认静音启动横幅，避免测试输出噪声。 */
-function applyQuiet(host: FakeHost, config: Record<string, boolean> = {}): void {
-  apply(host.ctx, { logEntryTrigger: true, printStartupBanner: false, ...config });
+/** 默认关掉服务管理（避免单测拉起真实进程）。 */
+function applyQuiet(host: FakeHost, config: Record<string, unknown> = {}): void {
+  apply(host.ctx, {
+    logEntryTrigger: true,
+    printStartupBanner: false,
+    service: { enabled: false },
+    ...config,
+  });
 }
 
-describe('iflow plugin entry', () => {
-  it('declares the cordis identity and injected services', () => {
+describe('iflow plugin entry (P1)', () => {
+  it('declares its cordis identity and injected services', () => {
     expect(name).toBe('iflow');
-    expect([...inject]).toEqual(['commands', 'tools']);
+    expect([...inject]).toEqual(['commands']);
   });
 
-  it('registers one GUI entry command and one verification tool', () => {
+  it('registers exactly one GUI entry command', () => {
     const host = fakeHost();
     applyQuiet(host);
     expect(host.commands.map((command) => command.name)).toEqual(['iflow']);
-    expect(host.tools.map((tool) => tool.name)).toEqual(['iflow_ping']);
   });
 
-  it('logs a recognizable line when the entry is triggered', () => {
+  it('reports a disabled service through /iflow', async () => {
     const host = fakeHost();
     applyQuiet(host);
-    const command = host.commands[0];
-    expect(command).toBeDefined();
-    const result = command?.handler({ rawInput: '' });
-    expect(result).toEqual({ kind: 'success', text: entryText() });
+    const result = await host.commands[0]?.handler({ rawInput: '' });
+    expect(result?.kind).toBe('success');
+    expect(result?.text).toContain('服务管理未启用');
+  });
+
+  it('logs a recognizable line when the entry is triggered', async () => {
+    const host = fakeHost();
+    applyQuiet(host);
+    await host.commands[0]?.handler({ rawInput: '' });
     expect(host.logs.some((line) => line.includes('[iflow] command /iflow triggered'))).toBe(true);
   });
 
-  it('can be silenced through config', () => {
+  it('can be silenced through config', async () => {
     const host = fakeHost();
     applyQuiet(host, { logEntryTrigger: false });
-    host.commands[0]?.handler({ rawInput: '' });
+    await host.commands[0]?.handler({ rawInput: '' });
     expect(host.logs.some((line) => line.includes('command /iflow triggered'))).toBe(false);
   });
 
-  it('prints a startup banner on stderr by default (P0 observability)', () => {
+  it('prints a startup banner on stderr by default', () => {
     const host = fakeHost();
     const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-    apply(host.ctx);
+    apply(host.ctx, { service: { enabled: false } });
     const printed = write.mock.calls.map((call) => String(call[0])).join('');
     write.mockRestore();
     expect(printed).toContain('[iflow] plugin loaded name=iflow');
@@ -98,22 +101,24 @@ describe('iflow plugin entry', () => {
     expect(host.logs.some((line) => line.includes('[iflow] plugin disposed'))).toBe(true);
   });
 
-  it('builds a registry-shaped tool definition with a renderable output', async () => {
-    const host = fakeHost();
-    applyQuiet(host);
-    const tool = host.tools[0];
-    expect(tool?.output.schema).toMatchObject({ type: 'object', required: ['ok', 'version', 'pid'] });
-    const value = await tool?.execute({}, {});
-    expect(value).toMatchObject({ ok: true, version: expect.any(String), pid: process.pid });
-    expect(tool?.output.render({}, value)).toEqual([{ type: 'text', text: JSON.stringify(value) }]);
-  });
+  it('formats running and failed status text', () => {
+    const running: ServiceStatus = {
+      state: 'running',
+      port: 5000,
+      pid: 42,
+      version: '0.1.0',
+      attempts: 0,
+      url: 'http://127.0.0.1:5000/ui?token=abc',
+    };
+    const text = statusText(running, true);
+    expect(text).toContain('服务状态：running');
+    expect(text).toContain('http://127.0.0.1:5000/ui?token=abc');
 
-  it('never touches the network or filesystem on load', () => {
-    const fetchSpy = vi.fn();
-    vi.stubGlobal('fetch', fetchSpy);
-    const host = fakeHost();
-    applyQuiet(host);
-    expect(fetchSpy).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
+    const failed: ServiceStatus = { state: 'failed', attempts: 10, lastError: 'boom' };
+    const failedText = statusText(failed, true);
+    expect(failedText).toContain('failed');
+    expect(failedText).toContain('连续失败：10 次');
+
+    expect(statusText(undefined, false)).toContain('未启用');
   });
 });

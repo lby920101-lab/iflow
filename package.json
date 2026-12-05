@@ -21,7 +21,8 @@
     "spike:v3": "node spike/v3/run.mjs",
     "spike:v4": "node spike/v4/run.mjs",
     "spike:v5": "node spike/v5/run.mjs",
-    "spike:v6": "node spike/v6/run.mjs"
+    "spike:v6": "node spike/v6/run.mjs",
+    "spike:p1": "node spike/p1/run.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",

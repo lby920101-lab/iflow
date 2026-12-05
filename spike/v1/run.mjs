@@ -5,6 +5,7 @@
  * 结论写入 doc/p0/ADR-1 与 doc/p0/evidence/v1.json（脚本自动生成，便于复核）。
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { repoRoot } from '../../scripts/lib/repo.mjs';
@@ -16,6 +17,8 @@ const evidence = { phase: 'V1', startedAt: new Date().toISOString(), checks: [],
 const home = dshHome();
 const profile = 'iflow-dev';
 const port = 6110;
+/** 隔离服务数据目录：V1 只关心插件加载，不污染 ~/.iflow。 */
+const iflowHome = fs.mkdtempSync(path.join(os.tmpdir(), 'iflow-v1-home-'));
 
 function check(id, ok, detail) {
   results.push({ id, ok, detail });
@@ -27,7 +30,10 @@ function check(id, ok, detail) {
 async function bootOnce(label) {
   const command = dshCliCommand(['--profile', profile, '--port', String(port), '--no-open'], { home, cwd: repoRoot });
   const startedAt = Date.now();
-  const proc = spawnLines(command.command, command.args, { env: command.env, cwd: command.cwd });
+  const proc = spawnLines(command.command, command.args, {
+    env: { ...command.env, IFLOW_HOME: iflowHome },
+    cwd: command.cwd,
+  });
   const readyLine = await proc.waitFor(/dsh web: http:\/\/127\.0\.0\.1:\d+\/\?token=/, 90_000);
   const token = /token=([A-Za-z0-9_-]+)/u.exec(readyLine)?.[1];
   const readyMs = Date.now() - startedAt;
@@ -142,6 +148,7 @@ async function main() {
   fs.writeFileSync(path.join(evidenceDir, 'v1.json'), `${JSON.stringify(evidence, null, 2)}\n`);
 
   const failed = results.filter((item) => !item.ok);
+  fs.rmSync(iflowHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   process.stdout.write(`\nV1 ${failed.length === 0 ? 'PASS' : `FAIL (${failed.map((item) => item.id).join(', ')})`}\n`);
   process.exit(failed.length === 0 ? 0 : 1);
 }

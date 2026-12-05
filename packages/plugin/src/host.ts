@@ -50,7 +50,7 @@ export interface HostCommandDefinition {
   name: string;
   description: string;
   input?: { hint?: string };
-  handler(invocation: { agent?: unknown; rawInput: string }): HostCommandResult;
+  handler(invocation: { agent?: unknown; rawInput: string }): HostCommandResult | Promise<HostCommandResult>;
 }
 
 export interface HostCommandResult {

@@ -1,0 +1,66 @@
+{
+  "phase": "P1",
+  "iflowHome": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p1-home-MvSH6q",
+  "checks": [
+    {
+      "id": "P1.1-host-ready",
+      "ok": true,
+      "detail": "dsh web: http://127.0.0.1:6116/?token=A4"
+    },
+    {
+      "id": "P1.2-plugin-manages-service",
+      "ok": true,
+      "detail": "[iflow] plugin loaded name=iflow version=0.1.0 pid=155148 registrations=service,command:iflow"
+    },
+    {
+      "id": "P1.3-service-autostart",
+      "ok": true,
+      "detail": "port=64310 pid=157012"
+    },
+    {
+      "id": "P1.4-self-heal",
+      "ok": true,
+      "detail": "新 pid=155808（旧 157012）"
+    },
+    {
+      "id": "P1.5-self-heal-again",
+      "ok": true,
+      "detail": "新 pid=158900"
+    },
+    {
+      "id": "P1.6-graceful-stop",
+      "ok": true,
+      "detail": "port 64319 已关闭"
+    },
+    {
+      "id": "P1.7-stale-runtime-recovered",
+      "ok": true,
+      "detail": "新 pid=156380"
+    },
+    {
+      "id": "P1.8-desktop-untouched",
+      "ok": true,
+      "detail": "哈希一致"
+    }
+  ],
+  "restarts": [
+    {
+      "from": 157012,
+      "to": 155808
+    },
+    {
+      "from": 155808,
+      "to": 158900
+    }
+  ],
+  "boot": {
+    "schemaVersion": 1,
+    "protocolVersion": 1,
+    "port": 64310,
+    "token": "c9dd9fa95f247eff63e3acafc70383c38abb532e12238121511c440c6f0a72cc",
+    "pid": 157012,
+    "version": "0.1.0",
+    "startedAt": "2026-12-05T04:49:16.416Z",
+    "home": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p1-home-MvSH6q"
+  }
+}
