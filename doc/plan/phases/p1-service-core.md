@@ -28,11 +28,11 @@ P0 的 ADR-1 通过；脚手架、插件加载、服务握手、`node:sqlite` �
 
 ## 4. 任务
 
-- [ ] T1.1 `packages/shared`：协议类型、zod schema、错误码表、版本常量。
-- [ ] T1.2 存储层：按项目懒加载连接、WAL、`busy_timeout`、迁移器、仓储基类（强制 `project_id` 过滤）。
-- [ ] T1.3 控制面：项目注册表（slug 唯一、根目录、`max_concurrent_workers`、归档）；创建时建库 + 建目录 + 初始迁移。
-- [ ] T1.4 服务路由骨架 + 中间件（鉴权、日志、请求 id、脱敏、速率限制占位）。
-- [ ] T1.5 事件流：`event_log` 追加 + NDJSON 推送 + `since` 补发 + 心跳；客户端断线重连。
+- [x] T1.1 `packages/shared`：协议类型、zod schema、错误码表、版本常量。（`src/project.ts`：slug 规则、create/patch/项目/事件 schema；错误体加 `details`）
+- [x] T1.2 存储层：按项目懒加载连接、WAL、`busy_timeout`、迁移器、仓储基类（强制 `project_id` 过滤）。（`src/store/{connection,migrate,control,project}.ts`；每个迁移一个事务，失败回滚；`project_id` 由闭包绑定）
+- [x] T1.3 控制面：项目注册表（slug 唯一、根目录、`max_concurrent_workers`、归档）；创建时建库 + 建目录 + 初始迁移。（`src/domain/projects.ts`；`DELETE` = 归档，可 `archived:false` 恢复）
+- [x] T1.4 服务路由骨架 + 中间件（鉴权、日志、请求 id、脱敏、速率限制占位）。（`src/http/*`；405/413/415 映射，统一 `{error:{code,message,details}}`）
+- [ ] T1.5 事件流：`event_log` 追加 + NDJSON 推送 + `since` 补发 + 心跳；客户端断线重连。（当前 `/v1/projects/:slug/events` 返回 501 占位）
 - [ ] T1.6 插件生命周期：探测/拉起/退避/Jitter/最大重试/优雅退出/单实例；UI 状态条（运行/重启中/失败 + 一键重启）。
 - [ ] T1.7 插件 HTTP 客户端：token 注入、超时、幂等 GET 重试、错误映射、版本校验。
 - [ ] T1.8 SPA 壳：项目列表/切换、空态/错误态/加载态；服务状态页；i18n 骨架。

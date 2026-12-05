@@ -7,20 +7,26 @@ import {
   ERROR_CODES,
   HEALTH_PATH,
   IFLOW_VERSION,
+  PROTOCOL_VERSION,
   SHUTDOWN_PATH,
   UI_PATH,
   uiUrl,
-  type ApiErrorBody,
+  formatReadyLine,
   type HealthResponse,
   type ReadyLine,
   type RuntimeFile,
-  formatReadyLine,
-  PROTOCOL_VERSION,
+  type ErrorCode,
 } from '@iflow/shared';
 import { loadConfig } from './config.js';
-import { checkDb, openControlDb, type ControlDb } from './db.js';
+import { DomainError } from './domain/errors.js';
+import { ProjectService } from './domain/projects.js';
+import { createProjectsRouter } from './http/projects-router.js';
+import { createRateLimiter } from './http/rate-limit.js';
+import { redactUrl } from './http/redact.js';
+import { BodyError, sendError, sendJson } from './http/respond.js';
 import { createLogger, type Logger } from './logger.js';
 import { isProcessAlive, makeRuntimeFile, readRuntimeFile, removeRuntimeFile, writeRuntimeFile } from './runtime.js';
+import { openControlStore, type ControlStore } from './store/control.js';
 import { renderWorkbench } from './ui.js';
 
 const COOKIE_NAME = 'iflow_token';
@@ -58,19 +64,27 @@ interface RequestContext {
   url: URL;
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  const text = JSON.stringify(body);
+/** 同进程内的单实例登记：跨进程靠 runtime 文件的 pid 存活检查，同进程靠它。 */
+const activeHomes = new Set<string>();
+
+function sendApiError(
+  res: ServerResponse,
+  status: number,
+  code: ErrorCode,
+  message: string,
+  details?: unknown,
+  requestId?: string,
+): void {
+  const headers: Record<string, string> = requestId ? { 'x-request-id': requestId } : {};
+  const text = JSON.stringify(apiError(code, message, details));
   res.writeHead(status, {
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(text),
     'cache-control': 'no-store',
     'x-iflow-version': IFLOW_VERSION,
+    ...headers,
   });
   res.end(text);
-}
-
-function sendError(res: ServerResponse, status: number, body: ApiErrorBody): void {
-  sendJson(res, status, body);
 }
 
 function parseCookies(header: string | undefined): Record<string, string> {
@@ -105,13 +119,8 @@ function readToken(req: IncomingMessage, url: URL, allowQueryToken: boolean): st
   return parseCookies(req.headers.cookie)[COOKIE_NAME];
 }
 
-/** 同进程内的单实例登记：跨进程靠 runtime 文件的 pid 存活检查，同进程靠它。 */
-const activeHomes = new Set<string>();
-
 function acquireGuard(home: string, logger: Logger): void {
-  if (activeHomes.has(home)) {
-    throw new AlreadyRunningError(process.pid);
-  }
+  if (activeHomes.has(home)) throw new AlreadyRunningError(process.pid);
   const existing = readRuntimeFile(home);
   if (existing && existing.pid !== process.pid && isProcessAlive(existing.pid)) {
     logger.warn('existing instance detected', { pid: existing.pid, port: existing.port });
@@ -119,9 +128,15 @@ function acquireGuard(home: string, logger: Logger): void {
   }
 }
 
+function requestIdOf(req: IncomingMessage): string {
+  const header = req.headers['x-request-id'];
+  if (typeof header === 'string' && /^[\w.:-]{1,80}$/u.test(header)) return header;
+  return crypto.randomUUID();
+}
+
 /**
- * 启动最小服务：监听 127.0.0.1、写 runtime 文件、打印 IFLOW_READY。
- * 路由只有 /v1/health、/v1/shutdown、/ui —— P0 的 delta。
+ * 启动服务：监听 127.0.0.1、写 runtime 文件、打印 IFLOW_READY。
+ * 路由：/v1/health、/v1/shutdown、/ui、/v1/projects*（P1 T1.3/T1.4）。
  */
 export async function startService(options: StartOptions = {}): Promise<StartedService> {
   const config = loadConfig();
@@ -134,13 +149,16 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
 
   acquireGuard(home, logger);
   activeHomes.add(home);
-  let control: ControlDb;
+  let control: ControlStore;
   try {
-    control = openControlDb(home);
+    control = openControlStore(home);
   } catch (error) {
     activeHomes.delete(home);
     throw error;
   }
+  const projects = new ProjectService({ home, control, logger });
+  const router = createProjectsRouter(projects);
+  const limiter = createRateLimiter();
   const token = options.token ?? config.token ?? crypto.randomBytes(32).toString('hex');
 
   const runtime = makeRuntimeFile({ port: 0, token, version, home });
@@ -153,6 +171,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
       closed = true;
       await new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeAllConnections();
+      projects.close();
       control.close();
       activeHomes.delete(home);
       removeRuntimeFile(home, token);
@@ -162,16 +181,16 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   };
 
   const handle = async ({ req, res, url }: RequestContext): Promise<void> => {
+    const path = url.pathname;
     if (closed) {
-      sendError(res, 503, apiError(ERROR_CODES.SHUTTING_DOWN, '服务正在退出'));
+      sendError(res, 503, ERROR_CODES.SHUTTING_DOWN, '服务正在退出');
       return;
     }
-    const path = url.pathname;
     const tokenOk = tokenEqual(readToken(req, url, path === UI_PATH) ?? '', token);
 
     if (path === HEALTH_PATH && req.method === 'GET') {
       if (!tokenOk) {
-        sendError(res, 401, apiError(ERROR_CODES.UNAUTHORIZED, '缺少或错误的本地 token'));
+        sendError(res, 401, ERROR_CODES.UNAUTHORIZED, '缺少或错误的本地 token');
         return;
       }
       const body: HealthResponse = {
@@ -181,7 +200,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
         schemaVersion: control.schemaVersion,
         pid: process.pid,
         uptimeMs: Date.now() - startedAtMs,
-        db: checkDb(control.db) ? 'ok' : 'unavailable',
+        db: control.db.prepare('SELECT 1 AS ok').get() ? 'ok' : 'unavailable',
       };
       sendJson(res, 200, body);
       return;
@@ -189,7 +208,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
 
     if (path === SHUTDOWN_PATH && req.method === 'POST') {
       if (!tokenOk) {
-        sendError(res, 401, apiError(ERROR_CODES.UNAUTHORIZED, '缺少或错误的本地 token'));
+        sendError(res, 401, ERROR_CODES.UNAUTHORIZED, '缺少或错误的本地 token');
         return;
       }
       sendJson(res, 202, { ok: true });
@@ -247,22 +266,62 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
 
     if (path.startsWith('/v1/')) {
       if (!tokenOk) {
-        sendError(res, 401, apiError(ERROR_CODES.UNAUTHORIZED, '缺少或错误的本地 token'));
+        sendError(res, 401, ERROR_CODES.UNAUTHORIZED, '缺少或错误的本地 token');
         return;
       }
-      sendError(res, 404, apiError(ERROR_CODES.NOT_FOUND, `没有该端点: ${req.method} ${path}`));
+      if (!limiter.hit()) {
+        sendError(res, 429, ERROR_CODES.RATE_LIMITED, '请求过于频繁（P1 占位限流）');
+        return;
+      }
+      const match = router.match(req.method ?? 'GET', path);
+      if (!match) {
+        sendError(res, 404, ERROR_CODES.NOT_FOUND, `没有该端点: ${req.method} ${path}`);
+        return;
+      }
+      if ('methodMismatch' in match) {
+        sendError(res, 405, ERROR_CODES.METHOD_NOT_ALLOWED, `方法不允许: ${req.method} ${path}`);
+        return;
+      }
+      await match.handler({ req, res, url, params: match.params });
       return;
     }
 
-    sendError(res, 404, apiError(ERROR_CODES.NOT_FOUND, `没有该资源: ${path}`));
+    sendError(res, 404, ERROR_CODES.NOT_FOUND, `没有该资源: ${path}`);
   };
 
   const server = http.createServer((req, res) => {
+    const requestId = requestIdOf(req);
+    const started = Date.now();
+    res.setHeader('x-request-id', requestId);
+    res.on('finish', () => {
+      logger.info('request', {
+        requestId,
+        method: req.method,
+        path: redactUrl(req.url ?? ''),
+        status: res.statusCode,
+        ms: Date.now() - started,
+      });
+    });
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
     handle({ req, res, url }).catch((error: unknown) => {
-      logger.error('request failed', { path: url.pathname, error: String(error) });
-      if (!res.headersSent) sendError(res, 500, apiError(ERROR_CODES.INTERNAL, '内部错误'));
-      else res.end();
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
+      if (error instanceof DomainError) {
+        sendApiError(res, error.status, error.code, error.message, error.details, requestId);
+        return;
+      }
+      if (error instanceof BodyError) {
+        sendApiError(res, error.status, ERROR_CODES.BAD_REQUEST, error.message, undefined, requestId);
+        return;
+      }
+      logger.error('request failed', {
+        requestId,
+        path: url.pathname,
+        error: error instanceof Error ? (error.stack ?? error.message) : String(error),
+      });
+      sendApiError(res, 500, ERROR_CODES.INTERNAL, '内部错误', undefined, requestId);
     });
   });
   server.keepAliveTimeout = 5_000;

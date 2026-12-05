@@ -82,6 +82,8 @@ export interface ApiErrorBody {
   error: {
     code: ErrorCode;
     message: string;
+    /** 可选的机器可读细节（校验问题、冲突对象等）；不含敏感信息。 */
+    details?: unknown;
   };
 }
 
@@ -89,7 +91,11 @@ export const ERROR_CODES = {
   UNAUTHORIZED: 'unauthorized',
   NOT_FOUND: 'not_found',
   BAD_REQUEST: 'bad_request',
+  VALIDATION_FAILED: 'validation_failed',
+  CONFLICT: 'conflict',
   METHOD_NOT_ALLOWED: 'method_not_allowed',
+  RATE_LIMITED: 'rate_limited',
+  PROJECT_ARCHIVED: 'project_archived',
   INTERNAL: 'internal',
   ALREADY_RUNNING: 'already_running',
   VERSION_MISMATCH: 'version_mismatch',
@@ -137,6 +143,9 @@ export function isCompatibleVersion(a: string, b: string): boolean {
 }
 
 /** 错误体构造，服务端与测试共用。 */
-export function apiError(code: ErrorCode, message: string): ApiErrorBody {
-  return { error: { code, message } };
+export function apiError(code: ErrorCode, message: string, details?: unknown): ApiErrorBody {
+  return details === undefined ? { error: { code, message } } : { error: { code, message, details } };
 }
+
+/** 项目/事件契约（zod schema 与推导类型）。 */
+export * from './project.js';

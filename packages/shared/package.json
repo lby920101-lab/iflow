@@ -12,6 +12,11 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist"],
-  "license": "MIT"
+  "files": [
+    "dist"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "zod": "^3.25.76"
+  }
 }
