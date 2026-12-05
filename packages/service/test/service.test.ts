@@ -61,6 +61,17 @@ describe('minimal service', () => {
     expect(typeof body.uptimeMs).toBe('number');
   });
 
+  it('accepts the token from the header, not from a /v1 query string', async () => {
+    const home = tempHome();
+    const service = await start(home);
+    const viaQuery = await fetch(`http://127.0.0.1:${service.port}/v1/health?token=${service.token}`);
+    expect(viaQuery.status).toBe(401);
+    const viaHeader = await fetch(`http://127.0.0.1:${service.port}/v1/health`, {
+      headers: { authorization: `Bearer ${service.token}` },
+    });
+    expect(viaHeader.status).toBe(200);
+  });
+
   it('exchanges the /ui query token for an HttpOnly cookie and serves the page', async () => {
     const home = tempHome();
     const service = await start(home);

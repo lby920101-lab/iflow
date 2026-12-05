@@ -92,13 +92,16 @@ function tokenEqual(a: string, b: string): boolean {
   return left.length === right.length && crypto.timingSafeEqual(left, right);
 }
 
-function readToken(req: IncomingMessage, url: URL): string | undefined {
+function readToken(req: IncomingMessage, url: URL, allowQueryToken: boolean): string | undefined {
   const header = req.headers.authorization;
   if (typeof header === 'string' && header.toLowerCase().startsWith('bearer ')) {
     return header.slice(7).trim();
   }
-  const queryToken = url.searchParams.get('token');
-  if (queryToken) return queryToken;
+  // 查询参数只用于 /ui 首屏注入：/v1/* 不接受 URL 里的 token，避免被日志/Referer 带出。
+  if (allowQueryToken) {
+    const queryToken = url.searchParams.get('token');
+    if (queryToken) return queryToken;
+  }
   return parseCookies(req.headers.cookie)[COOKIE_NAME];
 }
 
@@ -163,8 +166,8 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
       sendError(res, 503, apiError(ERROR_CODES.SHUTTING_DOWN, '服务正在退出'));
       return;
     }
-    const tokenOk = tokenEqual(readToken(req, url) ?? '', token);
     const path = url.pathname;
+    const tokenOk = tokenEqual(readToken(req, url, path === UI_PATH) ?? '', token);
 
     if (path === HEALTH_PATH && req.method === 'GET') {
       if (!tokenOk) {
