@@ -74,6 +74,6 @@ P0 的 ADR-1 通过；脚手架、插件加载、服务握手、`node:sqlite` �
 |---|---|
 | 实际工时 | 约 1.5 小时墙钟（AI 辅助，含真机自愈验证）；原估算 8 人日面向人工评审与 UI 打磨 |
 | 偏差 | ① 验收 2 的「工具路径」交叉访问：P1 delta 本无工具，实际只覆盖 API/路径/库；工具隔离顺延到 P2 T2.4；② 验收 1 的「UI 状态如实反映」以 `/iflow` 命令输出与 `/ui` 状态页为准，未做断线期间的可视化状态条；③ 验收 3 的 30s 断线以「since 续传不重」测试代表（`events.test.ts`），未真的等 30s |
-| 遗留 | ① 插件 `dispose` 只在正常退出执行，硬杀宿主会留陈旧 `runtime.json`（下次启动覆盖；P7 混沌收紧）；② 事件流为 300ms 轮询，SSE/背压优化留 P3 |
-| 决策变更 | ① 事件流心跳行不带 `seq`（`{heartbeat:true,at}`），客户端按 `seq` 去重；② SPA 采用单文件内联（无构建步骤），与 P7 便携包一致 |
+| 遗留 | ① 插件 `dispose` 只在正常退出执行，硬杀宿主会留陈旧 `runtime.json`（下次启动覆盖；P7 混沌收紧）；② 事件流为 300ms 轮询，SSE/背压优化留 P3；③ 控制面 `insertProject` 与 `project/created` 事件分属两库、非原子，失败会留「有登记无事件」，补偿删除留 P2/P7；④ 调度所需地基（`withTransaction`、`project.timezone`、tick 生命周期、`/dispatch` 限流、`host.ts` 的 `agents`）不在 P1 范围，已列为 P2 **T2.0**，先于 worker 代码合入。 |
+| 决策变更 | ① 事件流心跳行不带 `seq`（`{heartbeat:true,at}`），客户端按 `seq` 去重；② SPA 采用单文件内联（无构建步骤），与 P7 便携包一致；③ P1 收尾补丁：`runtime.schemaVersion` 改为真实迁移版本（原写死 1，`RuntimeFile` 类型曾是字面量 `1`），`ReadyLine` 增可选 `schemaVersion`，旧服务缺省按 1 兼容。 |
 | 验收 | ① 自愈：`spike/p1` 连续两次强杀均恢复；② 隔离：`isolation.test.ts` 全绿（工具路径见偏差）；③ 事件续传：`events.test.ts` 不重不丢；④ `npm run check` 62 测试通过、迁移空库/旧库/失败回滚均覆盖 |

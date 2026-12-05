@@ -31,9 +31,10 @@ P1 的项目隔离、事件流、插件生命周期可用；ADR-1 已确认会�
 
 ## 4. 任务
 
+- [ ] T2.0 地基补强（**先于任何 worker 代码，必须带单测**）：`withTransaction`（`BEGIN IMMEDIATE`）、控制面 v3 `project.timezone`、`startService` 内 tick 宿主与关闭顺序（停 tick → 在途 claim 返回 503 → 关库）、`/dispatch/*` 独立限流、`host.ts` 增加 `agents` 结构性类型（`inject` 追加 `agents`）。
 - [ ] T2.1 领域模型 + 5 态状态机（`idle/running/waiting/attention/paused` + `wait_reason` / `attention_reason`）+ 非法迁移拒绝 + `status_version` CAS（丢弃乱序上报）；单测覆盖全部边。
 - [ ] T2.2 会话管理器（宿主侧）：create/attach/steer/interrupt/dispose；错误与超时；状态同步到服务。
-- [ ] T2.3 调度决策（服务）：`work_request` 入库/去重/排序/合并窗、闸门骨架、名额租约、TTL 回收、孤儿租约对账（启动扫描）、`claim`/`settle` 端点；基础设施：`withTransaction`（`BEGIN IMMEDIATE`）、控制面 v3 `project.timezone`、服务内 tick 宿主（close 顺序：停 tick → 关库）。
+- [ ] T2.3 调度决策（服务）：`work_request` 入库/去重/排序/合并窗、闸门骨架、名额租约、TTL 回收、孤儿租约对账（启动扫描）、`claim`/`settle` 端点；基础设施见 T2.0。
 - [ ] T2.4 工具集与权限：工具可见性按工人策略裁剪；agent 权限位在工具层校验（能否创建工人、能否中断他人等）。**承接 P1 验收 2 的工具路径交叉访问测试**（项目 A 的工人工具不得读写项目 B）。
 - [ ] T2.5 会话日志：服务侧索引 `session_id → 日志路径/摘要`；SPA 分页/筛选/导出。
 - [ ] T2.6 重启流程：软/硬两条路径 + 幂等（重复点击不产生双会话）。
