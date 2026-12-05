@@ -84,7 +84,7 @@ queued --长轮询取走--> delivered --ack--> acked
 - 工具 `channel_set_listen_level(channelId, level)`：只改**调用者自己**的级别，无审批；服务写 `channel.listen_level_changed` 事件（channelId/workerId/from/to/updatedBy/at），同级别重复设置不产生第二条审计。
 - `message_subscribe` 是“加入并订阅”的便捷工具：非成员先 POST 成员（默认级别 mention），已是成员则 PATCH。
 - 模板默认策略：`TemplateService.create` 未显式给 `listenPolicy` 时写 `{level:'mention'}`；模板工具描述给出调整规则（共享频道 mention、噪声 silent、核心协作 full）。
-- @ 解析：`@` 前不能是字母/数字/下划线（排除邮箱）；先按 workerId 精确匹配，再按名字；同名多人视为歧义、不解析（调用方应改用 ID）；返回去重且保持正文顺序。
+- @ 解析：`@` 前不能是字母/数字/下划线（排除邮箱）；先按 workerId 精确匹配，再按名字**最长前缀**匹配（支持含空格的名字，后缀必须是词边界）；同名多人视为歧义、不解析（调用方应改用 ID）；返回去重且保持正文顺序。
 - 提及候选人取项目内全部工人；实际扇出再按频道成员过滤。
 
 ## 6. 超限原子事务（T3.4/D6）

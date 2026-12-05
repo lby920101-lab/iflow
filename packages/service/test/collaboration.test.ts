@@ -116,6 +116,18 @@ describe('worker templates (T2.8)', () => {
     expect((await api(service, `/v1/projects/demo/templates/${template.id}`)).status).toBe(404);
   });
 
+  it('defaults the template listen policy to the conservative mention level', async () => {
+    const home = tempHome();
+    const service = await start(home);
+    await createProject(service);
+    const response = await api(service, '/v1/projects/demo/templates', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'Default policy' }),
+    });
+    expect(response.status).toBe(201);
+    expect(((await response.json()) as WorkerTemplate).listenPolicy).toEqual({ level: 'mention' });
+  });
+
   it('rejects unknown templates and invalid template fields', async () => {
     const home = tempHome();
     const service = await start(home);

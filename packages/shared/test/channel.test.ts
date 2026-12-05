@@ -52,6 +52,13 @@ describe('频道/消息契约（T3.1）', () => {
     expect(resolveMentions('价格 100%_off', [alice])).toEqual([]);
   });
 
+  it('resolves names with spaces by longest prefix and respects boundaries', () => {
+    const aliceSmith = { id: 'w-alice-smith', name: 'Alice Smith' };
+    expect(resolveMentions('@Alice Smith 看一下', [alice, aliceSmith])).toEqual(['w-alice-smith']);
+    expect(resolveMentions('@Alice, 看一下', [alice, aliceSmith])).toEqual(['w-alice']);
+    expect(resolveMentions('@AliceSmith 不算', [alice, aliceSmith])).toEqual([]);
+  });
+
   it('keeps occurrences in body order and deduplicates', () => {
     expect(resolveMentions('@Alice @张三 @Alice', [alice, zhang])).toEqual(['w-alice', 'w-zhang']);
   });

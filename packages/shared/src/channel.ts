@@ -201,35 +201,13 @@ export interface MentionCandidate {
   name: string;
 }
 
-interface MentionToken {
-  start: number;
-  token: string;
+interface MentionCandidateIndex {
+  byId: Map<string, MentionCandidate>;
+  byName: Map<string, MentionCandidate[]>;
+  sortedByNameLength: MentionCandidate[];
 }
 
-function mentionTokens(body: string): MentionToken[] {
-  const tokens: MentionToken[] = [];
-  for (let index = 0; index < body.length; index += 1) {
-    if (body[index] !== '@') continue;
-    const before = index === 0 ? '' : (body[index - 1] ?? '');
-    // 避免把邮箱（a@b.com）当提及：@ 前一个字符不能是字母/数字/下划线。
-    if (/[\p{L}\p{N}_]/u.test(before)) continue;
-    const rest = body.slice(index + 1);
-    const match = /^([\p{L}\p{N}_-]{1,64})/u.exec(rest);
-    if (!match?.[1]) continue;
-    tokens.push({ start: index, token: match[1] });
-    index += match[1].length;
-  }
-  return tokens;
-}
-
-/**
- * 解析 @提及（T3.3）：@工人名 / @工人ID；重名以 ID 优先。
- *
- * - 先按 ID 精确匹配；再按名字精确匹配；
- * - 同名多人时视为歧义，不解析（调用方应改用 ID）；
- * - 返回去重后的 workerId，保持正文出现顺序。
- */
-export function resolveMentions(body: string, candidates: readonly MentionCandidate[]): string[] {
+function indexCandidates(candidates: readonly MentionCandidate[]): MentionCandidateIndex {
   const byId = new Map<string, MentionCandidate>();
   const byName = new Map<string, MentionCandidate[]>();
   for (const candidate of candidates) {
@@ -238,16 +216,65 @@ export function resolveMentions(body: string, candidates: readonly MentionCandid
     list.push(candidate);
     byName.set(candidate.name, list);
   }
+  return {
+    byId,
+    byName,
+    sortedByNameLength: [...candidates].sort((a, b) => b.name.length - a.name.length),
+  };
+}
 
+/**
+ * 解析 @提及（T3.3）：@工人名 / @工人ID；重名以 ID 优先。
+ *
+ * - ID 精确匹配优先（避免“名字恰好等于别人的 ID”时歧义）；
+ * - 名字按最长前缀匹配，支持含空格的名字，并要求后缀是词边界；
+ * - 同名多人视为歧义，不解析（调用方应改用 ID）；
+ * - 返回去重后的 workerId，保持正文出现顺序。
+ */
+export function resolveMentions(body: string, candidates: readonly MentionCandidate[]): string[] {
+  const index = indexCandidates(candidates);
   const resolved: string[] = [];
   const seen = new Set<string>();
-  for (const { token } of mentionTokens(body)) {
-    const byIdMatch = byId.get(token);
-    const byNameMatches = byName.get(token) ?? [];
-    const match = byIdMatch ?? (byNameMatches.length === 1 ? byNameMatches[0] : undefined);
-    if (!match || seen.has(match.id)) continue;
-    seen.add(match.id);
-    resolved.push(match.id);
+
+  for (let position = 0; position < body.length; position += 1) {
+    if (body[position] !== '@') continue;
+    const before = position === 0 ? '' : (body[position - 1] ?? '');
+    // 避免把邮箱（a@b.com）当提及：@ 前一个字符不能是字母/数字/下划线。
+    if (/[\p{L}\p{N}_]/u.test(before)) continue;
+    const rest = body.slice(position + 1);
+
+    // 1) ID 精确匹配（最多 64 个 id 字符）。
+    const idToken = /^([\p{L}\p{N}_-]{1,64})/u.exec(rest)?.[1];
+    const byId = idToken ? index.byId.get(idToken) : undefined;
+    if (byId) {
+      if (!seen.has(byId.id)) {
+        seen.add(byId.id);
+        resolved.push(byId.id);
+      }
+      position += byId.id.length;
+      continue;
+    }
+
+    // 2) 名字最长前缀匹配；同长度的不同候选视为歧义。
+    let matched: MentionCandidate | undefined;
+    let matchedLength = 0;
+    let ambiguous = false;
+    for (const candidate of index.sortedByNameLength) {
+      if (!rest.startsWith(candidate.name)) continue;
+      const after = rest.charAt(candidate.name.length);
+      if (/[\p{L}\p{N}_]/u.test(after)) continue;
+      if (candidate.name.length > matchedLength) {
+        matched = candidate;
+        matchedLength = candidate.name.length;
+        ambiguous = (index.byName.get(candidate.name)?.length ?? 0) !== 1;
+      }
+    }
+    if (!matched || ambiguous) continue;
+    if (!seen.has(matched.id)) {
+      seen.add(matched.id);
+      resolved.push(matched.id);
+    }
+    position += matchedLength;
   }
   return resolved;
 }
