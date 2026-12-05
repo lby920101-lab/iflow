@@ -19,7 +19,7 @@
     {
       "id": "V5.3-spa-served",
       "ok": true,
-      "detail": "HTTP 200, 2931 bytes"
+      "detail": "HTTP 200, 16466 bytes"
     },
     {
       "id": "V5.3-no-external-assets",
@@ -37,7 +37,7 @@
       "detail": "cookie 直接访问 /v1/health = 200"
     }
   ],
-  "home": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-v5-kgDmxX",
-  "url": "http://127.0.0.1:62678/ui?token=<redacted>",
-  "port": 62678
+  "home": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-v5-0NnA6I",
+  "url": "http://127.0.0.1:54045/ui?token=<redacted>",
+  "port": 54045
 }

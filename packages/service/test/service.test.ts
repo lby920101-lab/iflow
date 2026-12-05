@@ -88,6 +88,11 @@ describe('minimal service', () => {
     expect(page.status).toBe(200);
     const html = await page.text();
     expect(html).toContain('iflow 工作台');
+    // P1 SPA 壳：项目列表、状态页、事件列表、i18n 字典都在同一页面里。
+    expect(html).toContain('新建项目');
+    expect(html).toContain('event-list');
+    expect(html).toContain('#/status');
+    expect(html).toContain("'zh-CN'");
     expect(page.headers.get('content-security-policy')).toContain("default-src 'none'");
 
     const anonymous = await fetch(`http://127.0.0.1:${service.port}/ui`, { redirect: 'manual' });

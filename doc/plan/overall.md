@@ -47,6 +47,7 @@
 5. 工作平台：项目制工作区；账户（身份区分，密码明文存工人工作区，文件 600/ACL + 日志/API 脱敏）；频道（建/归档/强制中断、三档监听、条数上限、超限中断并写死警告、历史可查）。
 6. 后台工人管理页：会话日志、中止、重启、预算查看与调整。
 7. 对外 API（REST + 可选 MCP）与独立 Web 工作台。
+8. 调度：自动唤醒、项目级并发与租约、定时触发与时间窗（谷时）、可插拔闸门。
 
 ### 2.2 范围外
 
@@ -103,6 +104,7 @@
 | 能力 | 插件（host） | 服务 | 工作台 SPA | dsh 内核 |
 |---|---|---|---|---|
 | 工人执行（模型/turn/tool） | 编排（创建会话、steer、中断） | 只存元数据 | — | 提供 agent-loop/session |
+| 调度（队列/租约/闸门） | 执行：唤醒、steer、settle 上报 | ✅ 决策：合并、排序、闸门、租约 | 展示排队与窗口 | 提供会话 |
 | 频道消息持久化与检索 | 桥接推送 | ✅ | 展示 | — |
 | 监听级别 | 提供工具入口 | 校验 + 审计 | 展示 | — |
 | 预算计量 | 采集 usage | 记账/限额判定 | 展示/调额 | 产出 usage |
@@ -117,6 +119,7 @@
 3. **HTTP**：服务自带 `node:http` 监听，不挂在 dsh webServer 上——「重活走服务」且服务独立于 GUI 生命周期；插件只做端口/令牌发现与转发。
 4. **前端**：服务托管 SPA，插件只提供入口（命令/菜单/按钮打开 `http://127.0.0.1:<port>/ui`）；浏览器与 Electron 内嵌视图共用同一页面，不再依赖宿主槽位。
 5. **usage**：订阅会话 `assistant/message` 事件的 `data.usage`，产生 `usage_record`（幂等键：`sessionId + event.seq`；`turn/step/attempt` 只作属性——同一 step 的 LLM 重试会换 `attemptId` 并可能再产生一条 assistant 消息，`turn+step` 不唯一，见 ADR-1 §4），按 DeepSeek 单价表折算金额。
+6. **调度闭环**：服务 `POST /dispatch/claim`（带当前可用名额）→ 派工单；插件 `agents.resume` + `followup` → turn 结束 `POST /dispatch/{leaseId}/settle`。事件流另推 `dispatch.available` 降低延迟，但 **claim 是权威路径**，推送丢失不影响正确性。
 
 ### 3.4 进程与生命周期
 
@@ -141,6 +144,34 @@
 - 每库启用 WAL、外键、`busy_timeout`；迁移按 `schema_version` 顺序执行，失败即回滚。
 - 便携：上述根目录可由 `IFLOW_HOME` 覆盖；迁移到新设备时整目录复制 + 安装脚本注册插件即可。
 
+### 3.7 调度与唤醒
+
+**谁调度**：触发、决策、执行三层分离——决策在服务、执行在插件、触发来自多个源。
+
+| 层 | 归属 | 职责 | 失败时 |
+|---|---|---|---|
+| 触发 Trigger | 频道桥 / 看板 / 定时器 / 对外 API / 人工 | 产生 `work_request`（source、去重键、优先级、载荷） | 重试后进 dead letter，不阻塞其它触发 |
+| 决策 Dispatcher | 服务 | 合并、排序、闸门求值、租约授予、超时回收 | 插件离线时继续排队；重启后从 `work_request` 恢复 |
+| 执行 Actuator | 插件 | `agents.resume` → `followup`（唤醒/冷恢复）→ 跑 turn → settle 上报 | 退避重试；租约 TTL 到期由服务回收并重排 |
+
+**投递 ≠ 唤醒**：频道消息先落库进队列，开不开 turn 由闸门决定——`followup` 一调用就产生费用，必须放在闸门之后。同一工人的多条待办在派工时**合并成一个 turn**（默认 2s 合并窗、最多 20 条），降低空转与 token 成本。
+
+**闸门（可插拔，按序求值：allow / defer / deny）**：
+`项目暂停 → 工人状态 → 并发名额 → 预算余额（P4）→ 时间窗（P4）→ 幂等去重`。
+新增策略 = 新增一个 gate，不改调度器主干——这是「未来拓展」的落点。
+
+**唤醒语义**（依据 ADR-1 V3 实测）：
+- 冷恢复：`resume({ resumeSessionId })` 会追加 `session/end-seed` 边界事件，对账按「前缀一致 + 边界事件」而非条数。
+- 幂等：`work_request.id` 全局唯一，插件按 id 去重；重复派工只执行一次。
+- 失败分类：模型/额度错误 → 不可重试，dead letter + 通知；会话损坏 → 工人置 `failed`，人工介入；临时错误 → 退避 3 次（5s / 30s / 2m）。
+
+**时间维度（P4 实现）**：
+- `schedule`：once / cron，按项目时区求值；`catchup = skip | once | all`（默认 skip，规划类默认 once）。
+- `work_window`：周几 + 时段 + 时区，`enforce = batch | all`。`batch` 只拦后台任务，人工与 @提及照常；`all` 全部拦。
+- 优先级：`interactive`（人工、@提及，立即）与 `batch`（后台任务，等窗口）。「只想谷时工作」= 默认 batch + 窗口设为谷时段 + `enforce=all`。
+- 谷时计价：`price_window` 的时段倍率叠加在 `model_price` 上，按每条 usage 的发生时刻计价并记录倍率，账单可解释。
+- 体验：SPA 必须显示 `deferred` 原因与「下次窗口开始时间」，否则用户会以为坏了（R11）。
+
 ## 4. 关键设计决策（ADR 摘要）
 
 | ID | 决策 | 理由 | 备选与否决原因 |
@@ -155,6 +186,9 @@
 | D8 | 监听级别**由工人 skill 决定**，平台只提供 `set_listen_level` 工具 + 审计 | 澄清结论；保持「流程由 skill 拼装」的积木哲学 | 管理员配置级别：把策略写死在平台里，违反积木化 |
 | D9 | UI 为**服务托管 SPA**，插件只放入口 | 澄清结论允许独立页面；去掉宿主槽位依赖 | 内嵌原生页面：受 DSH 客户端 API 约束，且 rc 期不稳定 |
 | D10 | 分发为**目录 + 安装脚本**的便携包 | 澄清结论：只要换设备能用 | npm 发布/插件市场：增加维护面，当前无人消费 |
+| D11 | **调度三权分离**：触发（多源写 `work_request`）/ 决策（服务）/ 执行（插件唤醒） | 插件离线仍可排队与恢复；DSH 调用只出现在插件；执行方崩溃不影响队列 | 工人自循环（每工人常驻 loop 自己 sleep）：费用不可预期、无法按项目限并发 |
+| D12 | **闸门可插拔**，时间窗只是普通闸门 | 未来加策略（谷时、额度、审批）不改调度主干 | 把窗口写进调度循环：每加一个策略都要改核心 |
+| D13 | 定时用**服务侧 `schedule` 表**，不复用 `dsh-tool-schedule` | 后者是会话内提醒、随会话生命周期，无法与项目级窗口/计价联动 | 让工人自己 sleep 定时：宿主重启即丢 |
 
 ## 5. 数据模型（核心表，字段从简）
 
@@ -166,6 +200,11 @@
 | `worker_template` | id, project_id, name, persona, preset_id, model, tools_json, listen_policy_json, default_budget_json | HR 维护的工人模板库（含监听级别策略） |
 | `worker_session` | worker_id, session_id, cwd, started_at, ended_at, exit_reason, last_log_ref | 一会话一行，支持重启与冷恢复 |
 | `handoff` | id, from_worker, to_worker, task, context_refs, decisions, open_questions, artifacts, next_actions, budget_spent, created_at | **固定字段**交接记录，非自由摘要 |
+| `work_request` | id, project_id, worker_id, source(channel\|board\|schedule\|api\|manual), source_ref, priority(interactive\|batch), status(queued\|leased\|running\|done\|failed\|deferred\|dead), dedupe_key, payload_json, attempts, next_attempt_at, defer_reason, created_at, settled_at | 调度单元；`(project_id, dedupe_key)` 唯一 |
+| `dispatch_lease` | id, project_id, worker_id, request_ids_json, acquired_at, heartbeat_at, expires_at, status(active\|settled\|expired) | 名额租约；TTL 回收 |
+| `schedule` | id, project_id, worker_id, kind(once\|cron), expr, tz, catchup, payload_json, enabled, next_run_at, last_run_at | 定时触发；按项目时区 |
+| `work_window` | id, project_id, weekdays, start_min, end_min, tz, enforce(batch\|all), enabled | 允许工作的时间窗 |
+| `price_window` | id, model, weekdays, start_min, end_min, tz, multiplier_bp | 谷时倍率，叠加在 `model_price` 上 |
 | `account` | id, project_id, name, note, secret_ref, created_at | 仅身份区分；密码可选，正文在 600 文件中 |
 | `channel` | id, project_id, name, topic, msg_limit, msg_count, status(active\|archived), archived_at, created_by | `msg_limit` 由 AI 创建时给出 |
 | `channel_member` | channel_id, worker_id, listen_level(full\|mention\|silent), joined_at, updated_by, updated_at | 级别由工人 skill 经工具设置，变更留审计 |
@@ -179,15 +218,15 @@
 
 ## 6. 里程碑与节奏
 
-合计 **74 人日**；单人约 **15 周**（含 10% 缓冲），双人 **9–10 周**（P4 与 P5 并行）。
+合计 **82 人日**；单人约 **17 周**（含 10% 缓冲），双人 **10–11 周**（P4 与 P5 并行）。
 
 | 里程碑 | 目标 | 主要交付 | 退出标准 | 预估 |
 |---|---|---|---|---|
 | **M0 技术验证** | 把「不可能」变成「已确认」 | 插件骨架；服务子进程握手；`node:sqlite` 落库；工人会话 steer + usage 采集；SPA 挂载与入口；ADR-1 | 6 项验证全部在真机跑通；风险项有结论 | 1.5 周 |
 | **M1 服务骨架** | 双进程协作 + 项目隔离成立 | 控制面/数据面 schema；迁移；REST 骨架；本地 token；事件流；插件生命周期（退避重启）；SPA 壳 | 杀服务进程后插件 3 次内自愈；两项目互不可见（含 API 交叉访问） | 1.5 周 |
-| **M2 AI 工人** | 能建、能跑、能停、能查 | 工人 CRUD；身份/预设/模型/工具集；会话生命周期；项目级并发调度；会话日志；重启；交接记录；模板库 | 3 工人并发跑、第 4 个排队；硬重启后冷恢复且日志完整 | 2.5 周 |
+| **M2 AI 工人与调度** | 能建、能跑、能停、能查、能自动唤醒 | 工人 CRUD；身份/预设/模型/工具集；会话生命周期；**调度器（work_request / 租约 / claim / settle / 重试）**；会话日志；重启；交接记录；模板库 | 3 工人并发、第 4 个排队；插件被杀后租约 TTL 回收重排；同一 request 重复派工只跑一次 | 3 周 |
 | **M3 频道与消息** | 协作主通道可用 | 频道 CRUD/归档/强制中断；三档监听（skill 决策 + 工具 + 审计）；条数上限 + 写死警告 + 归档；检索；事件推送 | 超限瞬间：中断全部 turn、只写 1 条警告（仅频道号）、频道归档、历史可查 | 2.5 周 |
-| **M4 预算与工人管理** | 钱看得见、人能管住 | DeepSeek 计价账本；软/硬阈值；后台工人管理页（日志/中止/重启/调额）；账户（身份区分）；脱敏 | 金额与 DeepSeek 账单抽样一致；硬阈值自动中止、后台一键重启；日志零明文 | 1.5 周 |
+| **M4 预算、定时与工人管理** | 钱看得见、时间管得住、人能管住 | DeepSeek 计价账本；软/硬阈值；**时间窗 / cron / catchup / 谷时倍率**；后台管理页（日志/中止/重启/调额/排队原因）；账户；脱敏 | 窗口外请求保持 `deferred`、窗口开启自动执行；金额与账单抽样一致；日志零明文 | 2 周 |
 | **M5 看板与百科** | 第二类协作积木 | 看板列/卡/依赖/CAS；百科版本/标签/全文搜索/归档 | 两 worker 并发改卡不丢更新；1k 页搜索 P95 < 300ms | 2 周 |
 | **M6 对外 API 与 MCP** | 对外开放 | 对外 REST + token/scope/限流；OpenAPI；MCP Server（薄适配，可裁剪）；审计 | 第三方脚本仅凭 token 完成「发消息→查预算」闭环 | 1.5 周 |
 | **M7 加固与便携交付** | 可搬迁、可长期跑 | 混沌；性能；便携包（目录 + 安装脚本）；备份恢复；文档；安全清单 | 新设备按文档 10 分钟跑通；72h 压测无数据丢失 | 1.5 周 |
@@ -230,6 +269,8 @@
 | R7 | 语义缺口导致返工 | 中 | 澄清已完成（§2.3）；语义层与实现解耦，改语义不动存储 |
 | R8 | 「项目硬隔离」被工具旁路 | 高 | 仓储层强制 `project_id`；工具只接受当前项目上下文；交叉访问用例 |
 | R9 | 多设备搬迁时路径/运行时不匹配 | 中 | `IFLOW_HOME` 可覆盖 + 安装脚本自检 + 迁移演练（M7） |
+| R10 | 定时错过或重复触发 | 中 | `catchup` 策略 + `(project_id,dedupe_key)` 唯一 + 启动对账 |
+| R11 | 时间窗导致「看起来没反应」 | 中 | SPA 显示 `deferred` 原因与下次窗口；后台可「立即执行一次」 |
 
 ## 9. 已关闭问题与遗留项
 
@@ -238,6 +279,7 @@
 1. MCP 工具集范围：先只读（频道/看板/百科查询）还是含写操作？（P6 前定，可先只读）
 2. DeepSeek 单价表的维护方式：内置默认值 + 配置文件覆盖，是否需要 GUI 编辑？（P4 前定）
 3. 后台「中止/重启」的权限：仅本机用户，还是给 HR 工人也开权限位？（P4 前定）
+4. 谷时时段与倍率：按 DeepSeek 当期公告配置（默认 00:30–08:30，倍率可调），先内置默认值 + 配置文件覆盖（P4 前定）。
 
 ---
 

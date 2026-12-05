@@ -153,6 +153,18 @@ describe('project event stream', () => {
     expect(typeof beat?.at).toBe('string');
   });
 
+  it('resumes from the last seq without duplicating events', async () => {
+    const service = await start(tempHome());
+    await api(service, '/v1/projects', { method: 'POST', body: JSON.stringify({ slug: 'demo', name: 'Demo' }) });
+    const first = await collect(await api(service, '/v1/projects/demo/events?since=0&once=1'), 1);
+    const lastSeq = Number(first[0]?.seq ?? 0);
+
+    await api(service, '/v1/projects/demo', { method: 'PATCH', body: JSON.stringify({ name: 'Second' }) });
+    const resumed = await collect(await api(service, `/v1/projects/demo/events?since=${lastSeq}&once=1`), 5);
+    expect(resumed.map((line) => line.seq)).toEqual([lastSeq + 1]);
+    expect(resumed.map((line) => line.type)).toEqual(['project/updated']);
+  });
+
   it('validates project and since', async () => {
     const service = await start(tempHome());
     expect((await api(service, '/v1/projects/missing/events?once=1')).status).toBe(404);
