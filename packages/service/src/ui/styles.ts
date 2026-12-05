@@ -74,6 +74,7 @@ export const STYLES = `
   /* 手动浅色：系统是深色时也强制浅色（含 select/滚动条等原生控件）。 */
   :root[data-theme="light"] { color-scheme: light; }
   * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+  [hidden] { display: none !important; }
   html, body { height: 100%; }
   body {
     margin: 0;
@@ -259,63 +260,110 @@ export const STYLES = `
   .channels li a:hover { border-color: var(--accent-border); }
   .channels li a.archived { opacity: .6; }
   .channels .meta { color: var(--muted); font-size: 12px; margin-left: auto; }
+  .channel-hash { color: var(--muted); font-weight: 700; font-size: 16px; }
+  .channel-main { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+  .channel-name { font-weight: 600; }
+  .channel-topic { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  /* 频道详情 */
-  .channel-layout { display: grid; grid-template-columns: minmax(0, 1fr) 288px; gap: 16px; margin-top: 14px; align-items: start; }
-  .msg-stream {
-    position: relative; height: 520px; overflow: auto;
-    border: 1px solid var(--line); border-radius: var(--radius);
-    background: var(--surface); padding: 4px 12px;
-    box-shadow: var(--shadow);
+  /* 频道详情：Slack/Teams 风格的头部 + 消息流 + composer + 成员栏 */
+  .chat {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden;
   }
-  .msg-row {
-    display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 10px;
-    height: 64px; padding: 5px 2px; overflow: hidden;
-    border-bottom: 1px solid var(--line);
+  .chat-head {
+    display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap;
+    padding: 12px 18px; border-bottom: 1px solid var(--line);
   }
-  .msg-row:last-child { border-bottom: 0; }
-  .avatar {
-    width: 34px; height: 34px; border-radius: 50%;
+  .chat-title { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .chat-hash { color: var(--muted); font-weight: 700; font-size: 18px; }
+  .chat-title h2 { margin: 0; font-size: 17px; }
+  .chat-topic { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
+  .chat-sub { color: var(--muted); font-size: 11.5px; width: 100%; order: 9; }
+  .chat-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+  .chat-actions .ghost { padding: 5px 9px; font-size: 12px; }
+  .chat-search {
+    display: flex; gap: 8px; padding: 10px 18px;
+    border-bottom: 1px solid var(--line); background: var(--surface-2);
+  }
+  .chat-search input { flex: 1; }
+  .chat-body {
+    display: grid; grid-template-columns: minmax(0, 1fr) 300px;
+    height: min(720px, calc(100vh - 200px)); min-height: 420px;
+  }
+  .chat-main { display: flex; flex-direction: column; min-width: 0; position: relative; }
+  .msg-stream { flex: 1; min-height: 0; overflow: auto; padding: 10px 18px 4px; }
+  .search-results { flex: 1; min-height: 0; overflow: auto; padding: 12px 18px; }
+
+  .msg { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 10px; padding: 4px 4px; position: relative; border-radius: 8px; }
+  .msg:hover, .msg:focus-within { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+  .msg-avatar {
+    width: 36px; height: 36px; border-radius: 50%;
     display: grid; place-items: center;
-    font-size: 12px; font-weight: 700; color: #fff;
+    font-size: 13px; font-weight: 700; color: #fff;
     background: linear-gradient(135deg, var(--accent), #8b5cf6);
     user-select: none;
   }
-  .msg-row.human .avatar { background: linear-gradient(135deg, #0ea5e9, #22c55e); }
-  .msg-row.system .avatar { background: var(--surface-2); color: var(--muted); }
-  .msg-content { min-width: 0; }
-  .msg-row .head { display: flex; gap: 8px; align-items: baseline; font-size: 11px; line-height: 1.45; color: var(--muted); }
-  .msg-row .sender { color: var(--fg); font-weight: 600; font-size: 12px; }
-  .msg-row .body {
-    margin-top: 2px; font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word;
-    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  .msg.human .msg-avatar { background: linear-gradient(135deg, #0ea5e9, #22c55e); }
+  .msg-gutter { width: 36px; display: flex; justify-content: center; align-items: flex-start; padding-top: 6px; }
+  .msg-time-hover { visibility: hidden; font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+  .msg-cont:hover .msg-time-hover, .msg-cont:focus-within .msg-time-hover { visibility: visible; }
+  .msg-body { min-width: 0; }
+  .msg-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .msg-sender { font-weight: 600; font-size: 13px; }
+  .msg-time { font-size: 11px; color: var(--muted); }
+  .msg-seq { font-size: 11px; color: var(--muted); opacity: .6; }
+  .msg-text { white-space: pre-wrap; word-break: break-word; font-size: 13.5px; line-height: 1.6; margin-top: 2px; }
+  .msg-quote {
+    border-left: 3px solid var(--accent-border); padding: 2px 8px; margin: 2px 0 4px;
+    color: var(--muted); font-size: 12px; background: var(--surface-2); border-radius: 4px;
   }
-  .msg-row.human .body { background: var(--accent-soft); border-radius: 8px; padding: 2px 8px; }
-  .msg-row.system .body { color: var(--bad); font-style: italic; }
+  .msg-actions {
+    position: absolute; top: 2px; right: 4px; display: none; gap: 4px;
+    padding: 2px; background: var(--surface);
+    border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow);
+  }
+  .msg:hover .msg-actions, .msg:focus-within .msg-actions { display: flex; }
+  .msg-actions .mini { padding: 3px 7px; font-size: 11px; }
+  .msg-system { text-align: center; margin: 12px 0; color: var(--muted); font-size: 12px; }
+  .day-divider { display: flex; align-items: center; gap: 10px; margin: 16px 0 8px; color: var(--muted); font-size: 11.5px; }
+  .day-divider::before, .day-divider::after { content: ''; height: 1px; background: var(--line); flex: 1; }
 
-  /* 发送栏与成员 */
-  .sendbar {
-    display: flex; gap: 8px; align-items: center; margin-top: 10px;
-    background: var(--surface); border: 1px solid var(--line);
-    border-radius: 12px; padding: 8px;
-    box-shadow: var(--shadow);
+  .composer { border-top: 1px solid var(--line); padding: 10px 14px 10px; background: var(--surface); }
+  .reply-bar {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 10px; margin-bottom: 6px;
+    background: var(--surface-2); border-left: 3px solid var(--accent);
+    border-radius: 8px; font-size: 12px; color: var(--muted);
   }
-  .sendbar textarea { flex: 1; min-height: 44px; border-color: transparent; background: transparent; resize: vertical; }
-  .sendbar textarea:focus { border-color: var(--line); box-shadow: none; }
-  .sendbar select { font-size: 12px; max-width: 190px; padding: 6px 8px; }
-  .members {
-    border: 1px solid var(--line); border-radius: var(--radius);
-    padding: 14px; background: var(--surface); box-shadow: var(--shadow);
+  .reply-bar .reply-text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .composer-row { display: flex; gap: 8px; align-items: flex-end; }
+  .composer-identity { max-width: 160px; font-size: 11.5px; padding: 5px 6px; align-self: center; }
+  .composer-row textarea { flex: 1; resize: none; min-height: 38px; max-height: 160px; border-radius: 10px; }
+  .composer-hint { font-size: 10.5px; color: var(--muted); margin-top: 4px; text-align: right; }
+  .jump-latest {
+    position: absolute; bottom: 96px; left: 50%; transform: translateX(-50%);
+    z-index: 4; font-size: 12px; padding: 6px 12px;
   }
+  .toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+    background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 999px;
+    font-size: 12px; z-index: 50; box-shadow: var(--shadow);
+  }
+
+  .chat-members { border: 0; border-left: 1px solid var(--line); border-radius: 0; box-shadow: none; overflow: auto; padding: 14px; }
+  .members { border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; background: var(--surface); box-shadow: var(--shadow); }
   .members h3 { margin: 0 0 8px; font-size: 13px; }
+  .member-section { font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 12px 0 2px; }
   .member-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
   .member-row:last-child { border-bottom: 0; }
   .member-row select { font-size: 12px; padding: 4px 6px; border-radius: 8px; }
   .member-row button { padding: 4px 8px; font-size: 12px; }
+  .member-row.member-add { grid-template-columns: minmax(0, 1fr) auto; }
 
   /* 检索 */
   .search-hit { padding: 9px 2px; border-bottom: 1px dashed var(--line); font-size: 13px; }
   .search-hit .meta { color: var(--muted); font-size: 12px; }
+  .search-hit .body { margin-top: 4px; white-space: pre-wrap; }
   mark.hit { background: color-mix(in srgb, #f5c518 45%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 
   /* 后台管理 / 队列 */
@@ -401,8 +449,18 @@ export const STYLES = `
     #view { padding: 18px 16px 56px; }
   }
   @media (max-width: 760px) {
-    .channel-layout, .wiki-layout { grid-template-columns: 1fr; }
-    .msg-stream { height: 420px; }
+    .wiki-layout { grid-template-columns: 1fr; }
+    .chat-body { grid-template-columns: 1fr; height: calc(100vh - 230px); min-height: 360px; }
+    .chat-members {
+      position: fixed; top: 0; right: 0; bottom: 0; width: min(320px, 92vw);
+      z-index: 30; background: var(--surface);
+      box-shadow: -24px 0 48px rgba(0, 0, 0, .22);
+    }
+    .chat-head { padding: 10px 12px; }
+    .chat-sub { display: none; }
+    .msg-stream { padding: 8px 10px 4px; }
+    .composer { padding: 8px 10px; }
+    .composer-identity { max-width: 110px; }
     .card { padding: 16px; }
     dd { word-break: break-all; }
     .queue-row { grid-template-columns: 84px 64px 56px minmax(0, 1fr); }

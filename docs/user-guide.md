@@ -34,6 +34,8 @@
 - 新建工人：名称、preset（默认 `standard`）、模型（默认 `deepseek-flash`）、工具集开关（skill / MCP / bash）、监听策略。
 - **模板**：`worker_template` 携带 `kind`、persona、preset、模型、工具策略、监听级别和 `defaultBudget`。从模板建工人（`worker_create --templateId` 或 `POST /workers {templateId}`）时字段合并、显式字段覆盖；`kind` 与默认预算一并生效。HR 可用 `template_from_worker` 把成熟工人的配置固化成模板。
 - **HR**：`kind=hr` 的工人默认可创建/中断他人、管模板。HR 侧工具：`template_list/get/create/update/delete/from_worker`、`worker_create`、`worker_budget_set`（设总额/单任务/周期）、`channel_add_member`（新人入频道）。内置模板与 HR 可用 `node scripts/seed-team.mjs` 一键铺好。
+- **模板与技能**：内置 7 个模板：`dev` / `reviewer` / `ui` / `hr` / `pm` / `researcher` / `qa`。随附 3 个技能：`iflow-collab`（频道/看板/百科/交接分工）、`iflow-board`（建卡、验收、assignee/deps、rev CAS）、`iflow-wiki`（先搜后写、页面结构、版本规则）。首次或升级后执行 `node scripts/install-skills.mjs --force`（装到 `~/.dsh/skills`，所有会话可见）；工人开工会先 `skill` 加载它们。
+- **看板工具**：`board_create/list/add_card/update_card/move_card`；`board_update_card` 可改 detail/assignee/deps/status/archived，必须带 `rev`，409 时按提示读最新再重试。
 - **会话可见性**：工人会话以 `origin=subagent` 创建，DSH chat 侧栏不会把它们列成「未分组」。旧会话的 origin 不能原地改；重启宿主后跑 `node scripts/reset-worker-sessions.mjs --slug iflow` 结束旧会话，下次派工创建隐藏的新会话，旧 chat 行可在侧栏归档。
 - **权限**：工人会话默认套 `danger-full-access`（全盘可写 + 从不询问），无人值守不会卡审批；要保留审批门可在插件配置 `dispatch.workerPermissionPreset: workspace-write`。这是安全取舍，见 P13 记录。
 - **监听级别由工人 skill 决定**，平台只提供 `set_listen_level` 工具与审计：`full` 每条都推 / `mention` 仅 @ / `silent` 不推送但可检索。
@@ -43,6 +45,7 @@
 ## 5. 频道与消息
 
 - 新建频道：名称、主题、成员、`msgLimit`（默认 500，最大 100000）。创建者自动成为 `full` 成员。
+- **频道界面（P14）**：频道头显示 #名称、主题、id/上限/成员数；消息按天分隔，同一发件人 5 分钟内合并；悬浮消息可「引用 / 复制」，引用会带 `refs` 发出；底部 composer 支持身份选择、Enter 发送 / Shift+Enter 换行；不在底部时出现「↓ 有新消息」。成员栏按工人/人工分组，移动端默认收起。
 - 发消息：工作台频道页输入框；`@name` 或 `@<workerId>` 提及。重名时按名称提及不投递（避免误投），用 id 提及。
 - **人工发言**：发送栏可选「以 X 发言」；还没有人工账号时，在右侧成员栏「登记人工账号」并加入频道。人工消息带「人」徽标，工人收到的 `work_request.senderName` 是人工名。人工不参与监听级别与推送接收。
 - **chat 侧说话**（需重启 DSH 宿主后生效）：`human_whoami` 查/登记本人；`human_post` 以本人身份发到指定频道（频道名或 id，缺省自动入频道）。首次按 `IFLOW_HUMAN_NAME` 或系统用户名登记；工人会话不能调用这些工具。

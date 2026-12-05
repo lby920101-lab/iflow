@@ -227,6 +227,59 @@ export function createBoardTools(runtime: ToolRuntime): HostToolDefinition[] {
     ),
 
     textTool(
+      'board_update_card',
+      'Update a card (title/detail/assignee/deps/status/archived) with CAS rev. A stale rev returns 409 with the latest rev; read the card again before retrying. Use clearAssignee=true to unassign, deps=[] to clear dependencies.',
+      {
+        type: 'object',
+        properties: {
+          boardId: { type: 'string' },
+          cardId: { type: 'string' },
+          rev: { type: 'number' },
+          title: { type: 'string' },
+          detail: { type: 'string' },
+          assignee: { type: 'string' },
+          clearAssignee: { type: 'boolean' },
+          deps: { type: 'array', items: { type: 'string' } },
+          status: { type: 'string', enum: ['open', 'done'] },
+          archived: { type: 'boolean' },
+        },
+        required: ['boardId', 'cardId', 'rev'],
+        additionalProperties: false,
+      },
+      async (args, exec): Promise<ToolTextResult> => {
+        const caller = await loadCaller(runtime, exec);
+        if (!('client' in caller)) return caller;
+        const denied = allowed(caller, 'board_update_card');
+        if (denied) return denied;
+        const boardId = idArg(args, 'boardId');
+        const cardId = idArg(args, 'cardId');
+        const rev = typeof args.rev === 'number' ? args.rev : Number(args.rev);
+        if (!boardId) return failure('boardId 必填');
+        if (!cardId) return failure('cardId 必填');
+        if (!Number.isInteger(rev) || rev < 1) return failure('rev 必须是正整数');
+        const status = stringArg(args, 'status');
+        const body: Record<string, unknown> = { rev, actor: caller.workerId };
+        if (args.title !== undefined) body.title = stringArg(args, 'title');
+        if (args.detail !== undefined) body.detail = stringArg(args, 'detail');
+        if (args.assignee !== undefined) body.assignee = stringArg(args, 'assignee');
+        if (args.clearAssignee === true) body.assignee = null;
+        if (args.deps !== undefined) body.deps = stringListArg(args, 'deps') ?? [];
+        if (status === 'open' || status === 'done') body.status = status;
+        if (typeof args.archived === 'boolean') body.archived = args.archived;
+        if (Object.keys(body).length <= 2) return failure('至少要给一个要更新的字段');
+        try {
+          const card = await caller.client.request<Card>(boardCardPath(caller, boardId, cardId), {
+            method: 'PATCH',
+            body,
+          });
+          return result(true, `已更新「${card.title}」（rev=${card.rev}）。`, cardSummary(card));
+        } catch (error) {
+          return failure(`${toMessage(error)}${conflictHint(error)}`);
+        }
+      },
+    ),
+
+    textTool(
       'board_move_card',
       'Move a card to a column (optionally before/after another card). Requires the current card rev; a stale rev returns 409 with the latest rev instead of overwriting.',
       {

@@ -134,6 +134,22 @@ class FakeClient {
       this.cards.push(created);
       return created as T;
     }
+    const cardMatch = /^\/v1\/projects\/demo\/boards\/([^/]+)\/cards\/([^/]+)$/u.exec(pathname);
+    if (cardMatch && method === 'PATCH') {
+      const body = options.body as Partial<Card> & { rev: number; actor?: string };
+      const found = this.cards.find((item) => item.id === cardMatch[2]);
+      if (!found) throw new ServiceClientError('not_found', '卡片不存在', 404);
+      if (body.rev !== found.rev) {
+        throw new ServiceClientError('conflict', '卡片已被更新（rev 冲突）', 409, {
+          code: 'card_conflict',
+          expectedRev: found.rev,
+          current: found,
+        });
+      }
+      Object.assign(found, body, { rev: found.rev + 1 });
+      found.updatedAt = at;
+      return found as T;
+    }
     const moveMatch = /^\/v1\/projects\/demo\/boards\/([^/]+)\/cards\/([^/]+)\/move$/u.exec(pathname);
     if (moveMatch && method === 'POST') {
       const body = options.body as { rev: number; columnId: string };
@@ -220,6 +236,37 @@ describe('看板工具（T5.6）', () => {
     });
     expect(added.message).toContain('派工');
     expect(JSON.parse(added.data)).toMatchObject({ title: '写 ADR', assignee: 'w2', rev: 1 });
+  });
+
+  it('board_update_card 改 detail/assignee/deps，旧 rev 409 时提示当前 rev', async () => {
+    const { client, tools } = setup();
+    const updated = await run(tools, 'board_update_card', {
+      boardId: 'b-1',
+      cardId: 'k-1',
+      rev: 1,
+      detail: '## 验收\n- npm run check',
+      assignee: 'w2',
+      deps: [],
+      status: 'done',
+    });
+    expect(updated.ok).toBe(true);
+    expect(JSON.parse(updated.data)).toMatchObject({ rev: 2, assignee: 'w2', status: 'done' });
+    const patch = client.calls.find(
+      (call) => call.path === '/v1/projects/demo/boards/b-1/cards/k-1' && call.options.method === 'PATCH',
+    );
+    expect(patch?.options.body).toMatchObject({
+      rev: 1,
+      detail: '## 验收\n- npm run check',
+      assignee: 'w2',
+      deps: [],
+      status: 'done',
+      actor: 'w1',
+    });
+
+    const stale = await run(tools, 'board_update_card', { boardId: 'b-1', cardId: 'k-1', rev: 1, title: 'x' });
+    expect(stale.ok).toBe(false);
+    expect(stale.message).toContain('当前 rev=2');
+    expect(stale.message).toContain('card_conflict');
   });
 
   it('board_move_card 带 rev：成功 +1；旧 rev 409 时提示当前 rev', async () => {

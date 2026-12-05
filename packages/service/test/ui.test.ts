@@ -98,8 +98,27 @@ describe('workbench SPA', () => {
     expect(html).toContain('--surface');
     expect(html).toContain('@media (prefers-color-scheme: dark)');
     expect(html).toContain(':root:not([data-theme="light"])');
-    expect(html).toContain('.avatar');
-    expect(html).toContain("'avatar'");
+    expect(html).toContain('.msg-avatar');
+    expect(html).toContain("'msg-avatar'");
+  });
+
+  it('ships the channel chat shell: grouping, day dividers, hover actions, composer, jump-to-latest', () => {
+    const html = renderWorkbench(model);
+    for (const needle of [
+      '.chat-head',
+      '.day-divider',
+      '.msg-cont',
+      '.msg-actions',
+      '.reply-bar',
+      '.composer-row',
+      '.jump-latest',
+      'msg-cont',
+      'setReply',
+      'copyText',
+      'dayLabel',
+    ]) {
+      expect(html).toContain(needle);
+    }
   });
 
   it('ships a tri-state theme switch in the topbar with system as the default', () => {

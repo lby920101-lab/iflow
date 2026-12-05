@@ -4,7 +4,7 @@ dsh 多 Agent 协作扩展：一个 dsh 插件 + 一个本地独立服务，提�
 
 **只提供积木，不规定流程；单机运行，项目间硬隔离。**
 
-> 当前状态：**P0–P13 全部完成**（2026-12-05）。P7 收口了备份/恢复与升级回滚、混沌矩阵、性能基线、便携包与安装/卸载、安全清单、1h 长稳与文档；P8 接上 chat 入口与服务控制；P9 引入人工账号；P10 打通模板 → HR → 招人 → 预算；P11 把工作台重做为现代外壳；P12 跑通自举；P13 修工人会话可见性、权限预设与租约心跳。新增的 chat/工人工具需重启 DSH 宿主后可见。
+> 当前状态：**P0–P13 全部完成，P14 进行中**（2026-12-05）。P14 已交付：`iflow-collab/board/wiki` 三个技能、7 个工人模板（含 pm/researcher/qa）、`board_update_card`、频道页 Slack/Teams 风格第一版；真机 @pm 40 秒建出看板 + 3 卡 + wiki 页。新增的 chat/工人工具需重启 DSH 宿主后可见。
 > 已知边界：POSIX 凭据 600/大小写/`install.sh` 未真机验证；长稳未跑满 72h；真实断电/满盘/改时钟用等价注入（详见 [P7 执行记录](doc/p7/README.md)）。
 
 ## 文档
@@ -22,6 +22,7 @@ dsh 多 Agent 协作扩展：一个 dsh 插件 + 一个本地独立服务，提�
 doc/        需求与阶段计划（doc/p0 调研、doc/p7 P7 记录与证据）
 docs/       ADR 与用户文档（安装/迁移/排障/性能/混沌/安全）
 packages/   plugin（dsh 侧）/ service（独立进程 + SPA）/ shared（协议）
+skills/     随附 DSH skills（iflow-collab/board/wiki），用 scripts/install-skills.mjs 安装
 scripts/    构建、装配、质量门 + P7 运维脚本（backup/restore/upgrade/install/pack/chaos/bench/soak/security）
 dist-portable/  打包产物（gitignore）；`node scripts/pack.mjs` 生成
 ```
@@ -45,6 +46,7 @@ node .\scripts\dsh.mjs --profile iflow-dev --port 6110        # 启动 iflow-dev
 
 ```powershell
 node scripts/pnpm.mjs install       # 或 corepack enable pnpm && pnpm install
+node scripts/install-skills.mjs --force   # 安装 iflow skills（用户级 ~/.dsh/skills）
 node scripts/dev.mjs                # 构建 + 链接进 iflow-dev profile + --dump-config 校验
 node scripts/dsh.mjs --profile iflow-dev --port 6110 --no-open
 ```
