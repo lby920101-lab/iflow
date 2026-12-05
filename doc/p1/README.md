@@ -12,6 +12,12 @@
 | T1.4 路由/中间件 | `packages/service/src/http/*`（鉴权、request-id、日志、脱敏、限流占位、统一错误） | `redact.test.ts`、`service.test.ts` |
 | T1.5 事件流 | `GET /v1/projects/{slug}/events`（NDJSON、since 补发、实时推送、心跳；`once=1` 快照） | `events.test.ts` |
 | T1.6 插件生命周期 | `packages/plugin/src/service/*`（探测/拉起/退避/健康/优雅退出/单实例复用） | `supervisor.test.ts` + [spike/p1](../spike/p1/run.mjs) |
+| T1.7 插件 HTTP 客户端 | `packages/plugin/src/service/client.ts`（token、超时、幂等 GET 重试、错误映射、版本校验） | `client.test.ts` |
+| T1.9 隔离 | 目录/库不重叠、事件流不串、穿越 slug 404、归档不毁历史 | `isolation.test.ts` |
+
+## 未完成
+
+- T1.8 SPA 壳（项目列表/切换、服务状态页、i18n 骨架）：`/ui` 仍是 P0 占位页。
 
 ## 真机证据
 

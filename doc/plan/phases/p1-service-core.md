@@ -34,9 +34,9 @@ P0 的 ADR-1 通过；脚手架、插件加载、服务握手、`node:sqlite` �
 - [x] T1.4 服务路由骨架 + 中间件（鉴权、日志、请求 id、脱敏、速率限制占位）。（`src/http/*`；405/413/415 映射，统一 `{error:{code,message,details}}`）
 - [x] T1.5 事件流：`event_log` 追加 + NDJSON 推送 + `since` 补发 + 心跳；客户端断线重连。（`GET /v1/projects/{slug}/events`；`once=1` 快照；客户端重连由 seq 续传）
 - [x] T1.6 插件生命周期：探测/拉起/退避/Jitter/最大重试/优雅退出/单实例；UI 状态条（运行/重启中/失败 + 一键重启）。（`packages/plugin/src/service/*`；状态经 `/iflow` 命令可见，可视化状态条在 T1.8 SPA 壳细化）
-- [ ] T1.7 插件 HTTP 客户端：token 注入、超时、幂等 GET 重试、错误映射、版本校验。（health/shutdown 已有最小实现；重试与版本校验未做）
-- [ ] T1.8 SPA 壳：项目列表/切换、空态/错误态/加载态；服务状态页；i18n 骨架。
-- [ ] T1.9 隔离测试：项目 A 的 token/路径访问项目 B 的 API 必须 404/403；跨项目工具调用被拒。
+- [x] T1.7 插件 HTTP 客户端：token 注入、超时、幂等 GET 重试、错误映射、版本校验。（`packages/plugin/src/service/client.ts`：GET/DELETE 重试、POST 不重试、401/400 不重试、AbortSignal 超时、主版本校验）
+- [ ] T1.8 SPA 壳：项目列表/切换、空态/错误态/加载态；服务状态页；i18n 骨架。（当前 `/ui` 仍是 P0 占位页）
+- [x] T1.9 隔离测试：项目 A 的 token/路径访问项目 B 的 API 必须 404/403；跨项目工具调用被拒。（`isolation.test.ts`：目录/库不重叠、事件流不串、穿越 slug 404、归档不毁历史；工具调用留 P2）
 
 ## 5. 本阶段 delta
 
