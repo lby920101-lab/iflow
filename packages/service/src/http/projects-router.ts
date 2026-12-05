@@ -22,6 +22,8 @@ import type { ScheduleService } from '../domain/schedule.js';
 import type { PriceWindowService, WorkWindowService } from '../domain/windows.js';
 import type { HandoffService, TemplateService } from '../domain/collaboration.js';
 import type { SessionLogService } from '../domain/session-logs.js';
+import type { ApiTokenService } from '../domain/api-tokens.js';
+import type { DiagnosticsService } from '../domain/diagnostics.js';
 import { Router } from './router.js';
 import { readJsonBody, sendError, sendJson } from './respond.js';
 
@@ -85,6 +87,8 @@ export function createProjectsRouter(
   logs: SessionLogService,
   boards: BoardService,
   wiki: WikiService,
+  apiTokens: ApiTokenService,
+  diagnostics: DiagnosticsService,
   options: ProjectsRouterOptions = {},
 ): Router {
   const pollMs = options.pollMs ?? DEFAULT_EVENT_POLL_MS;
@@ -333,7 +337,54 @@ export function createProjectsRouter(
 
   router.add('GET', '/v1/projects/:slug/admin/audit', ({ res, params, url }) => {
     const limit = queryInt(url, 'limit') ?? 100;
-    sendJson(res, 200, { items: admin.audit(params.slug ?? '', limit), nextCursor: null });
+    const type = url.searchParams.get('type');
+    const since = url.searchParams.get('since');
+    const until = url.searchParams.get('until');
+    sendJson(res, 200, {
+      items: admin.audit(params.slug ?? '', {
+        limit,
+        ...(type === null || type.length === 0 ? {} : { type }),
+        ...(since === null || since.length === 0 ? {} : { since }),
+        ...(until === null || until.length === 0 ? {} : { until }),
+      }),
+      nextCursor: null,
+    });
+  });
+
+  // 对外 API token 管理（P6 T6.1）：**只**挂在本地通道下（/v1/projects/*），
+  // ext token 在中间件层就被 403 挡住，连这里都到不了（防提权）。
+  router.add('GET', '/v1/projects/:slug/admin/tokens', ({ res, params }) => {
+    sendJson(res, 200, { items: apiTokens.list(params.slug ?? ''), nextCursor: null });
+  });
+
+  router.add('POST', '/v1/projects/:slug/admin/tokens', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const created = apiTokens.create(params.slug ?? '', body);
+    sendJson(res, 201, created, {
+      location: `/v1/projects/${encodeURIComponent(params.slug ?? '')}/admin/tokens/${created.id}`,
+    });
+  });
+
+  router.add('POST', '/v1/projects/:slug/admin/tokens/:tokenId/revoke', ({ res, params }) => {
+    sendJson(res, 200, apiTokens.revoke(params.slug ?? '', params.tokenId ?? ''));
+  });
+
+  // 诊断包（P6 T6.5）：默认单 JSON；`format=ndjson` 按块流式导出。导出前统一 redact。
+  router.add('GET', '/v1/projects/:slug/admin/diagnostics', ({ res, params, url }) => {
+    const limit = queryInt(url, 'limit') ?? 100;
+    const slug = params.slug ?? '';
+    if (url.searchParams.get('format') === 'ndjson') {
+      const text = diagnostics.exportNdjson(slug, { auditLimit: limit });
+      res.writeHead(200, {
+        'content-type': 'application/x-ndjson; charset=utf-8',
+        'content-length': Buffer.byteLength(text),
+        'cache-control': 'no-store',
+        'x-iflow-version': IFLOW_VERSION,
+      });
+      res.end(text);
+      return;
+    }
+    sendJson(res, 200, diagnostics.export(slug, { auditLimit: limit }));
   });
 
   // 定时 / 时间窗 / 谷时倍率（P4 T4.9–T4.11）。

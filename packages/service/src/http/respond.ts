@@ -24,8 +24,9 @@ export function sendError(
   code: ErrorCode,
   message: string,
   details?: unknown,
+  headers: Record<string, string> = {},
 ): void {
-  sendJson(res, status, apiError(code, message, details));
+  sendJson(res, status, apiError(code, message, details), headers);
 }
 
 /** 读取 JSON 请求体；超过上限或非法 JSON 抛 400。 */

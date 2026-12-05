@@ -12,7 +12,8 @@ import { runMigrations, type Migration } from './migrate.js';
  * v9 = `worker_budget`（T4.3），v10 = `account`（T4.6），
  * v11 = `schedule` / `work_window` / `price_window`（T4.9–T4.11），
  * v12 = `board` / `board_column` / `card` / `card_activity`（P5 T5.1/T5.2），
- * v13 = `wiki_page` / `wiki_revision` / `wiki_fts`（P5 T5.4/T5.5）。
+ * v13 = `wiki_page` / `wiki_revision` / `wiki_fts`（P5 T5.4/T5.5），
+ * v14 = `api_token`（P6 T6.1：对外 API token，只存 sha256、只回前缀）。
  */
 const PROJECT_MIGRATIONS: Migration[] = [
   { version: 1, statements: [] },
@@ -469,6 +470,27 @@ const PROJECT_MIGRATIONS: Migration[] = [
       `CREATE VIRTUAL TABLE IF NOT EXISTS wiki_fts USING fts5(title, body, tokenize='trigram')`,
     ],
   },
+  {
+    // P6 T6.1：对外 API token。只存 sha256，明文只在创建时返回一次；
+    // prefix 单独一列用于列表展示与按前缀查找（secret 仍靠常量时间比较）。
+    version: 14,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS api_token (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         name TEXT NOT NULL,
+         prefix TEXT NOT NULL,
+         hash TEXT NOT NULL,
+         scopes_json TEXT NOT NULL DEFAULT '[]',
+         created_at TEXT NOT NULL,
+         last_used_at TEXT,
+         revoked_at TEXT,
+         UNIQUE (project_id, prefix)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_api_token_project ON api_token (project_id, created_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_api_token_hash ON api_token (hash)`,
+    ],
+  },
 ];
 
 interface EventRow {
@@ -478,6 +500,16 @@ interface EventRow {
   at: string;
 }
 
+export interface AuditQuery {
+  limit?: number;
+  /** 精确类型；以 `*` 结尾表示前缀匹配（如 `admin/*`）。 */
+  type?: string;
+  since?: string;
+  until?: string;
+  /** 为 true 时不再限定默认审计类型（admin/budget/ext）。 */
+  includeAllTypes?: boolean;
+}
+
 export interface ProjectStore {
   db: DatabaseSync;
   file: string;
@@ -485,8 +517,11 @@ export interface ProjectStore {
   /** 追加一条事件；`project_id` 由闭包绑定，调用方无法越权写入别的项目（R8）。 */
   appendEvent(type: string, payload: unknown): EventRecord;
   listEvents(since: number, limit: number): EventRecord[];
-  /** 审计流水（admin/* 与 budget/*），最新在前。 */
-  listAudit(limit: number): EventRecord[];
+  /**
+   * 审计流水（默认 admin/* + budget/* + ext/*），最新在前。
+   * 数字参数等价于 `{ limit }`（兼容 P4 调用）。
+   */
+  listAudit(query?: number | AuditQuery): EventRecord[];
   close(): void;
 }
 
@@ -521,14 +556,38 @@ export function openProjectStore(file: string, projectId: string): ProjectStore 
         at: row.at,
       }));
     },
-    listAudit: (limit) => {
+    listAudit: (query = {}) => {
+      const options: AuditQuery = typeof query === 'number' ? { limit: query } : query;
+      const limit = Math.min(Math.max(1, Math.trunc(options.limit ?? 100)), 500);
+      const where: string[] = ['project_id = ?'];
+      const params: Array<string | number> = [projectId];
+      if (options.type !== undefined && options.type.length > 0) {
+        if (options.type.endsWith('*')) {
+          where.push(`type LIKE ?`);
+          params.push(`${options.type.slice(0, -1)}%`);
+        } else {
+          where.push(`type = ?`);
+          params.push(options.type);
+        }
+      } else if (options.includeAllTypes !== true) {
+        where.push(`(type LIKE 'admin/%' OR type LIKE 'budget/%' OR type LIKE 'ext/%')`);
+      }
+      if (options.since !== undefined) {
+        where.push(`at >= ?`);
+        params.push(options.since);
+      }
+      if (options.until !== undefined) {
+        where.push(`at <= ?`);
+        params.push(options.until);
+      }
+      params.push(limit);
       const rows = db
         .prepare(
           `SELECT seq, type, payload_json, at FROM event_log
-           WHERE project_id = ? AND (type LIKE 'admin/%' OR type LIKE 'budget/%')
+           WHERE ${where.join(' AND ')}
            ORDER BY seq DESC LIMIT ?`,
         )
-        .all(projectId, limit) as unknown as EventRow[];
+        .all(...params) as unknown as EventRow[];
       return rows.map((row) => ({
         seq: row.seq,
         type: row.type,

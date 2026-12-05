@@ -18,10 +18,14 @@ const SENSITIVE_FIELD =
   /("(?:token|password|passwd|secret|authorization|cookie|set-cookie|x-api-key|api[_-]?key|private[_-]?key)"\s*:\s*")[^"]*(")/giu;
 const BEARER = /\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}/giu;
 const JWT = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}\b/gu;
+/** 对外 API token 明文（P6）：即使误入日志/诊断包也必须抹掉。 */
+const IFLOW_TOKEN = /\biflow_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}\b/gu;
+/** token 哈希（sha256 hex）：诊断包里不需要，出现即抹掉。 */
+const SHA256_HEX = /\b[0-9a-f]{64}\b/gu;
 
 /** 这些字段名在结构化日志里出现时，值一律替换（不打印任何前缀）。 */
 const SENSITIVE_KEY =
-  /^(?:password|passwd|secret|token|authorization|cookie|set-cookie|api[_-]?key|private[_-]?key|credentials?)$/iu;
+  /^(?:password|passwd|secret|token|token[_-]?hash|hash|authorization|cookie|set-cookie|api[_-]?key|private[_-]?key|credentials?)$/iu;
 
 /** 把 URL 里的敏感查询参数替换为 `***`。 */
 export function redactUrl(raw: string): string {
@@ -34,6 +38,8 @@ export function redactText(raw: string): string {
     .replace(SENSITIVE_FIELD, '$1***$2')
     .replace(BEARER, '$1***')
     .replace(JWT, '***')
+    .replace(IFLOW_TOKEN, '***')
+    .replace(SHA256_HEX, '***')
     .replace(SENSITIVE_PAIR, '$1***');
 }
 

@@ -4,20 +4,26 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   apiError,
+  apiTokenDisplayPrefix,
   ERROR_CODES,
   HEALTH_PATH,
   IFLOW_VERSION,
+  isApiTokenFormat,
+  isExtApiPath,
   PROTOCOL_VERSION,
   SHUTDOWN_PATH,
   UI_PATH,
   uiUrl,
   formatReadyLine,
   type HealthResponse,
+  type Project,
   type ReadyLine,
   type RuntimeFile,
   type ErrorCode,
 } from '@iflow/shared';
 import { loadConfig } from './config.js';
+import { ApiTokenService } from './domain/api-tokens.js';
+import { DiagnosticsService } from './domain/diagnostics.js';
 import { ChannelService } from './domain/channels.js';
 import { CommandService, type CommandServiceOptions } from './domain/commands.js';
 import { BudgetService } from './domain/budget.js';
@@ -37,6 +43,11 @@ import { WorkerService } from './domain/workers.js';
 import { TickHost, DEFAULT_DISPATCH_TICK_MS } from './dispatch/tick-host.js';
 import { createProjectsRouter } from './http/projects-router.js';
 import { createRateLimiter, DEFAULT_DISPATCH_RATE_LIMIT, isDispatchPath, type RateLimiterOptions } from './http/rate-limit.js';
+import { ExtMetrics } from './http/ext/metrics.js';
+import { ExtTokenBucketLimiter, type ExtRateLimiterOptions } from './http/ext/rate-limit.js';
+import { createExtRoutes } from './http/ext/registry.js';
+import { handleExtRequest } from './http/ext/router.js';
+import type { ExtServices } from './http/ext/types.js';
 import { redactUrl } from './http/redact.js';
 import { BodyError, sendError, sendJson } from './http/respond.js';
 import { createServiceLifecycle } from './lifecycle.js';
@@ -65,8 +76,8 @@ export interface StartOptions {
   writeReady?: (line: string) => void;
   /** 事件流节奏（测试可调小）。 */
   events?: { pollMs?: number; heartbeatMs?: number };
-  /** 限流配额（测试可调小）；`/dispatch/*` 与全局分开记账。 */
-  rateLimit?: { global?: RateLimiterOptions; dispatch?: RateLimiterOptions };
+  /** 限流配额（测试可调小）；全局、`/dispatch/*` 与对外 API 按 token 三通道分开记账。 */
+  rateLimit?: { global?: RateLimiterOptions; dispatch?: RateLimiterOptions; ext?: ExtRateLimiterOptions };
   /** 调度 tick 宿主；T2.3 接入调度器前默认空任务（测试可注入以验证关闭顺序）。 */
   tick?: { intervalMs?: number; run?: () => void | Promise<void> };
   /** 调度参数（合并窗/租约 TTL/重试上限/长轮询上限；测试可调小）。 */
@@ -92,6 +103,7 @@ interface RequestContext {
   req: IncomingMessage;
   res: ServerResponse;
   url: URL;
+  requestId: string;
 }
 
 /** 同进程内的单实例登记：跨进程靠 runtime 文件的 pid 存活检查，同进程靠它。 */
@@ -221,6 +233,22 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   });
   const schedules = new ScheduleService({ projects, dispatch, logger, ...clock });
   const admin = new AdminService({ projects, workers, usage, budget, dispatch, commands, logger, ...clock });
+  const apiTokens = new ApiTokenService({ projects, logger, ...clock });
+  const extMetrics = new ExtMetrics();
+  const extLimiter = new ExtTokenBucketLimiter({ ...(options.rateLimit?.ext ?? {}), ...clock });
+  const diagnostics = new DiagnosticsService({
+    projects,
+    workers,
+    budget,
+    dispatch,
+    admin,
+    apiTokens,
+    metrics: extMetrics,
+    version,
+    protocolVersion: PROTOCOL_VERSION,
+    schemaVersion: control.schemaVersion,
+    ...clock,
+  });
   const lifecycle = createServiceLifecycle();
   const router = createProjectsRouter(
     projects,
@@ -240,11 +268,25 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
     logs,
     boards,
     wiki,
+    apiTokens,
+    diagnostics,
     {
       ...(options.events ?? {}),
       signal: lifecycle.signal,
     },
   );
+  const extServices: ExtServices = {
+    workers,
+    budget,
+    channels,
+    boards,
+    wiki,
+    apiTokens,
+    metrics: extMetrics,
+    version,
+    protocolVersion: PROTOCOL_VERSION,
+  };
+  const extRoutes = createExtRoutes(extServices);
   const limiter = createRateLimiter(options.rateLimit?.global);
   const dispatchLimiter = createRateLimiter({
     limit: DEFAULT_DISPATCH_RATE_LIMIT,
@@ -288,13 +330,109 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
     return closing;
   };
 
-  const handle = async ({ req, res, url }: RequestContext): Promise<void> => {
+  /**
+   * 鉴权与路由（P6 T6.1）：
+   *
+   * - 本地 token（Bearer/Cookie/UI 首屏 query）→ 内部通道，行为不变；
+   * - ext token → **只**允许 `/v1/ext/*`，其它路径一律 403 + 审计（防提权）；
+   * - 吊销/无效 ext token → 401（吊销可审计，未知 token 只计数）；
+   * - 三条限流通道：全局、`/dispatch`、ext 按 token；ext 流量不碰内部桶。
+   */
+  const auditExtFailure = (
+    project: Project | undefined,
+    reason: string,
+    record: { id: string; prefix: string } | undefined,
+    method: string,
+    path: string,
+    status: number,
+  ): void => {
+    extMetrics.recordAuthFailure();
+    extMetrics.recordStatus(status);
+    if (!project || !record) return;
+    apiTokens.audit(project, 'ext/auth_failed', {
+      reason,
+      tokenId: record.id,
+      tokenPrefix: apiTokenDisplayPrefix(record.prefix),
+      method,
+      path,
+      status,
+    });
+  };
+
+  const handle = async ({ req, res, url, requestId }: RequestContext): Promise<void> => {
     const path = url.pathname;
     if (lifecycle.closing) {
       sendError(res, 503, ERROR_CODES.SHUTTING_DOWN, '服务正在退出');
       return;
     }
-    const tokenOk = tokenEqual(readToken(req, url, path === UI_PATH) ?? '', token);
+    const method = (req.method ?? 'GET').toUpperCase();
+    const presented = readToken(req, url, path === UI_PATH);
+    const local = presented !== undefined && tokenEqual(presented, token);
+    const ext = !local && presented !== undefined ? apiTokens.authenticate(presented) : undefined;
+
+    if (ext !== undefined && ext.kind !== 'invalid') {
+      if (ext.kind === 'revoked') {
+        auditExtFailure(ext.project, 'revoked_token', ext.record, method, path, 401);
+        sendError(res, 401, ERROR_CODES.UNAUTHORIZED, '对外 token 已吊销');
+        return;
+      }
+      // 提权防护：valid ext token 也只能走对外命名空间。
+      if (!isExtApiPath(path)) {
+        auditExtFailure(ext.project, 'internal_path_forbidden', ext.record, method, path, 403);
+        sendError(res, 403, ERROR_CODES.FORBIDDEN, '对外 token 不能访问内部端点');
+        return;
+      }
+      const decision = extLimiter.take(ext.record.id);
+      if (!decision.ok) {
+        extMetrics.recordRateLimited();
+        extMetrics.recordStatus(429);
+        const retryAfterSeconds = Math.max(1, Math.ceil((decision.retryAfterMs ?? 1000) / 1000));
+        sendError(
+          res,
+          429,
+          ERROR_CODES.RATE_LIMITED,
+          `对外 API 请求过于频繁（按 token 计）`,
+          { limit: decision.limit, retryAfterMs: decision.retryAfterMs ?? 1000 },
+          {
+            'retry-after': String(retryAfterSeconds),
+            'x-ratelimit-limit': String(decision.limit),
+            'x-ratelimit-remaining': '0',
+          },
+        );
+        return;
+      }
+      apiTokens.markUsed(ext.project, ext.record);
+      await handleExtRequest(
+        { routes: extRoutes, services: extServices },
+        {
+          req,
+          res,
+          url,
+          project: ext.project,
+          auth: { tokenId: ext.record.id, prefix: ext.record.prefix, scopes: ext.record.scopes },
+          services: extServices,
+          baseUrl: `http://127.0.0.1:${runtime.port}`,
+          requestId,
+        },
+      );
+      return;
+    }
+
+    if (isExtApiPath(path)) {
+      if (local) {
+        sendError(res, 403, ERROR_CODES.FORBIDDEN, '对外 API 需要 iflow_ 外部 token（本地 token 不在此通道使用）');
+        return;
+      }
+      if (presented !== undefined && isApiTokenFormat(presented)) {
+        auditExtFailure(undefined, 'invalid_token', undefined, method, path, 401);
+        sendError(res, 401, ERROR_CODES.UNAUTHORIZED, '对外 token 无效');
+        return;
+      }
+      sendError(res, 401, ERROR_CODES.UNAUTHORIZED, '缺少对外 API token');
+      return;
+    }
+
+    const tokenOk = local;
 
     if (path === HEALTH_PATH && req.method === 'GET') {
       if (!tokenOk) {
@@ -418,7 +556,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
       });
     });
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
-    handle({ req, res, url }).catch((error: unknown) => {
+    handle({ req, res, url, requestId }).catch((error: unknown) => {
       if (res.headersSent) {
         res.end();
         return;

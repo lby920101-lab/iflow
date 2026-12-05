@@ -32,6 +32,14 @@ export interface AdminServiceOptions {
   now?: () => number;
 }
 
+/** 审计筛选（T6.5 扩展）：类型（可用 `*` 前缀）/时间范围/条数。 */
+export interface AdminAuditQuery {
+  limit?: number;
+  type?: string;
+  since?: string;
+  until?: string;
+}
+
 /**
  * 后台工人管理（T4.5）。
  *
@@ -182,11 +190,33 @@ export class AdminService {
     return { ok: true, released: result.released };
   }
 
-  /** `GET /admin/audit`：管理/预算审计流水（最新在前）。 */
-  audit(slug: string, limit = 100): AdminAuditEntry[] {
+  /** `GET /admin/audit`：管理/预算/对外 API 审计流水（最新在前），支持筛选。 */
+  audit(slug: string, query: number | AdminAuditQuery = {}): AdminAuditEntry[] {
     const project = this.project(slug);
     const store = this.options.projects.projectStore(project);
-    return store.listAudit(Math.min(Math.max(1, limit), 500));
+    const options: AdminAuditQuery = typeof query === 'number' ? { limit: query } : query;
+    const limit = Math.min(Math.max(1, Math.trunc(options.limit ?? 100)), 500);
+    const type = options.type?.trim();
+    if (type !== undefined && type.length > 0 && !/^[a-zA-Z0-9/_-]{1,120}\*?$/u.test(type)) {
+      throw DomainError.badRequest('type 只允许字母数字与 /_-，可用 * 结尾做前缀匹配', { type });
+    }
+    for (const [name, value] of [
+      ['since', options.since],
+      ['until', options.until],
+    ] as const) {
+      if (value !== undefined && Number.isNaN(Date.parse(value))) {
+        throw DomainError.badRequest(`${name} 必须是 ISO-8601 时间`, { [name]: value });
+      }
+    }
+    if (options.since !== undefined && options.until !== undefined && options.since > options.until) {
+      throw DomainError.badRequest('since 不能晚于 until', { since: options.since, until: options.until });
+    }
+    return store.listAudit({
+      limit,
+      ...(type === undefined || type.length === 0 ? {} : { type }),
+      ...(options.since === undefined ? {} : { since: options.since }),
+      ...(options.until === undefined ? {} : { until: options.until }),
+    });
   }
 
   private enqueueInterrupt(slug: string, workerId: string, reason: string): DispatchCommand {

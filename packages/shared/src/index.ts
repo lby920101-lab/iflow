@@ -195,5 +195,11 @@ export * from './board.js';
 /** 百科契约（P5 T5.4：版本化 / 回滚 / 检索命中形状）。 */
 export * from './wiki.js';
 
+/** 对外 API token 契约（P6 T6.1：格式 / scope / 只回前缀）。 */
+export * from './api-token.js';
+
+/** 对外 API 响应投影（P6 T6.2：最小可用集）。 */
+export * from './ext.js';
+
 /** Markdown 白名单渲染（P5 T5.4：禁 raw HTML、链接协议白名单）。 */
 export * from './markdown.js';

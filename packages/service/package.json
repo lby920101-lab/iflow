@@ -5,6 +5,9 @@
   "type": "module",
   "description": "iflow 本地独立服务：HTTP/NDJSON + node:sqlite + 静态工作台",
   "main": "./dist/main.js",
+  "bin": {
+    "iflow-mcp": "./dist/mcp/main.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/main.d.ts",
@@ -13,6 +16,10 @@
     "./server": {
       "types": "./dist/server.d.ts",
       "default": "./dist/server.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp/server.d.ts",
+      "default": "./dist/mcp/server.js"
     }
   },
   "files": ["dist"],
