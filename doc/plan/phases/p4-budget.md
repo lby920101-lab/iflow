@@ -22,7 +22,7 @@ P2 的工人状态机、会话日志、重启接口可用；P3 的中断接口�
 
 ## 3. 交付物
 
-- 账本：`usage_record` 幂等写入（`session+turn+step`），按 DeepSeek 单价表折算 `cost_cents`；按工人/项目/日聚合；调账入口（带审计）。
+- 账本：`usage_record` 幂等写入（**`session + event_seq`**，`turn/step/attempt` 作属性；`turn+step` 在 LLM 重试时会重复，见 ADR-1 §4），按 DeepSeek 单价表折算 `cost_cents`；按工人/项目/日聚合；调账入口（带审计）。
 - 预算：总额 / 单任务 / 周期；软阈值（默认 80%，只提示）；硬阈值（100%，自动中止当前 turn + 状态 `budget_exhausted`）。
 - 后台工人管理页：列表（状态、今日/累计花费、剩余、最近活动）、**中止**、**重启**、调预算（审计）；会话日志入口。
 - 账户：`account` 仅名称 + 备注 + 可选密码文件（600/ACL），绑定工人；无登录、无轮换、无使用审计（澄清 Q3）。

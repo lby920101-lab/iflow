@@ -1,0 +1,128 @@
+# ADR-1：P0 技术验证结论与工程约定
+
+- 日期：2026-12-05
+- 状态：**待评审**（V3/V4 收尾中；评审通过后 P0 转 done）
+- 代码基线：仓库 `main` @ P0 脚手架提交（见 `git log`）
+- 验证环境：Windows 10/11 · DSH 0.2.1-rc.2（Electron 44.7 / Node 24.21.0 / SQLite 3.53.4）· Node 24.18.1（脚本）· pnpm 11.28.5
+- 证据：`doc/p0/evidence/*.json`、`doc/p0/dsh-{plugin,client,agent}-api.md`
+- 结论一句话：**P0 的六项验证中 V1/V2/V5/V6 已真机通过，V3/V4 见 §2；D1–D10 无推翻性变更，仅 D4 的账本幂等键需修订。**
+
+## 1. 验证方法与环境事实
+
+| 项 | 做法 |
+|---|---|
+| profile | 独立的 `$DSH_HOME/profiles/iflow-dev`（bundles 与 `desktop` 相同：`dsh-base` + `dsh-web-app`） |
+| profile 选择 | **CLI 参数**：`dsh --profile <name>` 或 `dsh <name>`；等价启动命令为 `ELECTRON_RUN_AS_NODE=1 "<install>/DeepSeek Harness.exe" --expose-internals <install>/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js --profile iflow-dev ...`。`desktop` 被 CLI 明确拒绝（"managed exclusively by the Electron application"），**不需要、也不允许**改 desktop profile。 |
+| 宿主进程 | Web 应用（`dsh --profile iflow-dev --port <p> --no-open`），页面带一次性 token，首访换 HttpOnly Cookie |
+| 服务进程 | `process.execPath` + `ELECTRON_RUN_AS_NODE=1` 跑 `packages/service/dist/main.js`（Electron 自带 Node 24 + `node:sqlite`） |
+| desktop 零改动 | 开工前后对 `profiles/desktop/{package.json,cordis.yml,cordis.patch.yml,pnpm-workspace.yaml}` 做 sha256 比对，见 `spike/v1` 与 `doc/p0/evidence/v1.json` |
+
+启动/重启成本实测：冷启动到 `dsh web:` 就绪约 **3.0–3.3s**；插件加载在就绪前完成。HMR 只监视 profile 目录与 linked 目标，**profile 之外**（含 `file://` 挂载）的源码改动需重启；link 到 profile `node_modules` 的插件在下一次 recomposition 时热替换。
+
+## 2. 逐项结论
+
+### V1 插件可加载 —— PASS
+
+| 子项 | 结论 | 证据 |
+|---|---|---|
+| V1.1 profile 选择 | CLI `--profile iflow-dev` 可用；`desktop` 被拒；记录原文命令（`scripts/lib/dsh.mjs`、`scripts/dsh.mjs`） | `doc/p0/evidence/v1.json` |
+| V1.2 最小插件加载 | 启动日志出现 `[iflow] plugin loaded name=iflow version=0.1.0 pid=… registrations=command:iflow,tool:iflow_ping`，无 "entry did not activate" | 同上 |
+| V1.3 入口可见可触发 | 两处入口：① 侧栏底部 `sidebar.footer.action` 槽位（客户端 bundle 由宿主组合进 `/plugins/??…` 并 200 返回，含 `sidebar.footer.action`）；② 宿主斜杠命令 `/iflow`。客户端 bundle 在 VM 中以真实注册 wrapper 执行，`apply()` 注册成功、点击触发 `[iflow] entry clicked` 与可见提示 | 同上 + `spike/v1/run.mjs` |
+| V1.4 desktop 零改动 | 四个文件哈希前后一致 | 同上 |
+| V1.5 重启边界 | 改源码后需重启；冷启动 ≈3.3s、重启就绪 ≈3.0s | `doc/p0/evidence/v1.json` |
+
+**说明（诚实边界）**：V1.3 的「GUI 内肉眼可见」没有自动化浏览器断言，只验证到「宿主提供 bundle + 注册 wrapper 可执行 + 槽位/命令注册成功」。人工确认步骤见 README「快速开始」第 3 步。
+
+### V2 服务可拉起 —— PASS
+
+- `ELECTRON_RUN_AS_NODE=1` + `process.execPath` 拉起 `packages/service/dist/main.js`；监听 `127.0.0.1:0`，stdout 打出 `IFLOW_READY {port,token,pid,version,protocolVersion}`，并原子写 `runtime.json`（schemaVersion=1）。
+- `GET /v1/health`（Bearer token）→ 200，`db:"ok"`，带 `x-iflow-version`；`node:sqlite` 在 Electron 子进程里可用，`_meta` 迁移到 schema v1。
+- 单实例：第二个进程退出码 **75**（`already_running`）。
+- 优雅退出：`POST /v1/shutdown` → 202，退出码 0，`runtime.json` 被清理。
+- 硬杀（kill）后端口释放，残留 `runtime.json` 不会阻塞下次启动（stale pid 检测后覆盖），新实例正常服务。
+- 证据：`doc/p0/evidence/v2.json`、`spike/v2/run.mjs`。
+
+### V3 工人会话可控 —— 见 §6（V3/V4 结论在收尾提交补齐）
+
+### V4 usage 可采 —— 见 §6
+
+### V5 工作台可打开 —— PASS（服务侧），入口接线留给 P1
+
+- 服务托管 `/ui`：匿名 401、错误 token 401；`?token=` 首访 303 → `/ui` 并下发 `HttpOnly; SameSite=Strict` Cookie；随后页面 200，CSP `default-src 'none'` + `connect-src 'self'`，HTML 无外部 http(s) 资源；用 Cookie 直接调 `/v1/health` 200（同源 token 成立）。
+- 与 D9/Q6 一致：独立浏览器页面即可用，插件只放入口。
+- **P0 边界**：插件侧「带 token 打开工作台」的接线属于 P1 服务生命周期；P0 只证明页面与 token 传递链路成立。
+- 证据：`doc/p0/evidence/v5.json`、`doc/p0/evidence/v5-ui.html`、`spike/v5/run.mjs`。
+
+### V6 凭据文件 —— PASS（Windows 路径）
+
+- 密码可留空（0 字节文件）；正文原样 UTF-8 读写；`wx` 创建不覆盖已有凭据。
+- Windows：`fs.openSync(..., 0o600)` **不改变 ACL**，实测模式 `666`；必须 `icacls "<file>" /inheritance:r /grant:r "%USERNAME%:F"` 收紧（实测只剩当前用户一条授权）。
+- POSIX（未在本机实测，按语义记录）：`0o600` 直接生效，无需 ACL。
+- 凭据正文不进路径/文件名的检查通过；日志与 API 脱敏是 P4 实现项。
+- 证据：`doc/p0/evidence/v6.json`、`spike/v6/run.mjs`。
+
+## 3. D1–D10 复核
+
+| ID | 结论 | 依据 / 修订 |
+|---|---|---|
+| D1 工人 = DSH 会话 | **确认** | `ctx.agents.create/resume` 在宿主进程内可用（`dsh-agent`/`dsh-agent-loop`）；服务只存元数据 |
+| D2 服务 = Electron Node 24 + `node:sqlite` | **确认** | V2 实测（Electron 子进程、WAL、迁移、健康检查） |
+| D3 三档监听 = 投递策略 | **确认** | 无需改动；`inbox`/steer 语义在 V3 验证 |
+| D4 预算 = usage 账本 × 单价 | **确认，修订幂等键** | 计划原键 `sessionId+turnId+stepId` 在**同 step 重试**时会重复（重试换 `attemptId`/`retryId`）；改为 `sessionId + event.seq`（事件信封的单调序号），`turn/step/attempt` 作为可查询属性。同步改 `overall.md` §5 `usage_record` 与 P4 delta |
+| D5 密码仅身份区分 | **确认** | V6：可留空 + 600/ACL；POSIX 600、Windows ACL |
+| D6 超限 = 中断 + 警告 + 归档原子事务 | **确认** | 无 P0 证据，保留 |
+| D7 消息桥基于 inbox/steer | **确认** | 与 V3 一致；不另建总线 |
+| D8 监听级别由 skill 决定 | **确认** | 平台只给 `set_listen_level` 工具 + 审计 |
+| D9 UI = 服务托管 SPA，插件只放入口 | **确认（实现方式细化）** | 入口用「宿主斜杠命令 + 客户端侧栏槽位」组合；服务托管的 `/ui` 见 V5。**不做** Electoron 内嵌视图 |
+| D10 目录 + 安装脚本的便携包 | **确认** | P0 用 `scripts/dev.mjs` 装配（link + patch），P7 再做便携包 |
+
+## 4. 决策变更与新增约束
+
+1. **账本幂等键**（改 D4）：`usage_record.id = hash(sessionId, event.seq)`；`turn_id/step_id/attempt_id` 存为列。理由：重试会让同一 `turn+step` 产生多条 assistant 消息。
+2. **日志可见性**（新增约束）：cordis 4.0.5 只有内存环形缓冲，出厂组合**没有 console exporter**；插件诊断必须自带出口。P0 用一行 stderr 启动横幅（`printStartupBanner`，P1 关闭），正式诊断走服务日志或 UI。
+3. **GUI 入口实现**（细化 D9）：宿主 `ctx.commands.register`（零客户端构建）+ 客户端 `sidebar.footer.action`（手写 `window.__ModuleLoader__.load` wrapper，无需 tsdown）。**不**使用 `tapIndex` 注入首页（契约外 hack）。
+4. **插件依赖面**（新增约束）：插件运行时只依赖 `@iflow/shared`；DSH 侧只用结构性类型（`packages/plugin/src/host.ts`），不 import `@deepseek-ai/*`。工具注册直接给 raw JSON Schema 对象，不依赖 `defineTool`。
+5. **dev 装配**（新增约定）：`scripts/dev.mjs` 用 junction 把 `packages/plugin` 链进 `$DSH_HOME/profiles/<dev-profile>/node_modules`，并在 `cordis.patch.yml` 追加 `- insert:` 行；每次运行前后比对 desktop 四文件哈希。
+6. **profile 选择**（记录）：`dsh --profile <name>`；`desktop` 为 Electron 专用，CLI 拒绝，任何验证都不改它。
+
+## 5. 目录 / 编码 / 提交约定
+
+**目录**
+
+```
+packages/shared   协议层：类型、常量、错误码；无 IO，浏览器可用
+packages/service  node:http + node:sqlite；main.ts 入口 / server.ts 可测试装配 / db.ts 迁移 / runtime.ts 握手 / ui.ts 静态页
+packages/plugin   宿主插件（dist）+ 客户端半身（client/client.js，手写 wrapper）
+spike/vN          一次性验证脚本；不参与构建；结论进 ADR 后「毕业或删除」
+scripts/          dev / dsh / service / check；lib/ 放路径发现与子进程
+doc/p0/           P0 调研与证据（API 速查、evidence/*.json）
+docs/adr/         决策记录
+```
+
+**编码**
+
+- TypeScript strict + `noUncheckedIndexedAccess` + `verbatimModuleSyntax`；`NodeNext`；只导出类型用 `import type`。
+- 协议常量/错误码只在 `@iflow/shared`；服务端错误统一 `{ error: { code, message } }`。
+- 服务只监听 `127.0.0.1`；token 只出现在 `runtime.json` 与 `IFLOW_READY` 行；stdout 除握手行外不用。
+- 日志 JSON Lines 写 stderr（`{ts, level, msg, ...}`）；文件写入用「临时文件 + rename」；退出路径必须清理 runtime 文件。
+- 测试：`vitest`，覆盖协议与可测试装配（启动/鉴权/关闭/单实例）；spike 负责真机集成。
+
+**提交**
+
+- 格式：`type(scope): 摘要`，type ∈ `feat|fix|docs|chore|spike|test|refactor`；例：`spike(V3): steer 可行，冷恢复需显式 resume`。
+- 一个 spike 一个 commit，commit message 写结论；结论同步 ADR-1。
+- 契约改动（表/端点/错误码/幂等键）先改 `overall.md`，再同步阶段文件 delta，最后实现。
+
+## 6. 待补：V3 / V4
+
+> 本节在 V3/V4 spike 完成后补齐（`spike/v3`、`spike/v4`、`doc/p0/evidence/v3.json`、`v4.json`）。
+> 已确认的源码级事实：`ctx.agents.create({meta:{cwd}, agentOptions:{provider,model}, setup?})`、`agent.followup/steer/cancel({kind:'user'},{keepInbox:true})`、`ctx.agents.resume({resumeSessionId})`；usage 在 `assistant/message` 事件的 `data.usage`。
+
+## 7. 未验证 / 遗留
+
+1. 客户端入口的**肉眼可见性**未自动化（见 V1 说明）；`slot` 组件的样式与宽窄态未走查。
+2. 客户端插件的 `dsh.client.inject`、懒加载与 HMR 行为未做运行时验证。
+3. V3/V4 的真机结论（见 §6）。
+4. POSIX 下的凭据 600 与路径/大小写差异未在本机实测。
+5. `dsh-experimental-*` 只读源码参考，未运行时验证；不进入依赖面（R1）。
+6. 多实例共享 `$DSH_HOME` 的会话/存储争用未做压力验证（P7 加固项）。

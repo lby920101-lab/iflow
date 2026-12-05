@@ -28,20 +28,20 @@ updated: 2026-12-05
 ## 4. 任务
 
 - [x] T0.0 仓库初始化（`git init`、`.gitignore`、README、`spike/` 与 `packages/` 骨架）与 `iflow-dev` 开发 profile 就绪（启动方式见 V1）。
-- [ ] T0.1 盘点 DSH 版本与依赖：锁定 `@deepseek-ai/*@0.2.1-rc.2`、`cordis ~4.0.5`；确认 profile 加载方式（`cordis.patch.yml` 增行）。
-- [ ] **V1 插件可加载**（最小插件 + `iflow-dev` profile）
-  - [ ] V1.1 定位 profile 选择机制：CLI 参数 / 环境变量 / 启动器切换，记录**原文命令**与验证方式；若只能「替换 desktop」，先备份并写明还原步骤。
-  - [ ] V1.2 最小插件加载成功：启动日志出现插件 id、无加载错误，`ctx` 生命周期钩子被调用。
-  - [ ] V1.3 入口可见且可触发：GUI 内能看到入口，点击产生可识别日志或打开占位页；**不依赖服务**。
-  - [ ] V1.4 `desktop` 全程零改动：开工前记录其 4 个文件哈希，收工复核一致。
-  - [ ] V1.5 HMR / 重启边界：改一行源码后是否需重启、单次重启耗时，写入 ADR-1。
-- [ ] **V2 服务可拉起**：`ELECTRON_RUN_AS_NODE=1` + `process.execPath` 启动；`127.0.0.1:0` 监听 + runtime 文件握手 + `/v1/health`；验证 kill 后重启无残留端口/锁。
+- [x] T0.1 盘点 DSH 版本与依赖：锁定 `@deepseek-ai/*@0.2.1-rc.2`、`cordis ~4.0.5`；确认 profile 加载方式（`cordis.patch.yml` 增行）。实测：`--dump-config` 含 `@iflow/plugin`；`desktop` 由 CLI 拒绝，不能也不需改。
+- [x] **V1 插件可加载**（最小插件 + `iflow-dev` profile）
+  - [x] V1.1 定位 profile 选择机制：**CLI 参数** `dsh --profile iflow-dev`（等价原文命令见 ADR-1 §1）；无需替换 desktop。
+  - [x] V1.2 最小插件加载成功：`[iflow] plugin loaded name=iflow …`；`ctx.effect` 生命周期钩子生效（cordis 4.0.5 无 `ready`/`dispose` 事件）。
+  - [x] V1.3 入口可见且可触发：宿主 `/iflow` 命令 + 客户端 `sidebar.footer.action` 槽位；点击写 `[iflow] entry clicked` 并弹占位提示；不依赖服务。
+  - [x] V1.4 `desktop` 全程零改动：四文件 sha256 前后一致（脚本每次装配都复核）。
+  - [x] V1.5 HMR / 重启边界：profile 外源码需重启；冷启动 ≈3.3s、重启就绪 ≈3.0s（写入 ADR-1 §1）。
+- [x] **V2 服务可拉起**：`ELECTRON_RUN_AS_NODE=1` + `process.execPath` 启动；`127.0.0.1:0` 监听 + runtime 文件握手 + `/v1/health`；kill 后重启无残留端口/锁（单实例退出码 75）。
 - [ ] **V3 工人会话可控**：脚本创建会话（指定 cwd / preset / model），投递消息、`steer` 运行中的 turn、`interrupt`、冷恢复；确认与 `dsh-experimental-agent-team` 的关系（复用 or 参考）。
 - [ ] **V4 usage 可采**：拿到每 step 的 model/token/耗时；确认幂等键可用；验证压缩/长会话后统计是否仍完整。
-- [ ] **V5 工作台可打开**：服务托管 SPA 在浏览器可用，插件入口（命令/菜单）能带 token 打开；确认 Electron 内嵌视图复用同一页面的可行性（可选）。
-- [ ] **V6 凭据文件**：账户密码仅作身份区分时，验证「可留空」与「600/ACL 最小权限」两条路径；记录 Windows 与 POSIX 差异。
-- [ ] T0.2 产出 ADR-1（含 D1–D10 的确认/修订）、目录约定、编码规范、提交规范。
-- [ ] T0.3 质量门：`npm run check`（typecheck + lint + test）一条命令跑通。
+- [x] **V5 工作台可打开**：服务托管 SPA 在浏览器可用（token 同源 Cookie、CSP 无外链）；Electron 内嵌视图按 Q6 不做。
+- [x] **V6 凭据文件**：可留空 + 600/ACL 最小权限；Windows 下 600 无效、用 `icacls /inheritance:r`，POSIX 差异已记录。
+- [ ] T0.2 产出 ADR-1（含 D1–D10 的确认/修订）、目录约定、编码规范、提交规范。→ 已起草 `docs/adr/ADR-1-验证结论.md`，V3/V4 节待补。
+- [x] T0.3 质量门：`npm run check`（typecheck + lint + test）一条命令跑通（17 个测试通过）。
 
 **V1 停止条件**：V1.2 或 V1.3 不成立时**不进入 V2**——先把结论与备选方案写进 ADR-1，再回来调整计划（可能影响 D9「插件只放入口」与安装方式）。
 

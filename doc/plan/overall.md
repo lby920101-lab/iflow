@@ -115,7 +115,7 @@
 2. **消息投递**：复用 session `inbox` + `steer`（参考 `dsh-experimental-agent-team` 的 send/steer/冷恢复），频道在其上做扇出；**不重写消息总线**。
 3. **HTTP**：服务自带 `node:http` 监听，不挂在 dsh webServer 上——「重活走服务」且服务独立于 GUI 生命周期；插件只做端口/令牌发现与转发。
 4. **前端**：服务托管 SPA，插件只提供入口（命令/菜单/按钮打开 `http://127.0.0.1:<port>/ui`）；浏览器与 Electron 内嵌视图共用同一页面，不再依赖宿主槽位。
-5. **usage**：订阅会话 usage/统计事件，产生 `usage_record`（幂等键：`sessionId + turnId + stepId`），按 DeepSeek 单价表折算金额。
+5. **usage**：订阅会话 `assistant/message` 事件的 `data.usage`，产生 `usage_record`（幂等键：`sessionId + event.seq`；`turn/step/attempt` 只作属性——同一 step 的 LLM 重试会换 `attemptId` 并可能再产生一条 assistant 消息，`turn+step` 不唯一，见 ADR-1 §4），按 DeepSeek 单价表折算金额。
 
 ### 3.4 进程与生命周期
 
@@ -171,7 +171,7 @@
 | `message` | id, channel_id, seq, sender, kind(user\|worker\|system), body, mentions_json, refs_json, created_at | `seq` 频道内单调；超限统计不含系统警告 |
 | `board` / `column` / `card` | board: id,name; column: id,board_id,name,order; card: id,column_id,title,detail,assignee,deps_json,status,rev | 看板：列可配、卡片可依赖、变更 CAS |
 | `wiki_page` / `wiki_revision` | page: id,title,slug,current_rev,tags; revision: id,page_id,rev,body_md,author,created_at | 版本化 + 全文索引 |
-| `usage_record` | id(幂等键), worker_id, session_id, turn_id, step_id, model, prompt_tokens, completion_tokens, cost_cents, at | 账本；聚合出 `worker_budget.spent_cents` |
+| `usage_record` | id(幂等键 = `session_id + event_seq`), worker_id, session_id, event_seq, turn_id, step_id, attempt_id, model, prompt_tokens, completion_tokens, cost_cents, at | 账本；聚合出 `worker_budget.spent_cents`；`event_seq` 来自会话事件信封 |
 | `model_price` | model, input_per_mtok_cents, output_per_mtok_cents, effective_from | DeepSeek 单价表，可配置 |
 | `api_token` | id, project_id, name, scopes_json, hash, last_used_at, revoked_at | 对外 API |
 | `event_log` | seq, project_id, type, payload_json, at | 事件流与审计，归档按天分表 |
