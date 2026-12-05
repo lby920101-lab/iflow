@@ -35,12 +35,23 @@ export interface SupervisorDeps {
   logger: HostLogger;
   readRuntime(home: string): RuntimeFile | undefined;
   isHealthy(port: number, token: string): Promise<boolean>;
-  spawnService(entry: string, home: string): SpawnedProcess;
+  /**
+   * 拉起服务进程。`port` 是上次就绪的端口（重启时优先复用，保证工作台 URL 不变）；
+   * 首次启动为 `undefined`，由服务自行分配。
+   */
+  spawnService(entry: string, home: string, port?: number): SpawnedProcess;
   requestShutdown(port: number, token: string): Promise<boolean>;
   sleep(ms: number): Promise<void>;
   /** 0–1 随机数；用于抖动。 */
   random(): number;
   now(): number;
+  /**
+   * 每次就绪（新进程握手成功 / 复用已运行实例）后回调（T8.1）。
+   *
+   * 插件用它重建 ServiceClient 与三个同步端口：服务重启会换 token，
+   * 不重建就会拿旧 token 打 401。回调抛错只记日志，不改变 supervisor 状态。
+   */
+  onReady?(runtime: RuntimeFile): void | Promise<void>;
   maxAttempts?: number;
   readyTimeoutMs?: number;
   shutdownTimeoutMs?: number;
@@ -76,6 +87,8 @@ export class ServiceSupervisor {
   private child?: SpawnedProcess;
   private attempts = 0;
   private lastError?: string;
+  /** 上次就绪端口：重启优先复用（工作台页面 URL 不跳），失败后退回随机端口。 */
+  private preferredPort?: number;
   private stopping = false;
   private starting?: Promise<void>;
   private restartTimer?: ReturnType<typeof setTimeout>;
@@ -143,9 +156,12 @@ export class ServiceSupervisor {
         this.lastError = undefined;
         this.deps.logger.info(`服务就绪 port=${runtime.port} pid=${runtime.pid}`, { home: this.deps.home });
         this.watchChild();
+        await this.notifyReady(runtime);
         return;
       } catch (error) {
         this.lastError = error instanceof Error ? error.message : String(error);
+        // 上一次的端口可能已被别的进程占用：下一轮退回随机端口，避免无谓地重试同一个端口。
+        this.preferredPort = undefined;
         this.deps.logger.warn(`服务启动失败（第 ${this.attempts}/${this.deps.maxAttempts} 次）: ${this.lastError}`);
         this.state = 'restarting';
         if (this.attempts >= this.deps.maxAttempts || this.stopping) break;
@@ -167,12 +183,27 @@ export class ServiceSupervisor {
     this.state = 'running';
     this.attempts = 0;
     this.deps.logger.info(`复用已运行的服务实例 port=${existing.port} pid=${existing.pid}`);
+    await this.notifyReady(existing);
     return true;
+  }
+
+  /**
+   * 就绪通知（T8.1）：先记住端口用于重启复用，再把新 runtime 交给插件重建 client。
+   * 插件侧失败不影响服务可用性，只记日志。
+   */
+  private async notifyReady(runtime: RuntimeFile): Promise<void> {
+    this.preferredPort = runtime.port;
+    if (!this.deps.onReady) return;
+    try {
+      await this.deps.onReady(runtime);
+    } catch (error) {
+      this.deps.logger.error(`服务就绪回调失败: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   private spawnAndWait(): Promise<RuntimeFile> {
     return new Promise<RuntimeFile>((resolve, reject) => {
-      const child = this.deps.spawnService(this.deps.entry, this.deps.home);
+      const child = this.deps.spawnService(this.deps.entry, this.deps.home, this.preferredPort);
       this.child = child;
       let settled = false;
       const timer = setTimeout(() => fail(new Error(`等待 IFLOW_READY 超时（${this.deps.readyTimeoutMs}ms）`)), this.deps.readyTimeoutMs);
@@ -257,15 +288,21 @@ export class ServiceSupervisor {
       this.restartTimer = undefined;
     }
     const runtime = this.runtime;
+    const child = this.child;
     if (runtime) {
+      // 先挂退出监听再请求关闭：优雅关闭后要等进程真的退出，否则立刻用同一端口重启会 EADDRINUSE。
+      const exited = new Promise<void>((resolve) => {
+        child?.onExit(() => resolve());
+      });
       const ok = await withTimeout(this.deps.requestShutdown(runtime.port, runtime.token), this.deps.shutdownTimeoutMs, false);
       if (!ok) {
         try {
-          this.child?.kill();
+          child?.kill();
         } catch {
           // 已退出。
         }
       }
+      if (child) await withTimeout(exited, this.deps.shutdownTimeoutMs, undefined);
       this.deps.logger.info(`服务已停止 port=${runtime.port}`);
     }
     this.child = undefined;

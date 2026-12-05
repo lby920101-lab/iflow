@@ -58,9 +58,15 @@ async function requestShutdown(port: number, token: string): Promise<boolean> {
 }
 
 /** 用 Electron 自带 Node 拉起服务（ELECTRON_RUN_AS_NODE=1 + process.execPath）。 */
-function spawnService(entry: string, home: string): SpawnedProcess {
+function spawnService(entry: string, home: string, port?: number): SpawnedProcess {
   const child = spawn(process.execPath, [entry], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', IFLOW_HOME: home },
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+      IFLOW_HOME: home,
+      // 重启时复用上次端口：工作台页面 URL 不变，状态页才能 3s 内恢复。
+      ...(port === undefined ? {} : { IFLOW_PORT: String(port) }),
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });

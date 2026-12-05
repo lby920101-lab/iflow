@@ -158,6 +158,32 @@ export interface HostCommandResult {
   text?: string;
 }
 
+/** 宿主 HTTP 请求的最小面（`webServer.register` 的 handler 第一参）。 */
+export interface HostHttpRequest {
+  method?: string;
+  url?: string;
+  headers: Record<string, string | string[] | undefined>;
+}
+
+/** 宿主 HTTP 响应的最小面：T8.4 只用到 302/503 + 两个头。 */
+export interface HostHttpResponse {
+  writeHead(status: number, headers?: Record<string, string>): unknown;
+  end(body?: string): unknown;
+  setHeader?(name: string, value: string): unknown;
+}
+
+/** `ctx.webServer.register` 接受的结构（dsh-host-webserver 的 exact/prefix 路由）。 */
+export interface HostWebServerRoute {
+  kind: 'exact' | 'prefix';
+  path: string;
+  handler(req: HostHttpRequest, res: HostHttpResponse): void | Promise<void>;
+}
+
+export interface HostWebServerService {
+  /** 返回 disposer；重复 path 会抛错（调用方包在 ctx.effect 里自动注销）。 */
+  register(route: HostWebServerRoute): () => void;
+}
+
 /** iflow 依赖的 cordis 上下文面。 */
 export interface HostContext {
   logger: HostLoggerService;
@@ -165,4 +191,11 @@ export interface HostContext {
   tools: { register(definition: HostToolDefinition): unknown };
   agents: HostAgentsService;
   effect(callback: () => void | (() => void), label?: string): unknown;
+  /** 可选服务：缺失时由调用方降级（T8.4）。 */
+  webServer?: HostWebServerService;
+  /**
+   * cordis 的动态注入：`ctx.inject(['webServer'], child => ...)`。
+   * 依赖缺席时子 fiber 保持 pending，不会让本插件整只 pending。
+   */
+  inject?(deps: string[], callback: (ctx: HostContext) => void): unknown;
 }

@@ -32,6 +32,8 @@ export const CLIENT_LOGS_STATUS = `
   function renderStatus() {
     stopEvents();
     stopChannelPoll();
+    stopAdminPoll();
+    stopQueuePoll();
     state.current = null;
     renderProjects();
     var view = $('view');
@@ -44,6 +46,20 @@ export const CLIENT_LOGS_STATUS = `
       [t('schema'), boot.schemaVersion],
       [t('home'), boot.home]
     ]));
+    // 服务自重启动（T8.5）：POST 回 202 后服务优雅关闭并被 supervisor 拉起；
+    // 页面每 3 秒探测 /v1/health，恢复即刷新（数据在本地库，不丢）。
+    var restartRow = document.createElement('div');
+    restartRow.className = 'row';
+    var restartBtn = button(t('restartService'), 'primary', function () {
+      restartBtn.disabled = true;
+      restartBtn.textContent = t('restarting');
+      api('/v1/service/restart', { method: 'POST' })
+        .catch(function () { /* 202 之后服务立即关闭，连接被断也继续轮询 */ })
+        .then(function () { pollRestartHealth(); });
+    });
+    restartRow.appendChild(restartBtn);
+    section.appendChild(restartRow);
+    section.appendChild(text('p', t('restartHint'), 'muted'));
     var healthRow = document.createElement('div');
     healthRow.className = 'card';
     healthRow.appendChild(text('h2', t('health')));

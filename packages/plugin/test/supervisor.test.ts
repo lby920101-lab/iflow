@@ -43,10 +43,12 @@ const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 
 function makeDeps(overrides: Partial<SupervisorDeps> = {}): {
   deps: SupervisorDeps;
   spawns: FakeChild[];
+  ports: Array<number | undefined>;
   sleeps: number[];
   shutdowns: Array<{ port: number; token: string }>;
 } {
   const spawns: FakeChild[] = [];
+  const ports: Array<number | undefined> = [];
   const sleeps: number[] = [];
   const shutdowns: Array<{ port: number; token: string }> = [];
   const deps: SupervisorDeps = {
@@ -55,7 +57,8 @@ function makeDeps(overrides: Partial<SupervisorDeps> = {}): {
     logger: silentLogger,
     readRuntime: () => undefined,
     isHealthy: async () => true,
-    spawnService: () => {
+    spawnService: (_entry, _home, port) => {
+      ports.push(port);
       const child = fakeChild();
       spawns.push(child);
       return child;
@@ -71,10 +74,10 @@ function makeDeps(overrides: Partial<SupervisorDeps> = {}): {
     now: () => 1_700_000_000_000,
     maxAttempts: 3,
     readyTimeoutMs: 1_000,
-    shutdownTimeoutMs: 1_000,
+    shutdownTimeoutMs: 20,
     ...overrides,
   };
-  return { deps, spawns, sleeps, shutdowns };
+  return { deps, spawns, ports, sleeps, shutdowns };
 }
 
 function readyLine(port: number, token: string, pid = 1234): string {
@@ -199,5 +202,81 @@ describe('service supervisor', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('notifies onReady on every readiness and reuses the last port after a crash（T8.1）', async () => {
+    vi.useFakeTimers();
+    try {
+      const readies: RuntimeFile[] = [];
+      const { deps, spawns, ports } = makeDeps({
+        onReady: async (runtime) => {
+          readies.push(runtime);
+        },
+      });
+      const supervisor = new ServiceSupervisor(deps);
+      const starting = supervisor.start();
+      await vi.advanceTimersByTimeAsync(0);
+      spawns[0]?.lines.forEach((listener) => listener(readyLine(5500, 'tok-1')));
+      await vi.advanceTimersByTimeAsync(0);
+      await starting;
+      expect(readies.map((runtime) => runtime.token)).toEqual(['tok-1']);
+      expect(ports).toEqual([undefined]);
+
+      // 服务崩溃 → supervisor 退避后重启；插件收到第二次就绪，且沿用旧端口。
+      spawns[0]?.exits.forEach((listener) => listener(1));
+      await vi.advanceTimersByTimeAsync(1_000);
+      await vi.advanceTimersByTimeAsync(0);
+      spawns[1]?.lines.forEach((listener) => listener(readyLine(5500, 'tok-2')));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(readies.map((runtime) => runtime.token)).toEqual(['tok-1', 'tok-2']);
+      expect(ports).toEqual([undefined, 5500]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('waits for the old process to exit before respawning on the same port（手动重启）', async () => {
+    const { deps, spawns, ports } = makeDeps();
+    const supervisor = new ServiceSupervisor(deps);
+    const starting = supervisor.start();
+    await flush();
+    spawns[0]?.lines.forEach((listener) => listener(readyLine(5600, 'tok-a')));
+    await starting;
+
+    const restarting = supervisor.restart();
+    await flush();
+    // 已发出优雅关闭请求，但旧进程还没退出：此刻不能拉新进程（否则同端口 EADDRINUSE）。
+    expect(ports).toEqual([undefined]);
+
+    spawns[0]?.exits.forEach((listener) => listener(0));
+    await flush();
+    await flush();
+    spawns[1]?.lines.forEach((listener) => listener(readyLine(5600, 'tok-b')));
+    await restarting;
+    expect(ports).toEqual([undefined, 5600]);
+    expect(supervisor.status()).toMatchObject({ state: 'running', port: 5600 });
+  });
+
+  it('falls back to a random port when the preferred port cannot be reused', async () => {
+    const { deps, spawns, ports } = makeDeps();
+    const supervisor = new ServiceSupervisor(deps);
+    const starting = supervisor.start();
+    await flush();
+    spawns[0]?.lines.forEach((listener) => listener(readyLine(5700, 'tok-a')));
+    await starting;
+
+    const restarting = supervisor.restart();
+    await flush();
+    spawns[0]?.exits.forEach((listener) => listener(0));
+    await flush();
+    await flush();
+    // 新进程启动失败（旧端口被别的进程占住）→ 第二轮改用随机端口。
+    spawns[1]?.exits.forEach((listener) => listener(1));
+    await flush();
+    await flush();
+    spawns[2]?.lines.forEach((listener) => listener(readyLine(5800, 'tok-b')));
+    await restarting;
+    expect(ports).toEqual([undefined, 5700, undefined]);
+    expect(supervisor.status()).toMatchObject({ state: 'running', port: 5800 });
   });
 });

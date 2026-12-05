@@ -5,19 +5,16 @@
  * P2：工人在宿主进程内跑（session manager）、`worker_wait` 工具、调度执行闭环。
  */
 import fs from 'node:fs';
-import { IFLOW_VERSION, UI_PATH } from '@iflow/shared';
-import type { HostCommandDefinition, HostCommandResult, HostContext, HostLogger } from './host.js';
+import { IFLOW_VERSION, UI_PATH, type RuntimeFile } from '@iflow/shared';
+import type { HostCommandDefinition, HostContext, HostLogger } from './host.js';
+import { createIflowCommand } from './command.js';
 import { defaultHome, defaultServiceEntry, realSupervisorDeps } from './service/adapters.js';
-import { createServiceClient, type ServiceClient } from './service/client.js';
+import { ServiceBinding } from './service/binding.js';
 import { ServiceSupervisor, type ServiceStatus } from './service/supervisor.js';
-import { DispatchRunner } from './dispatch/runner.js';
-import {
-  WorkerSessionManager,
-  type WorkerSessionSync,
-  type WorkerStatusSync,
-  type WorkerUsageSync,
-} from './session/manager.js';
-import { createWorkerSessionSync, createWorkerStatusSync, createWorkerUsageSync } from './session/status-client.js';
+import { isStoppedByUser, stoppedMarkerPath } from './service/stopped.js';
+import { WORKBENCH_OPEN_PATH, registerWorkbenchEntry } from './workbench-entry.js';
+import type { DispatchRunner } from './dispatch/runner.js';
+import { WorkerSessionManager } from './session/manager.js';
 import { createWorkerWaitTool } from './tools/worker-wait.js';
 import { createWorkerTools } from './tools/worker-tools.js';
 import { createHandoffTools } from './tools/handoff-tools.js';
@@ -81,32 +78,23 @@ export interface Config {
 
 export interface PluginRuntime {
   supervisor?: ServiceSupervisor;
+  /** 服务就绪绑定（client / 三个同步端口 / runner）的实际持有者。 */
+  binding?: ServiceBinding;
+  /** IFLOW_HOME（停止标记位置）；未托管服务时为空。 */
+  home?: string;
   /** 是否由本插件管理服务进程（入口存在且未被配置关闭）。 */
   managed: boolean;
   status(): ServiceStatus | undefined;
   sessions?: WorkerSessionManager;
-  runner?: DispatchRunner;
+  /** 当前 runner（每次服务就绪都会重建；只读）。 */
+  readonly runner?: DispatchRunner;
 }
 
-export function statusText(status: ServiceStatus | undefined, managed: boolean): string {
-  if (!managed) return 'iflow 服务管理未启用（config.service.enabled=false 或服务入口缺失）。';
-  if (!status) return 'iflow 服务尚未初始化。';
-  const lines = [`iflow ${IFLOW_VERSION} · 服务状态：${status.state}`];
-  if (status.port) lines.push(`端口：127.0.0.1:${status.port}`);
-  if (status.pid) lines.push(`pid：${status.pid}`);
-  if (status.attempts > 0) lines.push(`连续失败：${status.attempts} 次`);
-  if (status.lastError) lines.push(`最近错误：${status.lastError}`);
-  if (status.url) {
-    lines.push('', '工作台（含一次性 token，仅本机使用）：', status.url);
-  } else {
-    lines.push('', '工作台在服务就绪后可用；再次执行 /iflow 可重试启动。');
-  }
-  return lines.join('\n');
-}
+export { statusText } from './command.js';
 
 /**
  * 注册 GUI 入口：`/iflow` 斜杠命令。
- * 该命令同时承担「确保服务在跑 + 展示状态」两件事，失败时返回 error 结果。
+ * 子命令解析与「确保服务/启停/初始化」都在 command.ts；这里只做注册。
  */
 export function registerEntry(
   ctx: HostContext,
@@ -114,24 +102,7 @@ export function registerEntry(
   config: Required<Pick<Config, 'logEntryTrigger'>>,
   runtime: PluginRuntime,
 ): HostCommandDefinition {
-  const definition: HostCommandDefinition = {
-    name: 'iflow',
-    description: '启动/查看 iflow 服务，并给出工作台入口',
-    handler: async (): Promise<HostCommandResult> => {
-      if (config.logEntryTrigger) {
-        logger.info(`[iflow] command /iflow triggered (pid=${process.pid}, version=${IFLOW_VERSION})`);
-      }
-      const supervisor = runtime.supervisor;
-      if (supervisor && supervisor.status().state !== 'running') {
-        await supervisor.start().catch(() => undefined);
-      }
-      const status = runtime.status();
-      return {
-        kind: status?.state === 'failed' ? 'error' : 'success',
-        text: statusText(status, runtime.managed),
-      };
-    },
-  };
+  const definition = createIflowCommand({ logger, logEntryTrigger: config.logEntryTrigger, runtime });
   ctx.commands.register(definition);
   return definition;
 }
@@ -141,7 +112,7 @@ function createRuntime(
   logger: HostLogger,
   config: Config,
   registered: string[],
-  onReady: (supervisor: ServiceSupervisor) => void,
+  onReady: (runtime: RuntimeFile) => void | Promise<void>,
 ): PluginRuntime {
   const serviceConfig = config.service ?? {};
   const enabled = serviceConfig.enabled ?? true;
@@ -154,25 +125,32 @@ function createRuntime(
     return { managed: false, status: () => undefined };
   }
 
-  const deps = realSupervisorDeps({
-    home,
-    entry,
-    logger,
-    ...(serviceConfig.maxAttempts === undefined ? {} : { maxAttempts: serviceConfig.maxAttempts }),
-  });
+  const deps = {
+    ...realSupervisorDeps({
+      home,
+      entry,
+      logger,
+      ...(serviceConfig.maxAttempts === undefined ? {} : { maxAttempts: serviceConfig.maxAttempts }),
+    }),
+    // T8.1：每次就绪（首次/崩溃重启/手动 restart/复用已运行实例）都通知插件重建绑定。
+    onReady,
+  };
   const supervisor = new ServiceSupervisor(deps);
   registered.push('service');
-  // 启动失败不阻塞插件加载；状态由 /iflow 命令与日志反映。
-  void supervisor
-    .start()
-    .then(() => onReady(supervisor))
-    .catch((error: unknown) => {
+  // 用户用 /iflow stop 停过服务时尊重其意图：不自动拉起（重启宿主也不拉起）。
+  if (isStoppedByUser(home)) {
+    logger.info(`[iflow] 检测到用户停止标记 ${stoppedMarkerPath(home)}，跳过服务自动启动；执行 /iflow start 恢复`);
+  } else {
+    // 启动失败不阻塞插件加载；状态由 /iflow 命令与日志反映。
+    void supervisor.start().catch((error: unknown) => {
       logger.error(`[iflow] 服务启动异常: ${error instanceof Error ? error.message : String(error)}`);
     });
+  }
   ctx.effect(() => () => {
+    // 只在用户 stop 时写停止标记；dispose（宿主退出/插件卸载）不写。
     void supervisor.stop();
   }, 'iflow: service lifecycle');
-  return { supervisor, managed: true, status: () => supervisor.status() };
+  return { supervisor, managed: true, home, status: () => supervisor.status() };
 }
 
 /** cordis 插件入口。 */
@@ -185,40 +163,41 @@ export function apply(ctx: HostContext, config: Config = {}): void {
   const registered: string[] = [];
 
   // 会话管理器先创建（worker_wait 工具需要）；同步端口在服务就绪后绑定。
-  let client: ServiceClient | undefined;
-  let statusSync: WorkerStatusSync | undefined;
-  let sessionSync: WorkerSessionSync | undefined;
-  let usageSync: WorkerUsageSync | undefined;
+  // 用 ref 承接 binding：会话管理器的闭包在构造时还看不到 binding，
+  // 但服务就绪回调永远晚于这里的赋值。
+  const bindingRef: { current?: ServiceBinding } = {};
   const sessions = new WorkerSessionManager({
     agents: ctx.agents,
     logger,
     ...(config.dispatch?.turnTimeoutMs === undefined ? {} : { timeoutMs: config.dispatch.turnTimeoutMs }),
     status: {
       update: (project, workerId, report) =>
-        statusSync
-          ? statusSync.update(project, workerId, report)
+        bindingRef.current?.statusSync
+          ? bindingRef.current.statusSync.update(project, workerId, report)
           : Promise.reject(new Error('iflow 服务尚未就绪，无法同步工人状态')),
     },
     usage: {
       record: (project, workerId, samples) =>
-        usageSync
-          ? usageSync.record(project, workerId, samples)
+        bindingRef.current?.usageSync
+          ? bindingRef.current.usageSync.record(project, workerId, samples)
           : Promise.reject(new Error('iflow 服务尚未就绪，无法上报 usage')),
     },
     sessions: {
       start: (project, workerId, input) =>
-        sessionSync
-          ? sessionSync.start(project, workerId, input)
+        bindingRef.current?.sessionSync
+          ? bindingRef.current.sessionSync.start(project, workerId, input)
           : Promise.reject(new Error('iflow 服务尚未就绪，无法登记工人会话')),
       end: (project, workerId, sessionId, input) =>
-        sessionSync?.end
-          ? sessionSync.end(project, workerId, sessionId, input)
+        bindingRef.current?.sessionSync?.end
+          ? bindingRef.current.sessionSync.end(project, workerId, sessionId, input)
           : Promise.reject(new Error('iflow 服务尚未就绪，无法结束工人会话')),
     },
   });
+  const binding = new ServiceBinding({ logger, sessions, ...(config.dispatch === undefined ? {} : { dispatch: config.dispatch }) });
+  bindingRef.current = binding;
   ctx.tools.register(createWorkerWaitTool(sessions));
   registered.push('tool:worker_wait');
-  const toolRuntime = { getClient: () => client, sessions, logger };
+  const toolRuntime = { getClient: () => binding?.client, sessions, logger };
   const collaborationTools = [
     ...createWorkerTools(toolRuntime),
     ...createHandoffTools(toolRuntime),
@@ -232,45 +211,23 @@ export function apply(ctx: HostContext, config: Config = {}): void {
     registered.push(`tool:${tool.name}`);
   }
 
-  const pluginRuntime = createRuntime(ctx, logger, config, registered, (supervisor) => {
-    const runtime = supervisor.runtimeFile();
-    if (!runtime || client) return;
-    try {
-      client = createServiceClient({ runtime });
-    } catch (error) {
-      logger.error(`[iflow] 创建服务客户端失败: ${error instanceof Error ? error.message : String(error)}`);
-      return;
-    }
-    statusSync = createWorkerStatusSync(client);
-    sessionSync = createWorkerSessionSync(client);
-    usageSync = createWorkerUsageSync(client);
-    if (config.dispatch?.enabled === false) return;
-    const dispatch = config.dispatch ?? {};
-    pluginRuntime.runner = new DispatchRunner({
-      client,
-      sessions,
-      logger,
-      ...(dispatch.projects ? { projects: dispatch.projects } : {}),
-      ...(dispatch.refreshMs === undefined ? {} : { refreshMs: dispatch.refreshMs }),
-      ...(dispatch.claimWaitMs === undefined ? {} : { claimWaitMs: dispatch.claimWaitMs }),
-      ...(dispatch.commandWaitMs === undefined ? {} : { commandWaitMs: dispatch.commandWaitMs }),
-      ...(dispatch.heartbeatMs === undefined ? {} : { heartbeatMs: dispatch.heartbeatMs }),
-      ...(dispatch.retryDelaysMs === undefined ? {} : { retryDelaysMs: dispatch.retryDelaysMs }),
-      ...(dispatch.defaultPresetId === undefined ? {} : { defaultPresetId: dispatch.defaultPresetId }),
-      ...(dispatch.defaultModel === undefined ? {} : { defaultModel: dispatch.defaultModel }),
-      ...(dispatch.defaultProvider === undefined ? {} : { defaultProvider: dispatch.defaultProvider }),
-    });
-    pluginRuntime.runner.start();
-    registered.push('dispatch');
-    logger.info('[iflow] dispatch runner started');
-  });
-  pluginRuntime.sessions = sessions;
+  const base = createRuntime(ctx, logger, config, registered, (runtime) => binding.attach(runtime));
+  const pluginRuntime: PluginRuntime = {
+    ...base,
+    binding,
+    sessions,
+    get runner() {
+      return binding?.runner;
+    },
+  };
 
   registerEntry(ctx, logger, resolved, pluginRuntime);
   registered.push('command:iflow');
+  registerWorkbenchEntry(ctx, logger, pluginRuntime);
+  registered.push(`route:${WORKBENCH_OPEN_PATH}`);
 
   ctx.effect(() => () => {
-    void pluginRuntime.runner?.stop();
+    void binding?.dispose();
     void sessions.disposeAll();
   }, 'iflow: dispatch/session lifecycle');
 

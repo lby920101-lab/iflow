@@ -26,6 +26,9 @@ export const HEALTH_PATH = '/v1/health';
 /** 优雅退出端点。 */
 export const SHUTDOWN_PATH = '/v1/shutdown';
 
+/** 服务自重启动端点（P8 T8.5）：先回 202，再优雅关闭并退出，由 supervisor 拉起。 */
+export const SERVICE_RESTART_PATH = '/v1/service/restart';
+
 /** 认证头前缀；本地 token 由服务生成并写入 runtime 文件。 */
 export const AUTH_HEADER = 'authorization';
 export const AUTH_SCHEME = 'Bearer';

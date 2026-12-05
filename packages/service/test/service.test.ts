@@ -119,4 +119,38 @@ describe('minimal service', () => {
     expect(fs.existsSync(path.join(home, RUNTIME_FILE_NAME))).toBe(false);
     running.length = 0;
   });
+
+  it('POST /v1/service/restart answers 202 before closing and exits for the supervisor（T8.5）', async () => {
+    const home = tempHome();
+    const exits: number[] = [];
+    let notifyExit: () => void = () => undefined;
+    const exited = new Promise<void>((resolve) => {
+      notifyExit = resolve;
+    });
+    const service = await startService({
+      home,
+      token: 'restart-token',
+      printReady: false,
+      logger: silentLogger,
+      exit: (code) => {
+        exits.push(code);
+        notifyExit();
+      },
+    });
+    running.push(service);
+
+    const unauthorized = await fetch(`http://127.0.0.1:${service.port}/v1/service/restart`, { method: 'POST' });
+    expect(unauthorized.status).toBe(401);
+
+    const response = await fetch(`http://127.0.0.1:${service.port}/v1/service/restart`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${service.token}` },
+    });
+    // 先拿到 202（前端不能收到网络错误），随后服务优雅关闭并以 0 退出，由 supervisor 拉起。
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({ ok: true, restarting: true });
+    await exited;
+    expect(exits).toEqual([0]);
+    expect(fs.existsSync(path.join(home, RUNTIME_FILE_NAME))).toBe(false);
+  });
 });

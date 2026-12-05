@@ -108,6 +108,16 @@ describe('workbench SPA', () => {
     }
   });
 
+  it('ships the P8 service restart button and 3s recovery probe', () => {
+    const html = renderWorkbench(model);
+    expect(html).toContain('/v1/service/restart');
+    expect(html).toContain("t('restartService')");
+    expect(html).toContain('pollRestartHealth');
+    expect(html).toContain('stopRestartPoll');
+    expect(html).toContain('3000');
+    expect(html).toContain('location.reload');
+  });
+
   it('does not load any external resource', () => {
     const html = renderWorkbench(model);
     const withoutLocal = html.replaceAll('127.0.0.1', '');

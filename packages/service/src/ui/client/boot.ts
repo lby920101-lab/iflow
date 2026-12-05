@@ -8,6 +8,7 @@ export const CLIENT_BOOT = `
   function route() {
     var hash = location.hash || '#/projects';
     closeCardDrawer();
+    stopRestartPoll();
     var channelMatch = /^#\\/projects\\/([^/]+)\\/channels\\/([^/]+)$/.exec(hash);
     var channelsMatch = /^#\\/projects\\/([^/]+)\\/channels$/.exec(hash);
     var adminMatch = /^#\\/projects\\/([^/]+)\\/workers$/.exec(hash);

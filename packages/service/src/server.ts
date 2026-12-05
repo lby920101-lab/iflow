@@ -11,6 +11,7 @@ import {
   isApiTokenFormat,
   isExtApiPath,
   PROTOCOL_VERSION,
+  SERVICE_RESTART_PATH,
   SHUTDOWN_PATH,
   UI_PATH,
   uiUrl,
@@ -88,6 +89,8 @@ export interface StartOptions {
   dshHome?: string;
   /** 测试注入时钟（毫秒）；缺省 Date.now。窗口/cron/预算周期都读它。 */
   now?: () => number;
+  /** 测试用：替换 `process.exit`（`POST /v1/service/restart` 优雅关闭后调用）。 */
+  exit?: (code: number) => void;
 }
 
 export interface StartedService {
@@ -333,6 +336,27 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
     return closing;
   };
 
+  let restartRequested = false;
+  /**
+   * 服务自重启动（T8.5）：**先写完 202 再退出**，否则前端收到网络错误。
+   * 优雅关闭（停 tick / 关 HTTP / 关库）后退出码 0，由 supervisor 重新拉起；
+   * 端口由 supervisor 沿用（IFLOW_PORT），工作台页面 URL 不变。
+   */
+  const requestRestart = (res: ServerResponse): void => {
+    sendJson(res, 202, { ok: true, restarting: true });
+    if (restartRequested) return;
+    restartRequested = true;
+    logger.info('service restart requested', { pid: process.pid });
+    const exitProcess = options.exit ?? ((code: number) => process.exit(code));
+    setTimeout(() => {
+      void close()
+        .catch((error: unknown) => {
+          logger.error('restart close failed', { error: error instanceof Error ? error.message : String(error) });
+        })
+        .then(() => exitProcess(0));
+    }, 25);
+  };
+
   /**
    * 鉴权与路由（P6 T6.1）：
    *
@@ -463,6 +487,15 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
       sendJson(res, 202, { ok: true });
       logger.info('shutdown requested', { pid: process.pid });
       setImmediate(() => void close());
+      return;
+    }
+
+    if (path === SERVICE_RESTART_PATH && req.method === 'POST') {
+      if (!tokenOk) {
+        sendError(res, 401, ERROR_CODES.UNAUTHORIZED, '缺少或错误的本地 token');
+        return;
+      }
+      requestRestart(res);
       return;
     }
 

@@ -18,7 +18,9 @@ export const CLIENT_CORE = `
       nextWindow: '下次窗口', today: '今日', total: '累计', remaining: '剩余', lastActivity: '最近活动',
       statusLabel: '状态', refresh: '刷新', account: '账户', noWorkers: '暂无工人', noQueue: '队列为空',
       confirmInterrupt: '确认中止该工人？当前 turn 会被中断，工人进入 paused。',
-      confirmRestart: '确认重启该工人？', budgetPrompt: '输入总额度（分，留空=不限）', audit: '审计流水'
+      confirmRestart: '确认重启该工人？', budgetPrompt: '输入总额度（分，留空=不限）', audit: '审计流水',
+      restartService: '重启服务', restarting: '正在重启…',
+      restartHint: '服务会在原地重启；页面每 3 秒探测一次，恢复后自动刷新。数据存在本地库，不会丢。'
     },
     en: {
       title: 'iflow workbench', projects: 'Projects', status: 'Status', newProject: 'New project', slug: 'Slug',
@@ -32,10 +34,12 @@ export const CLIENT_CORE = `
       nextWindow: 'Next window', today: 'Today', total: 'Total', remaining: 'Remaining', lastActivity: 'Last activity',
       statusLabel: 'Status', refresh: 'Refresh', account: 'Account', noWorkers: 'No workers', noQueue: 'Queue empty',
       confirmInterrupt: 'Interrupt this worker? The current turn is cancelled and the worker becomes paused.',
-      confirmRestart: 'Restart this worker?', budgetPrompt: 'Total budget in cents (blank = unlimited)', audit: 'Audit'
+      confirmRestart: 'Restart this worker?', budgetPrompt: 'Total budget in cents (blank = unlimited)', audit: 'Audit',
+      restartService: 'Restart service', restarting: 'Restarting…',
+      restartHint: 'The service restarts in place. The page probes every 3 seconds and reloads when it is back. Local data is kept.'
     }
   };
-  var state = { locale: 'zh-CN', projects: [], current: null, eventsAbort: null, channelPoll: null, channelMessages: [], channelHasOlder: false, channelLastSeq: 0, adminPoll: null, queuePoll: null };
+  var state = { locale: 'zh-CN', projects: [], current: null, eventsAbort: null, channelPoll: null, channelMessages: [], channelHasOlder: false, channelLastSeq: 0, adminPoll: null, queuePoll: null, restartPoll: null };
   try {
     var saved = localStorage.getItem('iflow.locale');
     if (saved && I18N[saved]) state.locale = saved;
@@ -100,12 +104,28 @@ export const CLIENT_CORE = `
   function stopEvents() {
     if (state.eventsAbort) { state.eventsAbort.abort(); state.eventsAbort = null; }
   }
+  /** 服务重启后的恢复探测（T8.5）：每 3 秒查一次 /v1/health，恢复即刷新页面。 */
+  function stopRestartPoll() {
+    if (state.restartPoll) { clearTimeout(state.restartPoll); state.restartPoll = null; }
+  }
+  function pollRestartHealth() {
+    stopRestartPoll();
+    state.restartPoll = setTimeout(function () {
+      state.restartPoll = null;
+      api('/v1/health').then(function () {
+        location.reload();
+      }).catch(function () {
+        pollRestartHealth();
+      });
+    }, 3000);
+  }
   /** 页面切换时统一清掉所有轮询/事件流与卡片抽屉（P5 T5.7）。 */
   function stopAllPolls() {
     stopEvents();
     stopChannelPoll();
     stopAdminPoll();
     stopQueuePoll();
+    stopRestartPoll();
   }
   function renderProjects() {
     var list = $('project-list');
