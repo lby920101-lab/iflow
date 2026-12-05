@@ -30,9 +30,10 @@ scripts/    构建、装配、质量门
 前提：本机装好 DSH（默认 `D:\dsh`，可用 `DSH_INSTALL_DIR` / `DSH_EXE` 覆盖），且有 `iflow-dev` profile。
 
 ```powershell
-# 1) 安装依赖（pnpm 11；也可用 DSH 自带 pnpm）
+# 1) 安装依赖（三种任选：corepack / 仓库内 pnpm 包装 / 直接调 DSH 自带 pnpm）
 corepack enable pnpm
 pnpm install
+# 或者：node scripts/pnpm.mjs install
 
 # 2) 构建 + 链接进 iflow-dev profile + 校验（不碰 desktop profile）
 node scripts/dev.mjs

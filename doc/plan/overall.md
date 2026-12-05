@@ -24,15 +24,16 @@
 
 ### 1.3 现状
 
-- 仓库目前只有 `doc/requirement.md`，无代码、无工程脚手架。
+- **P0 执行中**（2026-12-05）：pnpm workspace + TS 严格模式 + vitest 脚手架、最小插件、最小服务（`node:http` + `node:sqlite`）与 `scripts/dev.mjs` 装配已落地；V1/V2/V5/V6 真机通过，V3/V4 收尾中。结论见 [ADR-1](../../docs/adr/ADR-1-验证结论.md)。
 - DSH 运行环境（本机实测）：Electron 44.7 / Node 24.21 / `node:sqlite` 可用（SQLite 3.53.4）。
 - DSH 插件体系：cordis 插件，`@deepseek-ai/*` 包版本 `0.2.1-rc.2`（npm 公开），peer `@deepseek-ai/cordis ~4.0.5`。
 - 可复用的内核能力（已确认存在）：
-  - `ctx.tools.register(defineTool(...))`：向模型暴露工具；
-  - 会话/`inbox` 消息投递与 `steer`（`dsh-experimental-agent-team` 已验证「给运行中的 agent 送消息、冷恢复、共享任务板」）；
+  - `ctx.tools.register(...)`：向模型暴露工具（`defineTool` 只是糖，raw JSON Schema 也能注册）；
+  - 会话/`inbox` 消息投递与 `steer`（`ctx.agents.create/resume` + `agent.followup/steer/cancel`；`dsh-experimental-agent-team` 已验证「给运行中的 agent 送消息、冷恢复、共享任务板」）；
+  - `ctx.commands.register(...)`：零客户端构建的 GUI 斜杠命令入口（P0 已用）；
   - `ctx.webServer.register(route)`：注册 HTTP 路由；
-  - 客户端模块（`dsh.client` + `./client` 导出）：前端入口扩展；
-  - `dsh-session-stats` / usage 事件：token 与耗时统计，可作预算账本数据源；
+  - 客户端模块（`dsh.client` + `./client` 导出）：前端槽位/面板入口；
+  - `assistant/message` 事件里的 `data.usage`：token 与耗时统计，可作预算账本数据源（幂等键 `sessionId + event.seq`）；
   - `dsh-session-persistence-jsonl`：会话日志落盘，可作工人会话日志。
 
 ## 2. 范围

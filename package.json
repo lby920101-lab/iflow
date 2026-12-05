@@ -15,6 +15,7 @@
     "lint": "eslint --max-warnings 0 .",
     "test": "vitest run",
     "check": "node scripts/check.mjs",
+    "spike:all": "node scripts/spike-all.mjs",
     "spike:v1": "node spike/v1/run.mjs",
     "spike:v2": "node spike/v2/run.mjs",
     "spike:v3": "node spike/v3/run.mjs",
