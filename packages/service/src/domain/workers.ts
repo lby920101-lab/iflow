@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  BudgetPatchSchema,
   canTransition,
   IFLOW_PROJECT_WORKSPACES,
   createInitialWorkerStatus,
@@ -27,9 +28,15 @@ import { createAccountRepository } from '../store/account.js';
 import { createTemplateRepository } from '../store/collaboration.js';
 import { withTransaction } from '../store/transaction.js';
 
+/** 模板 `defaultBudget` 落到 `worker_budget` 的端口（由 server 装配，避免与预算域循环依赖）。 */
+export interface WorkerBudgetPort {
+  update(slug: string, workerId: string, raw: unknown, operator?: string): unknown;
+}
+
 export interface WorkerServiceOptions {
   projects: ProjectService;
   logger: Logger;
+  budget?: WorkerBudgetPort;
 }
 
 export interface WorkerStatusResult {
@@ -42,7 +49,16 @@ export interface WorkerStatusResult {
  * 项目隔离：所有查询都带 project_id，workerId 跨项目一律 404。
  */
 export class WorkerService {
-  constructor(private readonly options: WorkerServiceOptions) {}
+  private budgetPort: WorkerBudgetPort | undefined;
+
+  constructor(private readonly options: WorkerServiceOptions) {
+    this.budgetPort = options.budget;
+  }
+
+  /** server 在预算域构造后注入（模板 defaultBudget 落库用）。 */
+  setBudgetPort(port: WorkerBudgetPort): void {
+    this.budgetPort = port;
+  }
 
   list(slug: string): Worker[] {
     const { repo } = this.context(slug);
@@ -65,6 +81,9 @@ export class WorkerService {
     if (input.templateId && !template) {
       throw DomainError.notFound(`模板不存在: ${input.templateId}`, { templateId: input.templateId });
     }
+    const defaultBudget = template?.defaultBudget ?? {};
+    const applyDefaultBudget = template !== undefined && Object.keys(defaultBudget).length > 0;
+    if (applyDefaultBudget) parse(BudgetPatchSchema, defaultBudget);
     const id = randomUUID();
     const initial = createInitialWorkerStatus();
     const now = new Date().toISOString();
@@ -78,7 +97,7 @@ export class WorkerService {
       id,
       projectId: project.id,
       name: input.name,
-      kind: input.kind ?? 'normal',
+      kind: input.kind ?? template?.kind ?? 'normal',
       persona: input.persona ?? template?.persona ?? null,
       presetId: input.presetId ?? template?.presetId ?? null,
       model: input.model ?? template?.model ?? null,
@@ -106,6 +125,8 @@ export class WorkerService {
         model: worker.model,
         workspacePath: worker.workspacePath,
       });
+      // 模板默认预算：与工人创建同一事务，失败整体回滚（预算域自己再开 SAVEPOINT）。
+      if (applyDefaultBudget) this.budgetPort?.update(slug, worker.id, defaultBudget, 'template');
     });
     this.options.logger.info('worker created', { project: slug, workerId: worker.id, name: worker.name });
     return worker;

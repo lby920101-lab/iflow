@@ -21,6 +21,11 @@ async function getWorker(caller: CallerContext, workerId: string): Promise<Worke
   return caller.client.request<Worker>(projectPath(caller, `/workers/${encodeURIComponent(workerId)}`));
 }
 
+function numberArg(args: Record<string, unknown>, key: string): number | undefined {
+  const value = args[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
 async function reportStatus(
   caller: CallerContext,
   worker: Worker,
@@ -317,6 +322,57 @@ export function createWorkerTools(runtime: ToolRuntime): HostToolDefinition[] {
           }
           await reportStatus(caller, worker, 'idle');
           return result(true, `工人 ${workerId} 已恢复为 idle。`);
+        } catch (error) {
+          return failure(toMessage(error));
+        }
+      },
+    ),
+
+    textTool(
+      'worker_budget_set',
+      'Set a worker budget (HR permission required; this is the budget field the HR skill uses). totalCents=null means unlimited; period defaults to total.',
+      {
+        type: 'object',
+        properties: {
+          workerId: { type: 'string' },
+          totalCents: { type: 'number' },
+          perTaskCents: { type: 'number' },
+          period: { type: 'string', enum: ['total', 'day', 'week', 'month'] },
+        },
+        required: ['workerId'],
+        additionalProperties: false,
+      },
+      async (args, exec): Promise<ToolTextResult> => {
+        const caller = await loadCaller(runtime, exec);
+        if (!('client' in caller)) return caller;
+        const denied = allowed(caller, 'worker_budget_set') ?? requirePermission(caller, 'createWorker');
+        if (denied) return denied;
+        const workerId = idArg(args, 'workerId');
+        if (!workerId) return failure('workerId 必填');
+        const totalCents = numberArg(args, 'totalCents');
+        const perTaskCents = numberArg(args, 'perTaskCents');
+        const period = stringArg(args, 'period');
+        if (totalCents === undefined && perTaskCents === undefined && period === undefined) {
+          return failure('至少要给 totalCents / perTaskCents / period 之一');
+        }
+        try {
+          const budget = await caller.client.request<Record<string, unknown>>(
+            projectPath(caller, `/workers/${encodeURIComponent(workerId)}/budget`),
+            {
+              method: 'PATCH',
+              body: {
+                ...(totalCents === undefined ? {} : { totalCents }),
+                ...(perTaskCents === undefined ? {} : { perTaskCents }),
+                ...(period === undefined ? {} : { period }),
+              },
+            },
+          );
+          return result(true, `工人 ${workerId} 预算已更新。`, {
+            totalCents: budget.totalCents,
+            perTaskCents: budget.perTaskCents,
+            period: budget.period,
+            remainingCents: budget.remainingCents,
+          });
         } catch (error) {
           return failure(toMessage(error));
         }

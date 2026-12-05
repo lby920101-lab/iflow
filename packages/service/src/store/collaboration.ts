@@ -5,6 +5,7 @@ interface TemplateRow {
   id: string;
   project_id: string;
   name: string;
+  kind: string;
   persona: string | null;
   preset_id: string | null;
   model: string | null;
@@ -54,6 +55,7 @@ function toTemplate(row: TemplateRow): WorkerTemplate {
     id: row.id,
     projectId: row.project_id,
     name: row.name,
+    kind: row.kind === 'hr' ? 'hr' : 'normal',
     persona: row.persona,
     presetId: row.preset_id,
     model: row.model,
@@ -121,13 +123,14 @@ export function createTemplateRepository(db: DatabaseSync, projectId: string): T
     insert: (template) => {
       db.prepare(
         `INSERT INTO worker_template (
-           id, project_id, name, persona, preset_id, model,
+           id, project_id, name, kind, persona, preset_id, model,
            tools_json, listen_policy_json, default_budget_json, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         template.id,
         projectId,
         template.name,
+        template.kind,
         template.persona,
         template.presetId,
         template.model,
@@ -143,6 +146,10 @@ export function createTemplateRepository(db: DatabaseSync, projectId: string): T
       if (patch.name !== undefined) {
         sets.push('name = ?');
         values.push(patch.name);
+      }
+      if (patch.kind !== undefined) {
+        sets.push('kind = ?');
+        values.push(patch.kind);
       }
       if (patch.persona !== undefined) {
         sets.push('persona = ?');

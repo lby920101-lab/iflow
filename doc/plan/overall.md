@@ -218,7 +218,7 @@
 | `project` | id, slug, name, root_path, max_concurrent_workers, timezone, created_at, archived_at | 控制面；并发上限与**项目时区**（默认 `Asia/Shanghai`）；数据在 `<rootPath>/.iflow/data`（ADR-7） |
 | `worker` | id, project_id, name, kind(normal\|hr), persona, preset_id, model, params_json, tools_json, listen_policy_json, status(idle\|running\|waiting\|attention\|paused), wait_reason, wait_until, attention_reason, status_version, last_activity_at, workspace_path, account_id, created_at | 工具集：skill/MCP/bash 各自启停与策略；`listen_policy` 由 skill 维护；**`status_version` 用于丢弃乱序上报** |
 | `worker_budget` | worker_id, currency, total_cents, spent_cents, per_task_cents, period, warn_ratio | 金额预算；修改权受权限约束 |
-| `worker_template` | id, project_id, name, persona, preset_id, model, tools_json, listen_policy_json, default_budget_json | HR 维护的工人模板库（含监听级别策略） |
+| `worker_template` | id, project_id, name, kind(normal\|hr), persona, preset_id, model, tools_json, listen_policy_json, default_budget_json | HR 维护的工人模板库（含监听级别策略）；P10 起 `kind` 与 `defaultBudget` 在建工人时生效 |
 | `worker_session` | worker_id, session_id, cwd, started_at, ended_at, exit_reason, last_log_ref | 一会话一行，支持重启与冷恢复 |
 | `handoff` | id, from_worker, to_worker, task, context_refs, decisions, open_questions, artifacts, next_actions, budget_spent, created_at | **固定字段**交接记录，非自由摘要 |
 | `work_request` | id, project_id, worker_id, source(channel\|board\|schedule\|api\|manual), source_ref, priority(interactive\|batch), status(queued\|leased\|running\|done\|failed\|deferred\|dead), dedupe_key, payload_json, attempts, next_attempt_at, defer_reason, created_at, settled_at | 调度单元；`(project_id, dedupe_key)` 唯一 |

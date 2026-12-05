@@ -5,6 +5,7 @@
  * preset/模型/工具策略/监听级别，供 HR 场景复用。
  */
 import { z } from 'zod';
+import { WorkerKindSchema } from './worker.js';
 
 const JsonObjectSchema = z.record(z.string(), z.unknown());
 const StringArraySchema = z.array(z.string().min(1).max(2_000)).max(200);
@@ -51,6 +52,8 @@ export const WorkerTemplateSchema = z
     id: z.string().min(1),
     projectId: z.string().min(1),
     name: z.string().min(1).max(120),
+    /** 从模板建工人时的默认 kind（P9：HR 模板才能建出 HR 工人）。 */
+    kind: WorkerKindSchema,
     persona: z.string().nullable(),
     presetId: z.string().nullable(),
     model: z.string().nullable(),
@@ -64,6 +67,7 @@ export const WorkerTemplateSchema = z
 export const WorkerTemplateCreateSchema = z
   .object({
     name: z.string().trim().min(1).max(120),
+    kind: WorkerKindSchema.optional(),
     persona: z.string().max(10_000).nullable().optional(),
     presetId: z.string().min(1).max(120).nullable().optional(),
     model: z.string().min(1).max(120).nullable().optional(),
@@ -76,6 +80,7 @@ export const WorkerTemplateCreateSchema = z
 export const WorkerTemplatePatchSchema = z
   .object({
     name: z.string().trim().min(1).max(120).optional(),
+    kind: WorkerKindSchema.optional(),
     persona: z.string().max(10_000).nullable().optional(),
     presetId: z.string().min(1).max(120).nullable().optional(),
     model: z.string().min(1).max(120).nullable().optional(),

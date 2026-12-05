@@ -520,6 +520,11 @@ export const PROJECT_MIGRATIONS: Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_channel_human_member_human ON channel_human_member (human_id, channel_id)`,
     ],
   },
+  {
+    // P9：模板携带 kind，HR 模板从模板建工人时能建出 HR（P2 遗留项收口）。
+    version: 16,
+    statements: [`ALTER TABLE worker_template ADD COLUMN kind TEXT NOT NULL DEFAULT 'normal'`],
+  },
 ];
 
 interface EventRow {

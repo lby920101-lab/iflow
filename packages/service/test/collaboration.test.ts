@@ -128,6 +128,32 @@ describe('worker templates (T2.8)', () => {
     expect(((await response.json()) as WorkerTemplate).listenPolicy).toEqual({ level: 'mention' });
   });
 
+  it('carries kind and applies defaultBudget when hiring from a template', async () => {
+    const service = await start(tempHome());
+    await createProject(service);
+    const created = await api(service, '/v1/projects/demo/templates', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'HR 模板',
+        kind: 'hr',
+        presetId: 'standard',
+        model: 'deepseek-flash',
+        defaultBudget: { totalCents: 500, perTaskCents: 100, period: 'week' },
+      }),
+    });
+    expect(created.status).toBe(201);
+    const template = (await created.json()) as WorkerTemplate;
+    expect(template.kind).toBe('hr');
+
+    const hired = await createWorker(service, 'demo', { name: 'HR', templateId: template.id });
+    expect(hired.kind).toBe('hr');
+
+    const budget = (await (
+      await api(service, `/v1/projects/demo/workers/${hired.id}/budget`)
+    ).json()) as { totalCents: number; perTaskCents: number; period: string };
+    expect(budget).toMatchObject({ totalCents: 500, perTaskCents: 100, period: 'week' });
+  });
+
   it('rejects unknown templates and invalid template fields', async () => {
     const home = tempHome();
     const service = await start(home);

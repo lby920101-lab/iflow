@@ -260,6 +260,19 @@ describe('频道工具（T3.3/T3.7）', () => {
     expect(client.calls.some((call) => call.path.includes('/messages?q=%E4%BD%A0%E5%A5%BD'))).toBe(true);
   });
 
+  it('lets HR add another worker and a normal worker add only itself', async () => {
+    const hr = setup(worker({ kind: 'hr' }));
+    const added = await run(hr.tools, 'channel_add_member', { channelId: 'ch-1', workerId: 'w2', listenLevel: 'mention' });
+    expect(added.ok).toBe(true);
+    expect(hr.client.members[0]).toMatchObject({ channelId: 'ch-1', workerId: 'w2', listenLevel: 'mention' });
+
+    const normal = setup(worker());
+    const denied = await run(normal.tools, 'channel_add_member', { channelId: 'ch-1', workerId: 'w2' });
+    expect(denied.ok).toBe(false);
+    expect(denied.message).toContain('createWorker');
+    expect((await run(normal.tools, 'channel_add_member', { channelId: 'ch-1' })).ok).toBe(true);
+  });
+
   it('honours tools.deny for channel tools', async () => {
     const { tools } = setup(worker({ tools: { deny: ['channel_create'] } }));
     const denied = await run(tools, 'channel_create', { name: 'x' });

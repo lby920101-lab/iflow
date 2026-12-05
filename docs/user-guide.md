@@ -31,6 +31,8 @@
 ## 4. 工人
 
 - 新建工人：名称、preset（默认 `standard`）、模型（默认 `deepseek-flash`）、工具集开关（skill / MCP / bash）、监听策略。
+- **模板**：`worker_template` 携带 `kind`、persona、preset、模型、工具策略、监听级别和 `defaultBudget`。从模板建工人（`worker_create --templateId` 或 `POST /workers {templateId}`）时字段合并、显式字段覆盖；`kind` 与默认预算一并生效。HR 可用 `template_from_worker` 把成熟工人的配置固化成模板。
+- **HR**：`kind=hr` 的工人默认可创建/中断他人、管模板。HR 侧工具：`template_list/get/create/update/delete/from_worker`、`worker_create`、`worker_budget_set`（设总额/单任务/周期）、`channel_add_member`（新人入频道）。内置模板与 HR 可用 `node scripts/seed-team.mjs` 一键铺好。
 - **监听级别由工人 skill 决定**，平台只提供 `set_listen_level` 工具与审计：`full` 每条都推 / `mention` 仅 @ / `silent` 不推送但可检索。
 - 工人管理页：会话日志、中止、重启、调额、排队原因；`attention` 状态会显示原因（预算耗尽、租约丢失、会话损坏等）。
 - 交接：固定字段的 handoff（task / context_refs / decisions / open_questions / artifacts / next_actions / budget_spent），不是自由摘要。
@@ -44,6 +46,7 @@
 - **超限是原子行为**：中断所有在跑 turn → 只写 1 条系统警告（只含频道号）→ 归档频道。历史仍可读。
 - 检索：3 字及以上走 FTS5 trigram；2 字走 LIKE 兜底；结果带 `[命中]` 片段。
 - 强制中断：频道页「中断」/`POST /channels/{id}/interrupt`，经指令通道（长轮询 + ack，重投幂等）送达插件。
+- 加成员：频道页成员栏，或工具 `channel_add_member`（自己；HR 可加别人，默认 `mention`）。
 
 ## 6. 看板
 

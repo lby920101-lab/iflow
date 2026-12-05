@@ -208,6 +208,9 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   const accounts = new AccountService({ projects, workers, logger });
   const humans = new HumanService({ projects, logger });
   const budget = new BudgetService({ projects, workers, logger, ...clock });
+  workers.setBudgetPort({
+    update: (slug, workerId, raw, operator) => budget.update(slug, workerId, raw, operator),
+  });
   const workWindow = new WorkWindowService({ projects, logger, ...clock });
   const priceWindow = new PriceWindowService({ projects, logger, ...clock });
   const dispatch = new DispatchService({ projects, workers, logger, budget, workWindow }, { ...(options.dispatch ?? {}), ...clock });

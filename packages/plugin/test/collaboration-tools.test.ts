@@ -56,8 +56,18 @@ class FakeClient {
       }
       return { items: this.workers } as T;
     }
-    const workerMatch = /^\/v1\/projects\/demo\/workers\/([^/]+)$/u.exec(path);
-    if (workerMatch) {
+    const budgetMatch = /^\/v1\/projects\/demo\/workers\/([^/]+)\/budget$/u.exec(path);
+    if (budgetMatch) {
+      return {
+        workerId: budgetMatch[1],
+        totalCents: null,
+        perTaskCents: null,
+        period: 'total',
+        remainingCents: 100,
+        ...(options.body as object),
+      } as T;
+    }
+    const workerMatch = /^\/v1\/projects\/demo\/workers\/([^/]+)$/u.exec(path);    if (workerMatch) {
       const id = workerMatch[1];
       const found = this.workers.find((item) => item.id === id);
       if (!found) throw new ServiceClientError('not_found', `工人不存在: ${id}`, 404);
@@ -74,9 +84,16 @@ class FakeClient {
     }
     if (path.startsWith('/v1/projects/demo/handoffs')) return { items: this.handoffs } as T;
     if (path === '/v1/projects/demo/templates' && options.method === 'POST') {
-      const record = { id: 't1', ...(options.body as object) };
+      const record = { id: `t${this.templates.length + 1}`, ...(options.body as object) };
       this.templates.push(record);
       return record as T;
+    }
+    const templateMatch = /^\/v1\/projects\/demo\/templates\/([^/]+)$/u.exec(path);
+    if (templateMatch) {
+      const id = templateMatch[1];
+      const found = this.templates.find((item) => item.id === id);
+      if (!found) throw new ServiceClientError('not_found', `模板不存在: ${id}`, 404);
+      return found as T;
     }
     if (path.startsWith('/v1/projects/demo/templates')) return { items: this.templates } as T;
     throw new ServiceClientError('not_found', `unexpected ${path}`, 404);
@@ -129,11 +146,44 @@ describe('worker/handoff/template tools (T2.4/T2.7/T2.8)', () => {
   });
 
   it('allows create/template management for an HR worker', async () => {
-    const { tools } = setup(worker({ kind: 'hr' }));
+    const { client, tools } = setup(worker({ kind: 'hr' }));
     const created = await run(tools, 'worker_create', { name: 'New' });
     expect(created.ok).toBe(true);
-    const template = await run(tools, 'template_create', { name: 'Tpl', presetId: 'standard' });
+    const template = await run(tools, 'template_create', { name: 'Tpl', presetId: 'standard', kind: 'hr' });
     expect(template.ok).toBe(true);
+    expect(client.templates[0]).toMatchObject({ name: 'Tpl', kind: 'hr' });
+
+    const read = await run(tools, 'template_get', { templateId: 't1' });
+    expect(read.ok).toBe(true);
+    expect(read.data).toContain('Tpl');
+  });
+
+  it('captures a worker configuration as a template', async () => {
+    const caller = worker({ kind: 'hr' });
+    const { client, tools } = setup(caller);
+    client.workers.push(
+      worker({
+        id: 'w2',
+        name: 'Scout',
+        kind: 'hr',
+        persona: '找人',
+        presetId: 'standard',
+        model: 'deepseek-flash',
+        tools: { bash: false },
+        listenPolicy: { level: 'mention' },
+      }),
+    );
+    const response = await run(tools, 'template_from_worker', { workerId: 'w2' });
+    expect(response.ok).toBe(true);
+    expect(client.templates[0]).toMatchObject({
+      name: 'Scout 模板',
+      kind: 'hr',
+      persona: '找人',
+      presetId: 'standard',
+      model: 'deepseek-flash',
+      tools: { bash: false },
+      listenPolicy: { level: 'mention' },
+    });
   });
 
   it('enforces the worker tool allow/deny policy', async () => {
@@ -142,6 +192,18 @@ describe('worker/handoff/template tools (T2.4/T2.7/T2.8)', () => {
     expect(denied.ok).toBe(false);
     expect(denied.message).toContain('策略禁用');
     expect((await run(tools, 'worker_list', {})).ok).toBe(true);
+  });
+
+  it('sets a worker budget with HR permission', async () => {
+    const { tools } = setup(worker({ kind: 'hr' }));
+    const response = await run(tools, 'worker_budget_set', {
+      workerId: 'w2',
+      perTaskCents: 300,
+      totalCents: 1000,
+      period: 'week',
+    });
+    expect(response.ok).toBe(true);
+    expect(response.data).toContain('300');
   });
 
   it('keeps target lookups inside the caller project (cross-project 404)', async () => {

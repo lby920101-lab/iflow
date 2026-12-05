@@ -620,9 +620,13 @@ async function withTimeoutReject<T>(promise: Promise<T>, timeoutMs: number): Pro
 /**
  * DSH 会话目录（T2.5 索引）：`$DSH_HOME/sessions/--<normalized-cwd>--/<sessionId>`。
  * 只记录引用，不解析日志内容；DSH 升级改变格式时不影响索引。
+ *
+ * 归一化必须与 DSH 一致：路径分隔符/盘符冒号变 `-`，但**点与下划线保留**
+ * （`.iflow/workspaces` 这类目录名很常见；P9 修复了原先把 `.` 也替换掉、
+ * 导致默认工人工作区日志全部 404 的问题）。
  */
-function defaultLogRef(sessionId: string, cwd: string): string {
+export function defaultLogRef(sessionId: string, cwd: string): string {
   const root = process.env.DSH_HOME?.trim() || path.join(os.homedir(), '.dsh');
-  const normalized = path.resolve(cwd).replace(/[^A-Za-z0-9]+/gu, '-');
+  const normalized = path.resolve(cwd).replace(/[^A-Za-z0-9._]+/gu, '-');
   return path.join(root, 'sessions', `--${normalized}--`, sessionId);
 }

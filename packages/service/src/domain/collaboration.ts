@@ -64,6 +64,7 @@ export class TemplateService {
       id: randomUUID(),
       projectId: ctx.project.id,
       name: input.name,
+      kind: input.kind ?? 'normal',
       persona: input.persona ?? null,
       presetId: input.presetId ?? null,
       model: input.model ?? null,

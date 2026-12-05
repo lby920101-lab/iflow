@@ -103,6 +103,44 @@ export function createChannelTools(runtime: ToolRuntime): HostToolDefinition[] {
     ),
 
     textTool(
+      'channel_add_member',
+      'Add a worker to a channel (self, or HR adding others); listenLevel defaults to mention. Use this to onboard a new hire into a channel.',
+      {
+        type: 'object',
+        properties: {
+          channelId: { type: 'string' },
+          workerId: { type: 'string' },
+          listenLevel: { type: 'string', enum: ['full', 'mention', 'silent'] },
+        },
+        required: ['channelId'],
+        additionalProperties: false,
+      },
+      async (args, exec): Promise<ToolTextResult> => {
+        const caller = await loadCaller(runtime, exec);
+        if (!('client' in caller)) return caller;
+        const denied = allowed(caller, 'channel_add_member');
+        if (denied) return denied;
+        const channelId = idArg(args, 'channelId');
+        if (!channelId) return failure('channelId 必填');
+        const target = stringArg(args, 'workerId')?.trim() || caller.workerId;
+        if (target !== caller.workerId) {
+          const permission = requirePermission(caller, 'createWorker');
+          if (permission) return permission;
+        }
+        const listenLevel = stringArg(args, 'listenLevel') ?? DEFAULT_LISTEN_LEVEL;
+        try {
+          const member = await caller.client.request<ChannelMember>(channelPath(caller, channelId, '/members'), {
+            method: 'POST',
+            body: { workerId: target, listenLevel },
+          });
+          return result(true, `已把工人 ${member.workerId} 加入频道（${member.listenLevel}）。`, member);
+        } catch (error) {
+          return failure(toMessage(error));
+        }
+      },
+    ),
+
+    textTool(
       'channel_list',
       'List channels in the current project (including archived ones).',
       { type: 'object', properties: {}, additionalProperties: false },
