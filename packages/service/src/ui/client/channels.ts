@@ -118,8 +118,14 @@ export const CLIENT_CHANNELS = `
     head.appendChild(text('span', new Date(message.createdAt).toLocaleTimeString()));
     var body = text('div', message.body, 'body');
     body.title = message.body;
-    row.appendChild(head);
-    row.appendChild(body);
+    var avatar = text('span', label.charAt(0), 'avatar');
+    avatar.title = label;
+    var content = document.createElement('div');
+    content.className = 'msg-content';
+    content.appendChild(head);
+    content.appendChild(body);
+    row.appendChild(avatar);
+    row.appendChild(content);
     return row;
   }
 

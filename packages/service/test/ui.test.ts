@@ -26,6 +26,18 @@ describe('workbench SPA', () => {
     expect(html).toContain('/export');
   });
 
+  it('ships the modern app shell (sidebar, brand, topbar, tokens) without external assets', () => {
+    const html = renderWorkbench(model);
+    expect(html).toContain('class="app"');
+    expect(html).toContain('class="sidebar"');
+    expect(html).toContain('class="brand"');
+    expect(html).toContain('class="topbar"');
+    expect(html).toContain('--surface');
+    expect(html).toContain('prefers-color-scheme: dark');
+    expect(html).toContain('.avatar');
+    expect(html).toContain("'avatar'");
+  });
+
   it('ships the channel list, message stream, members drawer, and archive/interrupt actions', () => {
     const html = renderWorkbench(model);
     expect(html).toContain('/channels');

@@ -30,7 +30,8 @@
 | [P8](p8-chat-control.md) | Chat 集成与服务控制 | 3 | P7 | — | `done` |
 | [P9](p9-human-account.md) | 人工账号（human） | 2 | P8 | — | `done` |
 | [P10](p10-templates-hr.md) | 工人模板与 HR 实践 | 2 | P9 | — | `done` |
-| — | 合计 | **92 人日**（单人约 19 周） | | | |
+| [P11](p11-ui-modern.md) | 现代化工作台 UI（零构建） | 1.5 | P10 | — | `done` |
+| — | 合计 | **93.5 人日**（单人约 19.5 周） | | | |
 
 依赖：`P0 → P1 → P2 → P3 → {P4, P5} → P6 → P7`；P4 与 P5 可并行；P6 在 P3 接口稳定后即可动工。
 
@@ -43,6 +44,7 @@
 > 2026-12-05（七）：P8 **done**——侧栏真入口（宿主 `GET /iflow/open` 302 + 可选 webServer 注入）、`/iflow status|start|restart|stop|init`、`.stopped` 用户停止标记（重启宿主不拉起）、服务自重启动（202 → 优雅退出 → supervisor 同端口拉起，实测 1.36s）、**每次就绪重建 client/runner**（修旧 token 401）。决策与真机记录：`docs/adr/ADR-8-Chat集成与服务控制.md`；复跑：`node scripts/p8-smoke.mjs`。**T8.7 三个用户文档待另一会话提交后并入（ADR-8 附录 A）**。
 > 2026-12-05（八）：P9 **done**——人工账号独立于工人凭据（`human` + `channel_human_member`，schema v15）；人工可入频道、发 `kind=human` 消息、被 @；chat 侧新增 `human_whoami/list/channels/post`（仅非工人会话）；频道页显示人工成员与「以 X 发言」。真机验证：`general` 首条消息由人工 `83584` 发出并扇出给 `dev`。**新增工具需重启 DSH 宿主后才可见**。详见 [p9-human-account.md](p9-human-account.md)。
 > 2026-12-05（九）：P10 **done**——模板带 `kind`（schema v16）与 `defaultBudget`（建人同事务落预算）；新增 `template_get` / `template_from_worker` / `worker_budget_set` / `channel_add_member`；`scripts/seed-team.mjs` 铺 dev/reviewer/ui/hr 四模板 + HR 工人；真机 @hr 用 reviewer 模板招出 `reviewer`。顺带修 `defaultLogRef` 丢点号导致 `.iflow/workspaces` 日志 404。**HR 全自动入职+预算需重启宿主后复验**。详见 [p10-templates-hr.md](p10-templates-hr.md)。
+> 2026-12-05（十）：P11 **done**——工作台重做为侧栏 + 顶栏外壳，设计 token、跟随系统的明暗主题、响应式断点、消息头像/气泡、看板/百科/后台视觉统一；仍为零构建单 HTML、零外部资源。`npm run check` 417 passed；`/ui` 真机 200、117KB。像素级走查待人工。详见 [p11-ui-modern.md](p11-ui-modern.md)。
 
 ## 状态约定
 
