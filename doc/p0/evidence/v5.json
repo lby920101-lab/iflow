@@ -1,0 +1,43 @@
+{
+  "phase": "V5",
+  "checks": [
+    {
+      "id": "V5.1-ui-requires-token",
+      "ok": true,
+      "detail": "匿名 GET /ui = 401"
+    },
+    {
+      "id": "V5.1-wrong-token-rejected",
+      "ok": true,
+      "detail": "错误 token = 401"
+    },
+    {
+      "id": "V5.2-token-bootstrap",
+      "ok": true,
+      "detail": "303 -> /ui, cookie HttpOnly+SameSite=Strict"
+    },
+    {
+      "id": "V5.3-spa-served",
+      "ok": true,
+      "detail": "HTTP 200, 2931 bytes"
+    },
+    {
+      "id": "V5.3-no-external-assets",
+      "ok": true,
+      "detail": "HTML 内无外部 http(s) 资源"
+    },
+    {
+      "id": "V5.3-csp",
+      "ok": true,
+      "detail": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; conne"
+    },
+    {
+      "id": "V5.4-same-origin-health",
+      "ok": true,
+      "detail": "cookie 直接访问 /v1/health = 200"
+    }
+  ],
+  "home": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-v5-CY1R30",
+  "url": "http://127.0.0.1:58407/ui?token=<redacted>",
+  "port": 58407
+}

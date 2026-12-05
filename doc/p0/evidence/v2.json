@@ -1,0 +1,85 @@
+{
+  "phase": "V2",
+  "electron": "D:\\dsh\\DeepSeek Harness.exe",
+  "entry": "D:\\coding-is-fun\\iflow\\packages\\service\\dist\\main.js",
+  "home": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-v2-udFWjF",
+  "checks": [
+    {
+      "id": "V2.0-entry-built",
+      "ok": true,
+      "detail": "D:\\coding-is-fun\\iflow\\packages\\service\\dist\\main.js"
+    },
+    {
+      "id": "V2.1-ready-handshake",
+      "ok": true,
+      "detail": "port=62502 pid=149068"
+    },
+    {
+      "id": "V2.1-runtime-file",
+      "ok": true
+    },
+    {
+      "id": "V2.1-health",
+      "ok": true,
+      "detail": "HTTP 200 db=ok"
+    },
+    {
+      "id": "V2.2-single-instance",
+      "ok": true,
+      "detail": "第二次启动退出码 75（期望 75）"
+    },
+    {
+      "id": "V2.3-graceful-shutdown",
+      "ok": true,
+      "detail": "HTTP 202 退出码 0"
+    },
+    {
+      "id": "V2.3-runtime-removed",
+      "ok": true,
+      "detail": "runtime.json 已清理"
+    },
+    {
+      "id": "V2.4-restart-health",
+      "ok": true,
+      "detail": "port=62504"
+    },
+    {
+      "id": "V2.5-hard-kill-port-released",
+      "ok": true,
+      "detail": "port 62504 已释放"
+    },
+    {
+      "id": "V2.5-stale-runtime-present",
+      "ok": true,
+      "detail": "伪造 pid=158072 的残留 runtime.json"
+    },
+    {
+      "id": "V2.5-restart-after-stale",
+      "ok": true,
+      "detail": "新 port=58774"
+    }
+  ],
+  "runs": [
+    {
+      "port": 62502,
+      "token": "0f7a7cda96624ee632fdfb072225850ee6466c0fca3c6df3e9dde92818f76a18",
+      "pid": 149068,
+      "version": "0.1.0",
+      "protocolVersion": 1
+    },
+    {
+      "port": 62504,
+      "token": "23e844d29b6f645b4b0d0dfaa17c65ba6e92be79517a7c4f8b94ca7f76825112",
+      "pid": 158072,
+      "version": "0.1.0",
+      "protocolVersion": 1
+    },
+    {
+      "port": 58774,
+      "token": "76d95f6c10ed1c3cf84efe0590c16877d5510eae7beddfa391d9a11f0943e0c9",
+      "pid": 135668,
+      "version": "0.1.0",
+      "protocolVersion": 1
+    }
+  ]
+}

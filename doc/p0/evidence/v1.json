@@ -1,0 +1,102 @@
+{
+  "phase": "V1",
+  "startedAt": "2026-12-05T03:55:02.712Z",
+  "checks": [
+    {
+      "id": "V1.0-dist-built",
+      "ok": true
+    },
+    {
+      "id": "V1.1-profile-patch",
+      "ok": true,
+      "detail": "cordis.patch.yml 含 iflow 行"
+    },
+    {
+      "id": "V1.3-client-bundle",
+      "ok": true,
+      "detail": "id=@iflow/plugin slot=sidebar.footer.action button=button alerts=1"
+    },
+    {
+      "id": "V1.2-plugin-loaded",
+      "ok": true,
+      "detail": "[iflow] plugin loaded name=iflow version=0.1.0 pid=128404 registrations=command:iflow,tool:iflow_ping"
+    },
+    {
+      "id": "V1.2-no-activation-warning",
+      "ok": true,
+      "detail": "启动日志无未激活条目"
+    },
+    {
+      "id": "V1.3-gui-shell",
+      "ok": true,
+      "detail": "index HTTP 200"
+    },
+    {
+      "id": "V1.3-client-combo",
+      "ok": true,
+      "detail": "combo 1918785 bytes 且含 sidebar.footer.action"
+    },
+    {
+      "id": "V1.2-restart-loaded",
+      "ok": true,
+      "detail": "二次启动同样加载（2964ms）"
+    },
+    {
+      "id": "V1.5-restart-cost",
+      "ok": true,
+      "detail": "首次就绪 3285ms，重启就绪 2964ms"
+    },
+    {
+      "id": "V1.4-desktop-untouched",
+      "ok": true,
+      "detail": "四个文件哈希一致"
+    },
+    {
+      "id": "V1.1-boot-command",
+      "ok": true,
+      "detail": "node scripts/dsh.mjs --profile iflow-dev --port 6110 --no-open"
+    }
+  ],
+  "boots": [
+    {
+      "label": "first",
+      "readyMs": 3285,
+      "readyLine": "dsh web: http://127.0.0.1:6110/?token=Vny4a_L59qbs3frJxHHsPpPSqSK6nsCqoVDzThvO53c",
+      "banner": "[iflow] plugin loaded name=iflow version=0.1.0 pid=128404 registrations=command:iflow,tool:iflow_ping",
+      "shellStatus": 200,
+      "shellBytes": 37627,
+      "combos": 3,
+      "comboOk": true,
+      "comboLen": 1918785
+    },
+    {
+      "label": "second",
+      "readyMs": 2964,
+      "readyLine": "dsh web: http://127.0.0.1:6110/?token=MhVSYlJbRbVErHUqCQBwJQ7O7xlaFz1Qrro_ONRlIbU",
+      "banner": "[iflow] plugin loaded name=iflow version=0.1.0 pid=139544 registrations=command:iflow,tool:iflow_ping",
+      "shellStatus": 200,
+      "shellBytes": 37627,
+      "combos": 3,
+      "comboOk": true,
+      "comboLen": 1918785
+    }
+  ],
+  "desktopBefore": {
+    "package.json": "eafc5b4ebc3e702e8aaee00f6012ae1d76ef8ea24b8bbe03a003f369c5d2934f",
+    "cordis.yml": "c300dcf2ebc5f02062d6591268d29d3db6fe45e0cb138f5467276fe2ba06076e",
+    "cordis.patch.yml": "dd1b8c1b4a005129bb94240ea9925c87c95dd11a916d30516f9a6c41b4f31740",
+    "pnpm-workspace.yaml": "ae7c5b68e2f157528e62885804e69e88583897b775e03c86fcbe52feaf498aba"
+  },
+  "desktopAfter": {
+    "package.json": "eafc5b4ebc3e702e8aaee00f6012ae1d76ef8ea24b8bbe03a003f369c5d2934f",
+    "cordis.yml": "c300dcf2ebc5f02062d6591268d29d3db6fe45e0cb138f5467276fe2ba06076e",
+    "cordis.patch.yml": "dd1b8c1b4a005129bb94240ea9925c87c95dd11a916d30516f9a6c41b4f31740",
+    "pnpm-workspace.yaml": "ae7c5b68e2f157528e62885804e69e88583897b775e03c86fcbe52feaf498aba"
+  },
+  "finishedAt": "2026-12-05T03:55:10.446Z",
+  "slot": {
+    "name": "sidebar.footer.action",
+    "id": "iflow-entry",
+    "order": 100
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "phase": "V6",
+  "platform": "win32",
+  "home": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-v6-yx31OP",
+  "checks": [
+    {
+      "id": "V6.1-blank-allowed",
+      "ok": true,
+      "detail": "空密码文件可创建（0 bytes）"
+    },
+    {
+      "id": "V6.2-content-roundtrip",
+      "ok": true,
+      "detail": "密码原样读写（UTF-8）"
+    },
+    {
+      "id": "V6.3-exclusive-create",
+      "ok": true,
+      "detail": "已存在时不覆盖（wx）"
+    },
+    {
+      "id": "V6.4-windows-acl",
+      "ok": true,
+      "detail": "icacls 只剩 83584 一条授权"
+    },
+    {
+      "id": "V6.5-windows-mode-not-enforced",
+      "ok": true,
+      "detail": "Windows 上 chmod 600 不改变 ACL：实际模式 666（POSIX 应为 600）"
+    },
+    {
+      "id": "V6.6-no-secret-in-path",
+      "ok": true,
+      "detail": "凭据正文不进入路径（文件名只含账户名）"
+    }
+  ],
+  "platformNotes": [
+    {
+      "os": "win32",
+      "finding": "fs.openSync(..., 0o600) 在 Windows 只设置只读位；权限必须用 icacls /inheritance:r /grant:r \"<user>:F\" 收紧。",
+      "command": "icacls \"<file>\" /inheritance:r /grant:r \"%USERNAME%:F\""
+    }
+  ],
+  "modes": {
+    "blank": "666",
+    "secret": "666"
+  },
+  "aclSample": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-v6-yx31OP\\projects\\demo\\accounts\\with-password.secret DESKTOP-AILLPIF\\83584:(F)\n\nSuccessfully processed 1 files; Failed processing 0 files"
+}
