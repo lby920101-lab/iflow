@@ -203,7 +203,6 @@ export const CLIENT_CHANNELS = `
       head.appendChild(title);
       var sub = text('span', channel.id + ' · ' + channel.msgCount + ' / ' + channel.msgLimit + ' · ' + (members.length + humanMembers.length) + ' 成员', 'chat-sub');
       head.appendChild(sub);
-      head.appendChild(text('span', 'spacer'));
       var actions = document.createElement('div');
       actions.className = 'chat-actions';
       var back = document.createElement('a');
