@@ -1,0 +1,60 @@
+{
+  "phase": "P6",
+  "date": "2026-12-05",
+  "baseline": "34829c0",
+  "command": "npm run check",
+  "qualityGate": {
+    "typecheck": "tsc -b",
+    "lint": "eslint --max-warnings 0 .",
+    "test": "vitest run",
+    "testFiles": 50,
+    "tests": 368,
+    "passed": 367,
+    "skipped": 1,
+    "result": "passed"
+  },
+  "newTests": [
+    "packages/service/test/ext-api.test.ts",
+    "packages/service/test/openapi.test.ts",
+    "packages/service/test/mcp.test.ts",
+    "packages/service/test/diagnostics.test.ts",
+    "packages/shared/test/api-token.test.ts"
+  ],
+  "acceptance": [
+    {
+      "id": "P6.1-third-party-loop",
+      "ok": true,
+      "detail": "write token: POST /v1/ext/channels → POST /v1/ext/channels/{id}/messages → GET /v1/ext/budgets；Node 与 Python 示例在真机冒烟均跑通"
+    },
+    {
+      "id": "P6.2-scope-and-revoked",
+      "ok": true,
+      "detail": "scope_denied / revoked_token 返回 403/401；admin/audit?type=ext/auth_failed 有记录"
+    },
+    {
+      "id": "P6.3-mcp-read",
+      "ok": true,
+      "detail": "initialize → tools/list（17 个中按 scope 过滤）→ tools/call list_workers/list_channels；真实 stdio 子进程冒烟 3 帧全为 JSON-RPC"
+    },
+    {
+      "id": "P6.4-openapi-and-diagnostics",
+      "ok": true,
+      "detail": "双向契约测试通过；诊断包 JSON/NDJSON 均无 runtime token、API token、sha256、账户密码、workspacePath"
+    },
+    {
+      "id": "P6.5-escalation-guards",
+      "ok": true,
+      "detail": "ext token 访问 /v1/projects、/v1/health、/v1/shutdown、/ui、项目 admin/* 全部 403；创建/吊销 token 端点 403"
+    },
+    {
+      "id": "P6.6-mcp-stdio-purity",
+      "ok": true,
+      "detail": "stdout 每行可 JSON.parse 且 jsonrpc=2.0、无 level/msg 日志行；read scope 下 create_channel 返回 isError"
+    }
+  ],
+  "limits": {
+    "rateLimit": "ext 默认 120/min/token（令牌桶）；测试用 limit=2 验证 429 + Retry-After",
+    "audit": "GET 仅计数；写与鉴权失败写 event_log（ext/request、ext/auth_failed）",
+    "schema": "数据面 v14 新增 api_token"
+  }
+}

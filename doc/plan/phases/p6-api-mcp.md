@@ -3,7 +3,7 @@ phase: P6
 name: 对外 API 与 MCP
 person_days: 9
 depends_on: [P3]
-status: pending
+status: done
 updated: 2026-12-05
 ---
 
@@ -27,13 +27,13 @@ P3 的频道/消息接口稳定；P4 的预算查询可用（对外只读）；P
 
 ## 4. 任务
 
-- [ ] T6.1 token 模型与中间件（哈希、scope、吊销、最后使用时间）。
-- [ ] T6.2 对外路由（复用领域层，不复制逻辑）；限流（令牌桶）+ 429 语义。
-- [ ] T6.3 OpenAPI 生成 + 契约测试（实现与文档一致）。
-- [ ] T6.4 MCP Server：stdio + 工具映射 + 只读/读写两档；与 REST 共用鉴权与审计。
-- [ ] T6.5 审计与诊断包（脱敏后导出）。
-- [ ] T6.6 示例脚本与接入文档。
-- [ ] T6.7 越权测试：scope 不足、跨项目、吊销后、限流触发，全部符合预期。
+- [x] T6.1 token 模型与中间件（哈希、scope、吊销、最后使用时间）。
+- [x] T6.2 对外路由（复用领域层，不复制逻辑）；限流（令牌桶）+ 429 语义。
+- [x] T6.3 OpenAPI 生成 + 契约测试（实现与文档一致）。
+- [x] T6.4 MCP Server：stdio + 工具映射 + 只读/读写两档；与 REST 共用鉴权与审计。
+- [x] T6.5 审计与诊断包（脱敏后导出）。
+- [x] T6.6 示例脚本与接入文档。
+- [x] T6.7 越权测试：scope 不足、跨项目、吊销后、限流触发，全部符合预期。
 
 ## 4.1 推进批次
 
@@ -85,7 +85,13 @@ P3 的频道/消息接口稳定；P4 的预算查询可用（对外只读）；P
 
 | 项 | 内容 |
 |---|---|
-| 实际工时 | — |
-| 偏差 | — |
-| 遗留 | — |
-| 决策变更 | — |
+| 实际工时 | —（AI 代理按 7 个批次连续完成，未按人日计） |
+| 偏差 | ① `api_token` 在 overall §5 字段外补 `prefix` / `created_at`（列表只显示前缀、按前缀查找）；② 对外预算统一用「分」，不暴露 micros；③ 不提供独立 rotate 端点，轮换 = 新建 + 吊销；④ MCP 工具 17 个（读 13 + 写 3 + admin 1），未做 resources/prompts。 |
+| 遗留 | 非目标：OAuth/第三方登录、TLS 与公网暴露、按端点细粒度权限、token 使用 IP 记录、MCP 流式/采样等深度特性。 |
+| 决策变更 | 无契约破坏性变更；scope 采用 `read < write < admin` 层级，token 管理只归本地通道（ADR-5 §2/§3）。 |
+
+### 实现与验收锚点
+
+- 核心代码：`packages/service/src/domain/api-tokens.ts`、`store/api-token.ts`、`http/ext/{registry,openapi,router,rate-limit,metrics,projections}.ts`、`mcp/{main,server,tools,http-client}.ts`、`domain/diagnostics.ts`。
+- 测试：`packages/service/test/{ext-api,openapi,mcp,diagnostics}.test.ts`（覆盖 §6 的 6 条验收）。
+- 文档：`docs/adr/ADR-5-P6对外API与MCP.md`；接入指南与示例：`packages/service/examples/`。

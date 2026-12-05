@@ -234,7 +234,7 @@
 | `wiki_page` / `wiki_revision` | page: id,title,slug,current_rev,tags; revision: id,page_id,rev,body_md,author,created_at | 版本化 + 全文索引 |
 | `usage_record` | id(幂等键 = `session_id + event_seq`), worker_id, session_id, event_seq, turn_id, step_id, attempt_id, model, prompt_tokens, completion_tokens, cost_cents, at | 账本；聚合出 `worker_budget.spent_cents`；`event_seq` 来自会话事件信封 |
 | `model_price` | model, input_per_mtok_cents, output_per_mtok_cents, cache_read_per_mtok_cents, effective_from | DeepSeek 单价表（cache 命中价单独一列，见 ADR-1 §4），可配置 |
-| `api_token` | id, project_id, name, scopes_json, hash, last_used_at, revoked_at | 对外 API |
+| `api_token` | id, project_id, name, prefix, scopes_json, hash, created_at, last_used_at, revoked_at | 对外 API；库存 sha256、列表只显示前缀、token 管理仅限本地通道 |
 | `event_log` | seq, project_id, type, payload_json, at | 事件流与审计，归档按天分表 |
 
 ## 6. 里程碑与节奏
