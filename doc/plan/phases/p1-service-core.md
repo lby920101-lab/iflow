@@ -3,7 +3,7 @@ phase: P1
 name: 服务核心与项目隔离
 person_days: 8
 depends_on: [P0]
-status: pending
+status: in_progress
 updated: 2026-12-05
 ---
 
@@ -59,6 +59,8 @@ P0 的 ADR-1 通过；脚手架、插件加载、服务握手、`node:sqlite` �
 
 - 端口/文件锁在 Windows 上残留 → 单实例锁加心跳过期；
 - 事件流与 REST 一致性 → 同一仓储层写入，seq 由库内自增分配。
+- **测试与日用 GUI 共用 `$DSH_HOME`** → 集成测试一律用独立 `DSH_HOME`（复制 iflow-dev profile + `.credentials.yaml`），避免会话/存储争用（ADR-1 §7.7）。
+- **RC 期包内无 `.d.ts`**（ADR-1 §7）→ 只剩 `@iflow/shared` 与结构性类型为依赖面；契约变更先改 `overall.md`。
 
 ## 8. 上下文边界
 

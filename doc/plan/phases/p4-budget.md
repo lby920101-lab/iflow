@@ -37,8 +37,9 @@ P2 的工人状态机、会话日志、重启接口可用；P3 的中断接口�
 - [ ] T4.3 阈值判定：发送前预检（软/硬）、turn 后结算；库内条件更新保证并发安全。
 - [ ] T4.4 超预算：自动中止 → 状态 → 通知 → 后台调额/重启恢复。
 - [ ] T4.5 后台管理页：工人列表、中止、重启、调额、日志入口；操作二次确认与审计流水。
-- [ ] T4.6 账户：CRUD + 可选密码文件（600/ACL）+ 绑定；SPA 只展示 `name/note` 与「已设置密码」标记。
+- [ ] T4.6 账户：CRUD + 可选密码文件（600/ACL）+ 绑定；SPA 只展示 `name/note` 与「已设置密码」标记。Windows 走 `icacls /inheritance:r`（P0 V6 已验证），POSIX 600 由 P7 在非 Windows 环境复核。
 - [ ] T4.7 脱敏层 + 安全用例：grep 全部日志/导出/API 快照，密码明文出现次数为 0。
+- [ ] T4.8 承接 P0 遗留（ADR-1 §7.4）：诱导一次 `llm/retry`（或注入失败 provider），实测「同一 step 重试 → `(turn,step)` 重复、`sessionId+seq` 唯一」；验证 `usage.totalTokens` 含 cache 的计价分列。
 
 ## 5. 本阶段 delta
 

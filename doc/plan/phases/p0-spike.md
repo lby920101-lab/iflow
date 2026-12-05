@@ -3,7 +3,7 @@ phase: P0
 name: 技术验证与工程脚手架
 person_days: 7
 depends_on: []
-status: in_progress
+status: done
 updated: 2026-12-05
 ---
 
@@ -80,5 +80,5 @@ updated: 2026-12-05
 | 偏差 | ① 未做「Electron 内嵌视图复用同一页面」（Q6 允许独立页面，按可选裁剪）；② V3 未挂 preset/工具/系统提示词（留 P2）；③ V4 未诱导重试、未做压缩/长会话（留 P2/P4）；④ 「GUI 内肉眼可见」只验证到 bundle 提供与注册成功，未做浏览器截图 |
 | 遗留 | ① `model_price` 需 cache-read 单价（已回改 overall.md §5 与 P4 delta）；② 插件启动横幅是 P0 观测手段，P1 接正式诊断后关闭；③ spike 在 `~/.dsh/sessions` 留下验证会话，未清理 |
 | 决策变更 | D4 账本幂等键 `sessionId+turnId+stepId` → `sessionId+event.seq`；D4 计价口径分列 cache-read；新增「日志可见性」「resume 对账」「spike 注入方式」三条约束（ADR-1 §4） |
-| ADR 链接 | [ADR-1](../../../docs/adr/ADR-1-验证结论.md)（待评审） |
-| 验收 | ① 三步跑起已写入 README 并实测；② V1–V6 均有书面结论与证据；③ ADR-1 已产出，**评审未进行** → P0 状态保持 `in_progress`，评审通过后置 `done` |
+| ADR 链接 | [ADR-1](../../../docs/adr/ADR-1-验证结论.md)｜评审：2026-12-05 用户确认结论并批准进入 P1（遗留项已分诊到 P1/P2/P4/P7） |
+| 验收 | ① 三步跑起已写入 README 并实测；② V1–V6 均有书面结论与证据；③ ADR-1 评审通过（遗留项不阻塞 P1，已按阶段承接）→ **P0 置 `done`** |
