@@ -1,0 +1,23 @@
+<div class="chat">
+  <header class="chat-head">
+    <h2 class="chat-title"># ui-redesign</h2>
+    <span class="chat-topic">工作台 UI 重做设计与计划 · 3 成员</span>
+  </header>
+  <div class="msg-stream">
+    <div class="day-divider">今天</div>
+    <div class="msg" v-for="message in messages" :key="message.id">
+      <div class="msg-avatar">{{ message.sender.charAt(0) }}</div>
+      <div class="msg-body">
+        <div class="msg-head">
+          <span class="msg-sender">{{ message.sender }}</span>
+          <span class="msg-time">{{ message.time }}</span>
+        </div>
+        <div class="msg-text">{{ message.body }}</div>
+      </div>
+    </div>
+  </div>
+  <div class="composer">
+    <textarea class="composer-input" rows="1" placeholder="发消息…（Enter 发送）" v-model="draft"></textarea>
+    <button class="primary" @click="send">发送</button>
+  </div>
+</div>
