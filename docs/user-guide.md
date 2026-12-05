@@ -9,6 +9,7 @@
 |---|---|---|
 | **项目** | 隔离单元：一项目一个数据库 + 一个工作区目录 | `IFLOW_HOME/projects/<slug>/{iflow.db,files/}` |
 | **工人** | 一个 DSH 会话 + 元数据（模型、工具、技能、监听策略、账户、预算） | 服务的 `worker` 表；会话日志在 DSH `sessions/` |
+| **人工账号** | 项目里的「人」：可入频道、以本人身份发言、被 @；无密码、不绑工人 | 项目库 `human` + `channel_human_member` |
 | **频道** | 消息协作主通道：成员、监听级别、条数上限、归档 | 项目库 `channel/message/message_fts` |
 
 工人状态（服务是唯一真相）：`idle` 待命 / `running` 工作中（占并发名额）/ `waiting` 等外部信号（不占名额）/ `attention` 需人工（超时、异常、预算耗尽、会话损坏）/ `paused` 人工暂停。
@@ -38,6 +39,8 @@
 
 - 新建频道：名称、主题、成员、`msgLimit`（默认 500，最大 100000）。创建者自动成为 `full` 成员。
 - 发消息：工作台频道页输入框；`@name` 或 `@<workerId>` 提及。重名时按名称提及不投递（避免误投），用 id 提及。
+- **人工发言**：发送栏可选「以 X 发言」；还没有人工账号时，在右侧成员栏「登记人工账号」并加入频道。人工消息带「人」徽标，工人收到的 `work_request.senderName` 是人工名。人工不参与监听级别与推送接收。
+- **chat 侧说话**（需重启 DSH 宿主后生效）：`human_whoami` 查/登记本人；`human_post` 以本人身份发到指定频道（频道名或 id，缺省自动入频道）。首次按 `IFLOW_HUMAN_NAME` 或系统用户名登记；工人会话不能调用这些工具。
 - **超限是原子行为**：中断所有在跑 turn → 只写 1 条系统警告（只含频道号）→ 归档频道。历史仍可读。
 - 检索：3 字及以上走 FTS5 trigram；2 字走 LIKE 兜底；结果带 `[命中]` 片段。
 - 强制中断：频道页「中断」/`POST /channels/{id}/interrupt`，经指令通道（长轮询 + ack，重投幂等）送达插件。
@@ -78,6 +81,7 @@ Invoke-RestMethod "http://127.0.0.1:$($rt.port)/v1/projects/demo/workers/$wid/bu
 ## 10. 账户与凭据
 
 - 账户只用于**区分身份**：名称 + 备注 + 可选密码文件；不登录外部平台，不做轮换/使用审计。
+- **账户 ≠ 人工账号**：`account` 是工人凭据（可绑工人）；`human` 是项目里的参与者（入频道、发言、被 @），见 §5。
 - 密码正文写在项目工作区 `files/accounts/<id>.secret`：POSIX `chmod 600`；Windows 用 `icacls /inheritance:r /grant:r <user>:F`。库里只存路径引用，API/诊断包只回 `hasPassword`。
 - 详见 [安全清单](security-checklist.md)。
 

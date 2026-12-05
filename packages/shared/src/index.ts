@@ -186,6 +186,9 @@ export * from './usage.js';
 /** 账户契约（P4 T4.6：身份区分、可选密码文件）。 */
 export * from './account.js';
 
+/** 人工账号契约（P9：项目内参与者、频道成员、消息发件人）。 */
+export * from './human.js';
+
 /** 后台工人管理与调度可视化契约（P4 T4.5/T4.12）。 */
 export * from './admin.js';
 

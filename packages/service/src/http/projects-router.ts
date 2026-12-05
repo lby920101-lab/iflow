@@ -17,6 +17,7 @@ import type { WorkerService } from '../domain/workers.js';
 import type { UsageService } from '../domain/usage.js';
 import type { BudgetService } from '../domain/budget.js';
 import type { AccountService } from '../domain/account.js';
+import type { HumanService } from '../domain/human.js';
 import type { AdminService } from '../domain/admin.js';
 import type { ScheduleService } from '../domain/schedule.js';
 import type { PriceWindowService, WorkWindowService } from '../domain/windows.js';
@@ -77,6 +78,7 @@ export function createProjectsRouter(
   usage: UsageService,
   budget: BudgetService,
   accounts: AccountService,
+  humans: HumanService,
   admin: AdminService,
   schedules: ScheduleService,
   workWindows: WorkWindowService,
@@ -320,6 +322,32 @@ export function createProjectsRouter(
   router.add('POST', '/v1/projects/:slug/accounts/:accountId/bind', async ({ req, res, params }) => {
     const body = await readJsonBody(req);
     sendJson(res, 200, accounts.bind(params.slug ?? '', params.accountId ?? '', body));
+  });
+
+  // 人工账号（P9）：项目内的参与者身份；无密码、不绑工人，可入频道/发消息/被 @。
+  router.add('GET', '/v1/projects/:slug/humans', ({ res, params }) => {
+    sendJson(res, 200, { items: humans.list(params.slug ?? ''), nextCursor: null });
+  });
+
+  router.add('POST', '/v1/projects/:slug/humans', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const human = humans.create(params.slug ?? '', body);
+    sendJson(res, 201, human, {
+      location: `/v1/projects/${encodeURIComponent(params.slug ?? '')}/humans/${human.id}`,
+    });
+  });
+
+  router.add('GET', '/v1/projects/:slug/humans/:humanId', ({ res, params }) => {
+    sendJson(res, 200, humans.get(params.slug ?? '', params.humanId ?? ''));
+  });
+
+  router.add('PATCH', '/v1/projects/:slug/humans/:humanId', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, humans.update(params.slug ?? '', params.humanId ?? '', body));
+  });
+
+  router.add('DELETE', '/v1/projects/:slug/humans/:humanId', ({ res, params }) => {
+    sendJson(res, 200, humans.delete(params.slug ?? '', params.humanId ?? ''));
   });
 
   // 后台工人管理（P4 T4.5）：列表 / 中止 / 重启 / 立即放行 / 审计。
@@ -657,6 +685,28 @@ export function createProjectsRouter(
     '/v1/projects/:slug/channels/:channelId/members/:workerId',
     ({ res, params }) => {
       channels.removeMember(params.slug ?? '', params.channelId ?? '', params.workerId ?? '');
+      sendJson(res, 200, { ok: true });
+    },
+  );
+
+  // 频道里的人工成员（P9）：没有监听级别，不参与 work_request 扇出。
+  router.add('GET', '/v1/projects/:slug/channels/:channelId/humans', ({ res, params }) => {
+    sendJson(res, 200, {
+      items: channels.listHumanMembers(params.slug ?? '', params.channelId ?? ''),
+      nextCursor: null,
+    });
+  });
+
+  router.add('POST', '/v1/projects/:slug/channels/:channelId/humans', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 201, channels.addHumanMember(params.slug ?? '', params.channelId ?? '', body));
+  });
+
+  router.add(
+    'DELETE',
+    '/v1/projects/:slug/channels/:channelId/humans/:humanId',
+    ({ res, params }) => {
+      channels.removeHumanMember(params.slug ?? '', params.channelId ?? '', params.humanId ?? '');
       sendJson(res, 200, { ok: true });
     },
   );

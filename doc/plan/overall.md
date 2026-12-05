@@ -227,10 +227,12 @@
 | `schedule` | id, project_id, worker_id, kind(once\|cron), expr, tz, catchup, payload_json, enabled, next_run_at, last_run_at | 定时触发；按项目时区 |
 | `work_window` | id, project_id, weekdays, start_min, end_min, tz, enforce(batch\|all), enabled | 允许工作的时间窗 |
 | `price_window` | id, model, weekdays, start_min, end_min, tz, multiplier_bp | 谷时倍率，叠加在 `model_price` 上 |
-| `account` | id, project_id, name, note, secret_ref, created_at | 仅身份区分；密码可选，正文在 600 文件中 |
+| `account` | id, project_id, name, note, secret_ref, created_at | 工人凭据/身份；密码可选，正文在 600 文件中 |
+| `human` | id, project_id, name, note, created_at, updated_at | **人工账号**（P9）：项目内的参与者身份，无密码、不绑工人；可入频道/发消息/被 @ |
 | `channel` | id, project_id, name, topic, msg_limit, msg_count, status(active\|archived), archived_at, created_by | `msg_limit` 由 AI 创建时给出 |
 | `channel_member` | channel_id, worker_id, listen_level(full\|mention\|silent), joined_at, updated_by, updated_at | 级别由工人 skill 经工具设置，变更留审计 |
-| `message` | id, channel_id, seq, sender, kind(user\|worker\|system), body, mentions_json, refs_json, created_at | `seq` 频道内单调；超限统计不含系统警告 |
+| `channel_human_member` | channel_id, human_id, joined_at | 人工账号的频道成员关系；无监听级别、不参与 work_request 扇出 |
+| `message` | id, channel_id, seq, sender, kind(user\|worker\|human\|system), body, mentions_json, refs_json, created_at | `seq` 频道内单调；`human` 的 sender 是 `human.id`；超限统计不含系统警告 |
 | `board` / `column` / `card` | board: id,name; column: id,board_id,name,order; card: id,column_id,title,detail,assignee,deps_json,status,rev | 看板：列可配、卡片可依赖、变更 CAS |
 | `wiki_page` / `wiki_revision` | page: id,title,slug,current_rev,tags; revision: id,page_id,rev,body_md,author,created_at | 版本化 + 全文索引 |
 | `usage_record` | id(幂等键 = `session_id + event_seq`), worker_id, session_id, event_seq, turn_id, step_id, attempt_id, model, prompt_tokens, completion_tokens, cost_cents, at | 账本；聚合出 `worker_budget.spent_cents`；`event_seq` 来自会话事件信封 |

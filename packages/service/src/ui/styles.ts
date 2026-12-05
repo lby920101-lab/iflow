@@ -74,6 +74,9 @@ export const STYLES = `
   .queue-row { display: grid; grid-template-columns: 90px 70px 60px minmax(0, 1fr); gap: 8px; padding: 6px 0; border-bottom: 1px dashed var(--line); font-size: 13px; align-items: baseline; }
   .queue-row .mono { font: 12px ui-monospace, monospace; }
   .badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); }
+  .badge.human { color: var(--accent); border-color: currentColor; }
+  .msg-row.human { border-left: 2px solid var(--accent); padding-left: 6px; }
+  .sendbar select { font: inherit; font-size: 12px; max-width: 190px; background: transparent; color: inherit; border: 1px solid var(--line); border-radius: 6px; }
   .badge.deferred { color: #a15c00; border-color: currentColor; }
   .badge.queued { color: var(--accent); border-color: currentColor; }
   .badge.leased, .badge.running { color: var(--ok); border-color: currentColor; }

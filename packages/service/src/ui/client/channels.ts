@@ -90,9 +90,16 @@ export const CLIENT_CHANNELS = `
     });
   }
 
-  function channelRow(message, members, workers) {
+  function humanNameOf(sender, humans) {
+    for (var index = 0; index < humans.length; index += 1) {
+      if (humans[index].id === sender) return humans[index].name;
+    }
+    return null;
+  }
+
+  function channelRow(message, members, workers, humans) {
     var row = document.createElement('div');
-    row.className = 'msg-row' + (message.kind === 'system' ? ' system' : '');
+    row.className = 'msg-row' + (message.kind === 'system' ? ' system' : '') + (message.kind === 'human' ? ' human' : '');
     var head = document.createElement('div');
     head.className = 'head';
     var sender = message.sender;
@@ -103,7 +110,10 @@ export const CLIENT_CHANNELS = `
     for (var workerIndex = 0; workerIndex < workers.length; workerIndex += 1) {
       if (workers[workerIndex].id === sender) { label = workers[workerIndex].name; break; }
     }
+    var humanLabel = humanNameOf(sender, humans);
+    if (humanLabel) label = humanLabel;
     head.appendChild(text('span', label, 'sender'));
+    if (message.kind === 'human') head.appendChild(text('span', '人', 'badge human'));
     head.appendChild(text('span', '#' + message.seq));
     head.appendChild(text('span', new Date(message.createdAt).toLocaleTimeString()));
     var body = text('div', message.body, 'body');
@@ -132,12 +142,16 @@ export const CLIENT_CHANNELS = `
       api(channelPath(slug, channelId, '')),
       api(channelPath(slug, channelId, '/members')),
       api(pathMessages + '?limit=200'),
-      api('/v1/projects/' + enc(slug) + '/workers')
+      api('/v1/projects/' + enc(slug) + '/workers'),
+      api('/v1/projects/' + enc(slug) + '/humans'),
+      api(channelPath(slug, channelId, '/humans'))
     ]).then(function (results) {
       var channel = results[1];
       var members = results[2].items || [];
       var page = results[3];
       var workers = results[4].items || [];
+      var humans = results[5].items || [];
+      var humanMembers = results[6].items || [];
       state.channelMessages = (page.items || []).slice().reverse();
       state.channelHasOlder = Boolean(page.nextCursor);
       state.channelLastSeq = state.channelMessages.length
@@ -212,12 +226,30 @@ export const CLIENT_CHANNELS = `
 
       var sendbar = document.createElement('div');
       sendbar.className = 'sendbar';
+      var sendAs = humans.length ? humans[0].id : null;
+      var identity;
+      if (humans.length) {
+        identity = document.createElement('select');
+        identity.title = '发言身份（人工账号）';
+        humans.forEach(function (h) {
+          var option = document.createElement('option');
+          option.value = h.id;
+          option.textContent = '以 ' + h.name + ' 发言';
+          if (h.id === sendAs) option.selected = true;
+          identity.appendChild(option);
+        });
+        identity.addEventListener('change', function () { sendAs = identity.value; });
+      } else {
+        identity = text('span', '以「用户」发言（未登记人工账号）', 'muted');
+        identity.style.whiteSpace = 'nowrap';
+      }
       var input = document.createElement('textarea');
       input.rows = 2;
       input.placeholder = channel.status === 'archived' ? '频道已归档，不能发送。' : '发送消息（回车发送，Shift+回车换行）';
       input.disabled = channel.status === 'archived';
       var send = button('发送', 'primary', function () { doSend(); });
       send.disabled = channel.status === 'archived';
+      sendbar.appendChild(identity);
       sendbar.appendChild(input);
       sendbar.appendChild(send);
       main.appendChild(sendbar);
@@ -225,7 +257,9 @@ export const CLIENT_CHANNELS = `
       function doSend() {
         var body = input.value.trim();
         if (!body || channel.status === 'archived') return;
-        api(pathMessages, { method: 'POST', body: JSON.stringify({ body }) })
+        var payload = { body: body };
+        if (sendAs) { payload.sender = sendAs; payload.kind = 'human'; }
+        api(pathMessages, { method: 'POST', body: JSON.stringify(payload) })
           .then(function () {
             input.value = '';
             searchInput.value = '';
@@ -239,7 +273,7 @@ export const CLIENT_CHANNELS = `
         if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); doSend(); }
       });
 
-      function nameOf(sender, memberList, workerList) {
+      function nameOf(sender, memberList, workerList, humanList) {
         if (sender === 'user') return '用户';
         if (sender === 'system') return '系统';
         for (var index = 0; index < memberList.length; index += 1) {
@@ -248,6 +282,8 @@ export const CLIENT_CHANNELS = `
         for (var workerIndex = 0; workerIndex < workerList.length; workerIndex += 1) {
           if (workerList[workerIndex].id === sender) return workerList[workerIndex].name;
         }
+        var human = humanNameOf(sender, humanList);
+        if (human) return human;
         return sender;
       }
 
@@ -272,7 +308,7 @@ export const CLIENT_CHANNELS = `
         topSpacer.style.height = (start * ROW) + 'px';
         stream.appendChild(topSpacer);
         for (var index = start; index < end; index += 1) {
-          stream.appendChild(channelRow(state.channelMessages[index], members, workers));
+          stream.appendChild(channelRow(state.channelMessages[index], members, workers, humans));
         }
         var bottomSpacer = document.createElement('div');
         bottomSpacer.style.height = (Math.max(0, total - end) * ROW) + 'px';
@@ -329,7 +365,7 @@ export const CLIENT_CHANNELS = `
           body.items.forEach(function (hit) {
             var item = document.createElement('div');
             item.className = 'search-hit';
-            item.appendChild(text('div', nameOf(hit.message.sender, members, workers) + ' · #' + hit.message.seq + ' · ' + hit.message.createdAt, 'meta'));
+            item.appendChild(text('div', nameOf(hit.message.sender, members, workers, humans) + ' · #' + hit.message.seq + ' · ' + hit.message.createdAt, 'meta'));
             item.appendChild(text('div', hit.snippet, 'body'));
             resultsBox.appendChild(item);
           });
@@ -343,7 +379,7 @@ export const CLIENT_CHANNELS = `
       function renderMembers() {
         clear(aside);
         aside.className = 'members';
-        aside.appendChild(text('h3', '成员与监听级别（' + members.length + '）'));
+        aside.appendChild(text('h3', '成员与监听级别（' + (members.length + humanMembers.length) + '）'));
         members.forEach(function (member) {
           var row = document.createElement('div');
           row.className = 'member-row';
@@ -404,6 +440,70 @@ export const CLIENT_CHANNELS = `
           addRow.appendChild(picker);
           addRow.appendChild(addButton);
           aside.appendChild(addRow);
+        }
+
+        humanMembers.forEach(function (member) {
+          var row = document.createElement('div');
+          row.className = 'member-row';
+          row.appendChild(text('span', member.humanName + ' · 人'));
+          var remove = button('移除', 'ghost', function () {
+            if (!confirm('确认把该人工账号移出频道？')) return;
+            api(channelPath(slug, channelId, '/humans/' + enc(member.humanId)), { method: 'DELETE' })
+              .then(function () { renderChannelDetail(slug, channelId); })
+              .catch(function (error) { alert(error.message); });
+          });
+          remove.disabled = channel.status === 'archived';
+          row.appendChild(remove);
+          aside.appendChild(row);
+        });
+
+        var humanCandidates = humans.filter(function (human) {
+          return !humanMembers.some(function (member) { return member.humanId === human.id; });
+        });
+        if (humanCandidates.length && channel.status !== 'archived') {
+          var humanAddRow = document.createElement('div');
+          humanAddRow.className = 'member-row';
+          var humanPicker = document.createElement('select');
+          humanCandidates.forEach(function (human) {
+            var option = document.createElement('option');
+            option.value = human.id;
+            option.textContent = human.name;
+            humanPicker.appendChild(option);
+          });
+          var humanAddButton = button('加入人', 'ghost', function () {
+            api(channelPath(slug, channelId, '/humans'), {
+              method: 'POST',
+              body: JSON.stringify({ humanId: humanPicker.value })
+            }).then(function () { renderChannelDetail(slug, channelId); })
+              .catch(function (error) { alert(error.message); });
+          });
+          humanAddRow.appendChild(humanPicker);
+          humanAddRow.appendChild(humanAddButton);
+          aside.appendChild(humanAddRow);
+        }
+
+        if (!humans.length && channel.status !== 'archived') {
+          var registerRow = document.createElement('div');
+          registerRow.className = 'member-row';
+          var humanNameInput = document.createElement('input');
+          humanNameInput.placeholder = '登记人工账号（你的名字）';
+          var registerButton = button('登记', 'ghost', function () {
+            var value = humanNameInput.value.trim();
+            if (!value) { alert('名字必填'); return; }
+            api('/v1/projects/' + enc(slug) + '/humans', {
+              method: 'POST',
+              body: JSON.stringify({ name: value })
+            }).then(function (human) {
+              return api(channelPath(slug, channelId, '/humans'), {
+                method: 'POST',
+                body: JSON.stringify({ humanId: human.id })
+              });
+            }).then(function () { renderChannelDetail(slug, channelId); })
+              .catch(function (error) { alert(error.message); });
+          });
+          registerRow.appendChild(humanNameInput);
+          registerRow.appendChild(registerButton);
+          aside.appendChild(registerRow);
         }
         aside.appendChild(text('p', '默认建议：共享频道用 mention，噪声大的用 silent，核心协作才用 full。', 'muted'));
       }

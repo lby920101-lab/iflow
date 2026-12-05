@@ -29,6 +29,7 @@ import { ChannelService } from './domain/channels.js';
 import { CommandService, type CommandServiceOptions } from './domain/commands.js';
 import { BudgetService } from './domain/budget.js';
 import { AccountService } from './domain/account.js';
+import { HumanService } from './domain/human.js';
 import { BoardService } from './domain/board.js';
 import { WikiService } from './domain/wiki.js';
 import { DispatchService, type DispatchOptions } from './domain/dispatch.js';
@@ -205,6 +206,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   const projects = new ProjectService({ home, control, logger });
   const workers = new WorkerService({ projects, logger });
   const accounts = new AccountService({ projects, workers, logger });
+  const humans = new HumanService({ projects, logger });
   const budget = new BudgetService({ projects, workers, logger, ...clock });
   const workWindow = new WorkWindowService({ projects, logger, ...clock });
   const priceWindow = new PriceWindowService({ projects, logger, ...clock });
@@ -261,6 +263,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
     usage,
     budget,
     accounts,
+    humans,
     admin,
     schedules,
     workWindow,

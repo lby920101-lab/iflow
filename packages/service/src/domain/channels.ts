@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   ChannelCreateSchema,
+  ChannelHumanMemberAddSchema,
   ChannelInterruptSchema,
   ChannelMemberAddSchema,
   ChannelMemberPatchSchema,
@@ -16,6 +17,7 @@ import {
   toFtsMatchExpression,
   toLikePattern,
   type Channel,
+  type ChannelHumanMember,
   type ChannelInterruptInput,
   type ChannelInterruptResponse,
   type ChannelMember,
@@ -40,6 +42,7 @@ import {
   type MessagePageQuery,
 } from '../store/channels.js';
 import { createWorkerRepository } from '../store/worker.js';
+import { createHumanRepository } from '../store/human.js';
 import { withTransaction } from '../store/transaction.js';
 
 export interface ChannelServiceOptions {
@@ -324,6 +327,43 @@ export class ChannelService {
     if (!removed) throw DomainError.notFound(`工人 ${workerId} 不是频道成员`, { channelId, workerId });
   }
 
+  /* ---------------- 人工账号成员（P9） ---------------- */
+
+  listHumanMembers(slug: string, channelId: string): ChannelHumanMember[] {
+    const { project, store, repo } = this.context(slug);
+    this.requireChannel(repo, channelId);
+    return createHumanRepository(store.db, project.id).listChannelHumans(channelId);
+  }
+
+  addHumanMember(slug: string, channelId: string, raw: unknown): ChannelHumanMember {
+    const { project, store, repo } = this.writableContext(slug);
+    this.requireActive(repo, channelId);
+    const input = parse(ChannelHumanMemberAddSchema, raw);
+    const humanRepo = createHumanRepository(store.db, project.id);
+    if (!humanRepo.find(input.humanId)) {
+      throw DomainError.notFound(`人工账号不存在: ${input.humanId}`, { humanId: input.humanId });
+    }
+    const now = this.nowIso();
+    const member = withTransaction(store.db, () => {
+      const created = humanRepo.addChannelHuman(channelId, input.humanId, now);
+      store.appendEvent('channel.human_added', { channelId, humanId: created.humanId });
+      return created;
+    });
+    this.deps.logger.info('channel human added', { project: slug, channelId, humanId: member.humanId });
+    return member;
+  }
+
+  removeHumanMember(slug: string, channelId: string, humanId: string): void {
+    const { project, store, repo } = this.writableContext(slug);
+    this.requireActive(repo, channelId);
+    const removed = withTransaction(store.db, () => {
+      const changed = createHumanRepository(store.db, project.id).removeChannelHuman(channelId, humanId);
+      if (changed) store.appendEvent('channel.human_removed', { channelId, humanId });
+      return changed;
+    });
+    if (!removed) throw DomainError.notFound(`人工账号 ${humanId} 不是频道成员`, { channelId, humanId });
+  }
+
   /**
    * 发送（T3.2）：鉴权 → 上限 → 落库 → 扇出。
    * 扇出失败只记日志，不回滚消息（投递与落库解耦）。
@@ -334,12 +374,32 @@ export class ChannelService {
     if (channel.status === 'archived') throw this.archivedError(channel);
     const input: MessageSendInput = parse(MessageSendSchema, raw);
     const sender = input.sender ?? USER_SENDER;
-    const kind = input.kind ?? (sender === USER_SENDER ? 'user' : 'worker');
-    if (sender !== USER_SENDER) {
-      this.requireWorker(project, sender);
-      if (!repo.findMember(channelId, sender)) {
-        throw DomainError.forbidden(`工人 ${sender} 不是频道成员，不能发送消息`, { channelId, workerId: sender });
+    const humanRepo = createHumanRepository(store.db, project.id);
+    let kind: 'user' | 'worker' | 'human';
+    let senderName: string;
+    if (sender === USER_SENDER) {
+      kind = 'user';
+      senderName = '用户';
+    } else {
+      const worker = createWorkerRepository(store.db, project.id).find(sender);
+      if (worker) {
+        kind = 'worker';
+        senderName = worker.name;
+        if (!repo.findMember(channelId, sender)) {
+          throw DomainError.forbidden(`工人 ${sender} 不是频道成员，不能发送消息`, { channelId, workerId: sender });
+        }
+      } else {
+        const human = humanRepo.find(sender);
+        if (!human) throw DomainError.notFound(`发件人不存在: ${sender}`, { sender });
+        kind = 'human';
+        senderName = human.name;
+        if (!humanRepo.findChannelHuman(channelId, sender)) {
+          throw DomainError.forbidden(`人工账号 ${sender} 不是频道成员，不能发送消息`, { channelId, humanId: sender });
+        }
       }
+    }
+    if (input.kind !== undefined && input.kind !== kind) {
+      throw DomainError.validation('sender 与 kind 不匹配', { sender, kind: input.kind });
     }
 
     const refs = [...new Set(input.refs ?? [])];
@@ -350,10 +410,10 @@ export class ChannelService {
       }
     }
 
-    const mentioned = resolveMentions(
-      input.body,
-      this.deps.workers.list(slug).map((worker) => ({ id: worker.id, name: worker.name })),
-    );
+    const mentioned = resolveMentions(input.body, [
+      ...this.deps.workers.list(slug).map((worker) => ({ id: worker.id, name: worker.name })),
+      ...humanRepo.list().map((human) => ({ id: human.id, name: human.name })),
+    ]);
     const now = this.nowIso();
     const outcome = withTransaction(store.db, () => {
       const current = repo.findChannel(channelId);
@@ -392,7 +452,7 @@ export class ChannelService {
     }
     if (outcome.kind === 'archived') throw this.archivedError(channel);
 
-    const deliveredTo = this.fanOut(slug, repo, channel, outcome.message);
+    const deliveredTo = this.fanOut(slug, repo, channel, outcome.message, senderName);
     this.deps.logger.info('message sent', {
       project: slug,
       channelId,
@@ -486,16 +546,13 @@ export class ChannelService {
     repo: ChannelRepository,
     channel: Channel,
     message: Message,
+    senderName: string,
   ): string[] {
     const mentioned = new Set(message.mentions);
     const recipients = repo
       .listMembers(channel.id)
       .filter((member) => member.workerId !== message.sender)
       .filter((member) => shouldDeliver(member.listenLevel, mentioned.has(member.workerId)));
-    const senderName =
-      message.sender === USER_SENDER
-        ? '用户'
-        : this.deps.workers.list(slug).find((worker) => worker.id === message.sender)?.name ?? message.sender;
     const text = [
       `【频道 ${channel.name}（${channel.id}）· #${message.seq}】${senderName}: ${message.body}`,
       `回复请用 message_send 工具（channelId=${channel.id}）。`,

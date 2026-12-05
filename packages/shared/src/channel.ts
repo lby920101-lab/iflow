@@ -24,11 +24,15 @@ export const CHANNEL_STATUSES = ['active', 'archived'] as const;
 export type ChannelStatus = (typeof CHANNEL_STATUSES)[number];
 export const ChannelStatusSchema = z.enum(CHANNEL_STATUSES);
 
-export const MESSAGE_KINDS = ['user', 'worker', 'system'] as const;
+export const MESSAGE_KINDS = ['user', 'worker', 'human', 'system'] as const;
 export type MessageKind = (typeof MESSAGE_KINDS)[number];
 export const MessageKindSchema = z.enum(MESSAGE_KINDS);
 
-/** 系统消息的发件人固定为 `system`；普通消息的 sender 是 workerId 或 `user`。 */
+/**
+ * 系统消息的发件人固定为 `system`。
+ * `user` 是未登记身份的旧入口（HTTP 人工操作默认值）；登记后的人类消息用
+ * `kind='human'`，sender 是 human.id（P9）。
+ */
 export const SYSTEM_SENDER = 'system';
 export const USER_SENDER = 'user';
 
@@ -128,9 +132,9 @@ export const MessageSendSchema = z
     body: z.string().min(1).max(MAX_MESSAGE_BODY_CHARS),
     /** 引用同频道消息 id；最多 20 条。 */
     refs: JsonIdListSchema.optional(),
-    /** 显式发件人（工具注入 workerId）；HTTP 人工发送默认 `user`。 */
+    /** 显式发件人（工具注入 workerId / humanId）；HTTP 人工发送默认 `user`。 */
     sender: z.string().min(1).max(120).optional(),
-    kind: z.enum(['user', 'worker']).optional(),
+    kind: z.enum(['user', 'worker', 'human']).optional(),
   })
   .strict();
 

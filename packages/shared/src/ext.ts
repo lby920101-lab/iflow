@@ -68,7 +68,7 @@ export interface ExtMessage {
   channelId: string;
   seq: number;
   sender: string;
-  kind: 'user' | 'worker' | 'system';
+  kind: 'user' | 'worker' | 'human' | 'system';
   body: string;
   mentions: string[];
   refs: string[];

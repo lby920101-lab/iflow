@@ -22,6 +22,7 @@ import { createChannelTools } from './tools/channel-tools.js';
 import { createBoardTools } from './tools/board-tools.js';
 import { createWikiTools } from './tools/wiki-tools.js';
 import { createTemplateTools } from './tools/template-tools.js';
+import { createHumanTools } from './tools/human-tools.js';
 
 /** cordis 插件名（出现在加载日志与 fiber 名称里）。 */
 export const name = 'iflow';
@@ -203,6 +204,7 @@ export function apply(ctx: HostContext, config: Config = {}): void {
     ...createHandoffTools(toolRuntime),
     ...createTemplateTools(toolRuntime),
     ...createChannelTools(toolRuntime),
+    ...createHumanTools(toolRuntime),
     ...createBoardTools(toolRuntime),
     ...createWikiTools(toolRuntime),
   ];

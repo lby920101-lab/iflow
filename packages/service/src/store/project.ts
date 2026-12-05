@@ -494,6 +494,32 @@ export const PROJECT_MIGRATIONS: Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_api_token_hash ON api_token (hash)`,
     ],
   },
+  {
+    // P9：人工账号。与 worker 的 account 不同，human 是项目内的参与者身份：
+    // 无密码、不绑工人；通过 channel_human_member 加入频道，消息 kind='human'。
+    version: 15,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS human (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         name TEXT NOT NULL,
+         note TEXT,
+         created_at TEXT NOT NULL,
+         updated_at TEXT NOT NULL,
+         UNIQUE (project_id, name)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_human_project ON human (project_id, created_at)`,
+      `CREATE TABLE IF NOT EXISTS channel_human_member (
+         channel_id TEXT NOT NULL,
+         human_id TEXT NOT NULL,
+         joined_at TEXT NOT NULL,
+         PRIMARY KEY (channel_id, human_id),
+         FOREIGN KEY (channel_id) REFERENCES channel (id),
+         FOREIGN KEY (human_id) REFERENCES human (id)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_channel_human_member_human ON channel_human_member (human_id, channel_id)`,
+    ],
+  },
 ];
 
 interface EventRow {
