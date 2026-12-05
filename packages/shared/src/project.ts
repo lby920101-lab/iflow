@@ -81,3 +81,25 @@ export const EventListSchema = z.object({
   items: z.array(EventSchema),
   nextCursor: z.string().nullable(),
 });
+
+/**
+ * 事件流里的心跳行（overall.md §3.5「带心跳与断线补发」）。
+ * 与事件区分开：心跳没有 `seq`，客户端按 `seq` 入库、按 `heartbeat` 保活。
+ */
+export interface StreamHeartbeat {
+  heartbeat: true;
+  at: string;
+}
+
+export type EventStreamLine = EventRecord | StreamHeartbeat;
+
+export function isStreamHeartbeat(line: unknown): line is StreamHeartbeat {
+  return typeof line === 'object' && line !== null && (line as { heartbeat?: unknown }).heartbeat === true;
+}
+
+/** 事件流心跳间隔（服务端默认值；测试可覆盖）。 */
+export const DEFAULT_HEARTBEAT_MS = 15_000;
+
+/** 事件流增量轮询间隔。 */
+export const DEFAULT_EVENT_POLL_MS = 300;
+

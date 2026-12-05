@@ -31,7 +31,7 @@ function api(service: StartedService, pathname: string, init: RequestInit = {}):
 
 afterEach(async () => {
   while (running.length > 0) await running.pop()?.close();
-  for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true });
+  for (const home of homes.splice(0)) fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
 describe('project control plane', () => {
@@ -142,11 +142,14 @@ describe('project control plane', () => {
     const beta = list.items.find((item) => item.slug === 'beta');
     expect(alpha?.rootPath).not.toBe(beta?.rootPath);
 
-    // 每个项目库各自独立：写入 alpha 的事件不应出现在 beta。
+    // 每个项目库各自独立：beta 只有自己的 project/created，看不到 alpha 的事件。
     const alphaStore = openProjectStore(path.join(String(alpha?.rootPath), 'iflow.db'), String(alpha?.id));
     alphaStore.appendEvent('project/created', { slug: 'alpha' });
     const betaStore = openProjectStore(path.join(String(beta?.rootPath), 'iflow.db'), String(beta?.id));
-    expect(betaStore.listEvents(0, 10)).toHaveLength(0);
+    const betaEvents = betaStore.listEvents(0, 10);
+    expect(betaEvents).toHaveLength(1);
+    expect(betaEvents[0]?.type).toBe('project/created');
+    expect((betaEvents[0]?.payload as Record<string, unknown>).slug).toBe('beta');
     alphaStore.close();
     betaStore.close();
 

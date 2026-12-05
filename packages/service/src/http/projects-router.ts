@@ -1,10 +1,31 @@
+import {
+  DEFAULT_EVENT_POLL_MS,
+  DEFAULT_HEARTBEAT_MS,
+  ERROR_CODES,
+  IFLOW_VERSION,
+  type EventRecord,
+} from '@iflow/shared';
+import type { ServerResponse } from 'node:http';
 import type { ProjectService } from '../domain/projects.js';
-import { ERROR_CODES } from '@iflow/shared';
 import { Router } from './router.js';
 import { readJsonBody, sendError, sendJson } from './respond.js';
 
-/** 项目 CRUD 路由（T1.3/T1.4）；事件流在 T1.5 单独挂。 */
-export function createProjectsRouter(projects: ProjectService): Router {
+export interface ProjectsRouterOptions {
+  /** 增量轮询间隔（默认 300ms）。 */
+  pollMs?: number;
+  /** 心跳间隔（默认 15s）。 */
+  heartbeatMs?: number;
+}
+
+function writeLine(res: ServerResponse, line: unknown): void {
+  if (res.writableEnded || res.destroyed) return;
+  res.write(`${JSON.stringify(line)}\n`);
+}
+
+/** 项目 CRUD 路由 + 事件流（T1.5）。 */
+export function createProjectsRouter(projects: ProjectService, options: ProjectsRouterOptions = {}): Router {
+  const pollMs = options.pollMs ?? DEFAULT_EVENT_POLL_MS;
+  const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
   const router = new Router();
 
   router.add('GET', '/v1/projects', ({ res, url }) => {
@@ -31,14 +52,61 @@ export function createProjectsRouter(projects: ProjectService): Router {
     sendJson(res, 200, projects.archive(params.slug ?? ''));
   });
 
-  router.add('GET', '/v1/projects/:slug/events', ({ res, url, params }) => {
-    // T1.5 之前只做明确的 501 占位，避免客户端误以为“空事件流”是正常结果。
-    const since = Number(url.searchParams.get('since') ?? '0');
+  /**
+   * `GET /v1/projects/{slug}/events?since=<seq>`：NDJSON。
+   * - 先补发 `since` 之后的历史（分页读完再进入实时）；
+   * - 之后按 pollMs 增量推送，按 heartbeatMs 发心跳（无 `seq`，客户端按 `heartbeat` 识别）；
+   * - `once=1` 仅补发历史后关闭（脚本/测试用）。
+   */
+  router.add('GET', '/v1/projects/:slug/events', async ({ req, res, url, params }) => {
+    const sinceRaw = url.searchParams.get('since');
+    const since = sinceRaw === null ? 0 : Number(sinceRaw);
     if (!Number.isInteger(since) || since < 0) {
       sendError(res, 400, ERROR_CODES.BAD_REQUEST, 'since 必须是非负整数');
       return;
     }
-    sendError(res, 501, ERROR_CODES.INTERNAL, `事件流端点将在 T1.5 落地（project=${params.slug ?? ''}, since=${since}）`);
+    const project = projects.get(params.slug ?? '');
+    const once = url.searchParams.get('once') === '1';
+    const store = projects.projectStore(project);
+
+    res.writeHead(200, {
+      'content-type': 'application/x-ndjson; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-iflow-version': IFLOW_VERSION,
+      'x-accel-buffering': 'no',
+      connection: 'keep-alive',
+    });
+
+    let lastSeq = since;
+    const drain = (): boolean => {
+      let wrote = false;
+      for (;;) {
+        const batch = store.listEvents(lastSeq, 500);
+        if (batch.length === 0) break;
+        for (const event of batch) {
+          writeLine(res, event satisfies EventRecord);
+          lastSeq = event.seq;
+          wrote = true;
+        }
+        if (batch.length < 500) break;
+      }
+      return wrote;
+    };
+
+    drain();
+    if (once) {
+      res.end();
+      return;
+    }
+
+    const poll = setInterval(() => drain(), pollMs);
+    const heartbeat = setInterval(() => writeLine(res, { heartbeat: true, at: new Date().toISOString() }), heartbeatMs);
+    await new Promise<void>((resolve) => {
+      res.once('close', () => resolve());
+      void req;
+    });
+    clearInterval(poll);
+    clearInterval(heartbeat);
   });
 
   return router;

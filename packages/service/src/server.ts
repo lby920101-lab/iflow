@@ -47,6 +47,8 @@ export interface StartOptions {
   version?: string;
   /** 测试用：替换 stdout 打印。 */
   writeReady?: (line: string) => void;
+  /** 事件流节奏（测试可调小）。 */
+  events?: { pollMs?: number; heartbeatMs?: number };
 }
 
 export interface StartedService {
@@ -157,7 +159,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
     throw error;
   }
   const projects = new ProjectService({ home, control, logger });
-  const router = createProjectsRouter(projects);
+  const router = createProjectsRouter(projects, options.events ?? {});
   const limiter = createRateLimiter();
   const token = options.token ?? config.token ?? crypto.randomBytes(32).toString('hex');
 

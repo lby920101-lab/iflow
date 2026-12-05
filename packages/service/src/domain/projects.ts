@@ -59,6 +59,7 @@ export class ProjectService {
     const store = openProjectStore(path.join(rootPath, 'iflow.db'), project.id);
     try {
       this.options.control.insertProject(project);
+      store.appendEvent('project/created', { slug: project.slug, projectId: project.id, rootPath });
     } catch (error) {
       store.close();
       throw error;
@@ -84,6 +85,11 @@ export class ProjectService {
     }
     const updated = this.options.control.updateProject(slug, update);
     if (!updated) throw DomainError.notFound(`项目不存在: ${slug}`, { slug });
+    this.projectStore(updated).appendEvent('project/updated', {
+      slug,
+      fields: Object.keys(update),
+      archivedAt: updated.archivedAt,
+    });
     this.options.logger.info('project updated', { slug, fields: Object.keys(update) });
     return updated;
   }
@@ -96,6 +102,9 @@ export class ProjectService {
         ? this.options.control.updateProject(slug, { archivedAt: new Date().toISOString() })
         : current;
     if (!updated) throw DomainError.notFound(`项目不存在: ${slug}`, { slug });
+    if (updated !== current) {
+      this.projectStore(updated).appendEvent('project/archived', { slug, archivedAt: updated.archivedAt });
+    }
     this.options.logger.info('project archived', { slug });
     return updated;
   }
