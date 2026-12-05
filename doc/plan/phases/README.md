@@ -21,17 +21,18 @@
 |---|---|---|---|---|---|
 | [P0](p0-spike.md) | 技术验证与工程脚手架 | 7 | — | — | `done` |
 | [P1](p1-service-core.md) | 服务核心与项目隔离 | 8 | P0 | — | `done` |
-| [P2](p2-workers.md) | AI 工人 | 13 | P1 | — | `pending` |
+| [P2](p2-workers.md) | AI 工人与调度 | 16 | P1 | — | `pending` |
 | [P3](p3-channels.md) | 频道与消息 | 13 | P2 | — | `pending` |
-| [P4](p4-budget.md) | 预算与工人管理 | 6 | P2 | P5 | `pending` |
+| [P4](p4-budget.md) | 预算、定时与工人管理 | 11 | P2 | P5 | `pending` |
 | [P5](p5-board-wiki.md) | 看板与百科 | 10 | P1 | P4 | `pending` |
 | [P6](p6-api-mcp.md) | 对外 API 与 MCP | 9 | P3 | — | `pending` |
 | [P7](p7-hardening.md) | 加固与便携交付 | 8 | P4/P5/P6 | — | `pending` |
-| — | 合计 | **74 人日**（单人约 15 周） | | | |
+| — | 合计 | **82 人日**（单人约 17 周） | | | |
 
 依赖：`P0 → P1 → P2 → P3 → {P4, P5} → P6 → P7`；P4 与 P5 可并行；P6 在 P3 接口稳定后即可动工。
 
 > 2026-12-05：P0、P1 **done**；下一步 P2（AI 工人）。P1 偏差见其完成记录（工具路径隔离顺延 T2.4、30s 断线用 since 续传代表）。
+> 2026-12-05（二）：调度设计并入——P2 建调度闭环（+3 人日）、P4 加时间窗/定时/谷时（+5 人日），见 overall §3.7 与 D11–D13。
 
 ## 状态约定
 

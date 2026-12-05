@@ -1,20 +1,20 @@
 ---
 phase: P4
-name: 预算与工人管理
-person_days: 6
+name: 预算、定时与工人管理
+person_days: 11
 depends_on: [P2]
 status: pending
 updated: 2026-12-05
 ---
 
-# P4 · 预算与工人管理
+# P4 · 预算、定时与工人管理
 
 > 可与 P5 并行。
 
 ## 1. 目标与非目标
 
-**目标**：看清每个工人花了多少钱，能在后台中止/重启/调额；账户只做身份区分，不引入登录与轮换。
-**非目标**：不做审批流；不做多供应商计价；不做账单对账系统（只做抽样一致性）。
+**目标**：看清每个工人花了多少钱，能在后台中止/重启/调额；账户只做身份区分，不引入登录与轮换；并让「什么时候干活」可控——时间窗、定时触发、谷时计价。
+**非目标**：不做审批流；不做多供应商计价；不做账单对账系统（只做抽样一致性）；不做分布式定时与多机时钟同步（单机单实例）。
 
 ## 2. 前置
 
@@ -25,6 +25,10 @@ P2 的工人状态机、会话日志、重启接口可用；P3 的中断接口�
 - 账本：`usage_record` 幂等写入（**`session + event_seq`**，`turn/step/attempt` 作属性；`turn+step` 在 LLM 重试时会重复，见 ADR-1 §4），按 DeepSeek 单价表折算 `cost_cents`；按工人/项目/日聚合；调账入口（带审计）。
 - 预算：总额 / 单任务 / 周期；软阈值（默认 80%，只提示）；硬阈值（100%，自动中止当前 turn + 状态 `budget_exhausted`）。
 - 计价：`model_price` 三列（input / output / cache-read 命中价）；`usage.totalTokens` 含 cache，不能当 input+output 用；取消的 turn 无 usage，按「有 usage 才记账」处理（ADR-1 §4）。
+- 时间窗：`work_window`（周几 + 时段 + 时区，`enforce=batch|all`）；窗口外 → `deferred`，记录原因与下次开启时间，到点由调度 tick 自动放行。
+- 定时：`schedule`（once / cron、项目时区、`catchup = skip|once|all`）+ 服务侧 30s tick；错过的触发按策略补跑。
+- 谷时计价：`price_window` 倍率叠加 `model_price`，按每条 usage 的发生时刻计价，并在账本记录倍率。
+- 调度可视化：队列、租约、`deferred` 原因、下次窗口时间；后台「立即执行一次」放行。
 - 后台工人管理页：列表（状态、今日/累计花费、剩余、最近活动）、**中止**、**重启**、调预算（审计）；会话日志入口。
 - 账户：`account` 仅名称 + 备注 + 可选密码文件（600/ACL），绑定工人；无登录、无轮换、无使用审计（澄清 Q3）。
 - 脱敏：日志、事件、API、异常栈统一过滤。
@@ -40,15 +44,19 @@ P2 的工人状态机、会话日志、重启接口可用；P3 的中断接口�
 - [ ] T4.6 账户：CRUD + 可选密码文件（600/ACL）+ 绑定；SPA 只展示 `name/note` 与「已设置密码」标记。Windows 走 `icacls /inheritance:r`（P0 V6 已验证），POSIX 600 由 P7 在非 Windows 环境复核。
 - [ ] T4.7 脱敏层 + 安全用例：grep 全部日志/导出/API 快照，密码明文出现次数为 0。
 - [ ] T4.8 承接 P0 遗留（ADR-1 §7.4）：诱导一次 `llm/retry`（或注入失败 provider），实测「同一 step 重试 → `(turn,step)` 重复、`sessionId+seq` 唯一」；验证 `usage.totalTokens` 含 cache 的计价分列。
+- [ ] T4.9 `schedule`：CRUD + cron 求值（项目时区）+ `next_run_at` 维护 + `catchup` 三态 + 启动补算。
+- [ ] T4.10 `work_window`：闸门实现（batch / all）、`deferred` 状态与下次开启计算、到点自动放行（调度 tick）。
+- [ ] T4.11 `price_window`：倍率表 + 计价叠加 + 账本记录倍率；默认值按 overall §9-4。
+- [ ] T4.12 调度可视化：队列 / 租约 / `deferred` 原因 / 下次窗口 + 「立即执行一次」，与中止/重启同页。
 
 ## 5. 本阶段 delta
 
 | 类型 | 内容 |
 |---|---|
-| 数据表 | `usage_record`、`model_price`、`account` |
-| 端点 | `/workers/{id}/budget`（查/调）；`/workers/{id}/usage`；`/usage/summary`；`/accounts`（CRUD/绑定）；`/admin/workers`（列表/中止/重启） |
-| 工具 | `budget.get/check`；`account.bind`（工人侧只读身份） |
-| 契约 | 金额单位 `cost_cents`；阈值判定顺序；`budget_exhausted` 状态迁移 |
+| 数据表 | `usage_record`、`model_price`、`account`、**`schedule`、`work_window`、`price_window`** |
+| 端点 | `/workers/{id}/budget`（查/调）；`/workers/{id}/usage`；`/usage/summary`；`/accounts`；`/admin/workers`；**`/schedules`（CRUD）、`/windows`（CRUD）、`/dispatch/queue`（含 deferred 原因）** |
+| 工具 | `budget.get/check`；`account.bind`；**`schedule.create/list/cancel`（工人侧排期）** |
+| 契约 | 金额单位 `cost_cents`；阈值判定顺序；`budget_exhausted` 迁移；**时区与跨天窗口边界、`deferred` 语义、catchup 三态** |
 
 ## 6. 验收
 
@@ -56,17 +64,22 @@ P2 的工人状态机、会话日志、重启接口可用；P3 的中断接口�
 2. 硬阈值触发后工人自动中止，无法自启；后台「重启」后恢复，且期间无重复计费；
 3. 后台中止/重启对「运行中」与「排队中」两种状态都正确；
 4. 密码留空的账户可正常创建与绑定，不影响工人运行；
-5. 日志/导出/API 快照零明文。
+5. 日志/导出/API 快照零明文；
+6. 窗口外发起的 `batch` 请求保持 `deferred`，窗口开启后自动执行且不重复唤醒；
+7. 停服务跨过 cron 触发点：`skip` 不补、`once` 补一次、`all` 按次补齐，行为与配置一致；
+8. 谷时倍率生效：同一模型在两个时段各跑一次，账本金额比等于倍率比，且倍率有记录。
 
 ## 7. 风险
 
 - 单价表变化 → 配置化 + `effective_from` 版本，旧账不改写；
 - 中止与 turn 自然结束竞态 → 状态机幂等，重复操作返回同一结果；
 - 账户「可有可无」导致 UI 空洞 → 默认展示身份标签，密码设置作为可选操作。
+- 时区/跨天窗口算错 → 固定用项目时区 + 边界单测（23:59→00:00、跨天、周末）；
+- 窗口导致「看起来没反应」 → SPA 显式 `deferred` 原因与下次开启时间 + 「立即执行一次」（R11）。
 
 ## 8. 上下文边界
 
-- **必读**：`overall.md` §2.3（Q3/Q4）、§4（D4/D5）、§5（budget/usage）、§7；本文件。
+- **必读**：`overall.md` §2.3（Q3/Q4）、§3.7（调度与唤醒）、§4（D4/D5/D12/D13）、§5（budget/usage/schedule）、§7；本文件。
 - **必用代码**：`packages/plugin/src/bridge/usage`、`packages/service/src/domain/{budget,usage,account}`、P2 的中止/重启接口。
 - **不要读**：P3 的消息实现、P5 的看板/百科代码。
 
