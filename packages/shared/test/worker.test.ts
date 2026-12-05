@@ -252,23 +252,37 @@ describe('worker status model', () => {
       interruptOthers: false,
       manageTemplates: false,
       manageHandoffs: true,
+      archiveChannel: false,
+      interruptChannel: false,
     });
     expect(workerPermissions({ kind: 'hr', tools: {} })).toEqual({
       createWorker: true,
       interruptOthers: true,
       manageTemplates: true,
       manageHandoffs: true,
+      archiveChannel: true,
+      interruptChannel: true,
     });
     expect(
       workerPermissions({
         kind: 'normal',
-        tools: { permissions: { createWorker: true, interruptOthers: true, manageTemplates: true } },
+        tools: {
+          permissions: {
+            createWorker: true,
+            interruptOthers: true,
+            manageTemplates: true,
+            archiveChannel: true,
+            interruptChannel: true,
+          },
+        },
       }),
     ).toEqual({
       createWorker: true,
       interruptOthers: true,
       manageTemplates: true,
       manageHandoffs: true,
+      archiveChannel: true,
+      interruptChannel: true,
     });
   });
 });

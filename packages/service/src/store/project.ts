@@ -6,7 +6,8 @@ import { runMigrations, type Migration } from './migrate.js';
 /**
  * 数据面迁移：v1 = `_meta`，v2 = `event_log`，v3 = `worker` / `worker_session`，
  * v4 = `work_request` / `dispatch_lease`（overall.md §5；P2 T2.3 调度），
- * v5 = `worker_template` / `handoff`，v6 = `dispatch_command`（P3 T3.0）。
+ * v5 = `worker_template` / `handoff`，v6 = `dispatch_command`（P3 T3.0），
+ * v7 = `channel` / `channel_member` / `message` / `message_fts`（P3 T3.1）。
  */
 const PROJECT_MIGRATIONS: Migration[] = [
   { version: 1, statements: [] },
@@ -161,6 +162,57 @@ const PROJECT_MIGRATIONS: Migration[] = [
          ON dispatch_command (project_id, worker_id, status, created_at)`,
       `CREATE INDEX IF NOT EXISTS idx_dispatch_command_status
          ON dispatch_command (project_id, status, created_at)`,
+    ],
+  },
+  {
+    // T3.1：频道 / 成员 / 消息 + FTS5 trigram（<3 字走 LIKE 兜底，见 shared/search）。
+    version: 7,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS channel (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         name TEXT NOT NULL,
+         topic TEXT,
+         msg_limit INTEGER NOT NULL,
+         msg_count INTEGER NOT NULL DEFAULT 0,
+         next_seq INTEGER NOT NULL DEFAULT 1,
+         status TEXT NOT NULL DEFAULT 'active',
+         archived_at TEXT,
+         created_by TEXT NOT NULL,
+         created_at TEXT NOT NULL,
+         UNIQUE (project_id, name)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_channel_project ON channel (project_id, status, created_at)`,
+      `CREATE TABLE IF NOT EXISTS channel_member (
+         channel_id TEXT NOT NULL,
+         worker_id TEXT NOT NULL,
+         listen_level TEXT NOT NULL DEFAULT 'full',
+         joined_at TEXT NOT NULL,
+         updated_by TEXT,
+         updated_at TEXT,
+         PRIMARY KEY (channel_id, worker_id),
+         FOREIGN KEY (channel_id) REFERENCES channel (id),
+         FOREIGN KEY (worker_id) REFERENCES worker (id)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_channel_member_worker ON channel_member (worker_id, channel_id)`,
+      `CREATE TABLE IF NOT EXISTS message (
+         id TEXT PRIMARY KEY,
+         channel_id TEXT NOT NULL,
+         seq INTEGER NOT NULL,
+         sender TEXT NOT NULL,
+         kind TEXT NOT NULL,
+         body TEXT NOT NULL,
+         mentions_json TEXT NOT NULL DEFAULT '[]',
+         refs_json TEXT NOT NULL DEFAULT '[]',
+         created_at TEXT NOT NULL,
+         UNIQUE (channel_id, seq),
+         FOREIGN KEY (channel_id) REFERENCES channel (id)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_message_channel_seq ON message (channel_id, seq)`,
+      `CREATE INDEX IF NOT EXISTS idx_message_channel_sender ON message (channel_id, sender, seq)`,
+      `CREATE INDEX IF NOT EXISTS idx_message_channel_time ON message (channel_id, created_at)`,
+      // rowid 与 message 的隐式 rowid 对齐；检索时 JOIN message m ON m.rowid = f.rowid。
+      `CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(body, tokenize='trigram')`,
     ],
   },
 ];

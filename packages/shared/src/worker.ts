@@ -29,6 +29,7 @@ export const AttentionReasonSchema = z.enum(ATTENTION_REASONS);
 /** 频道监听级别（P3 消费；模板会携带该策略）。 */
 export const LISTEN_LEVELS = ['full', 'mention', 'silent'] as const;
 export type ListenLevel = (typeof LISTEN_LEVELS)[number];
+export const ListenLevelSchema = z.enum(LISTEN_LEVELS);
 export const ListenPolicySchema = z
   .object({
     level: z.enum(LISTEN_LEVELS).optional(),
@@ -325,6 +326,10 @@ export interface WorkerPermissions {
   interruptOthers: boolean;
   manageTemplates: boolean;
   manageHandoffs: boolean;
+  /** 频道归档（P3 T3.7）：创建者或 HR；普通工人默认不可。 */
+  archiveChannel: boolean;
+  /** 频道级强制中断（P3 T3.5/T3.7）：HR 默认可用。 */
+  interruptChannel: boolean;
 }
 
 function toolObject(worker: Pick<Worker, 'tools'>): Record<string, unknown> {
@@ -360,5 +365,7 @@ export function workerPermissions(worker: Pick<Worker, 'kind' | 'tools'>): Worke
     interruptOthers: bit('interruptOthers', isHr),
     manageTemplates: bit('manageTemplates', isHr),
     manageHandoffs: bit('manageHandoffs', true),
+    archiveChannel: bit('archiveChannel', isHr),
+    interruptChannel: bit('interruptChannel', isHr),
   };
 }

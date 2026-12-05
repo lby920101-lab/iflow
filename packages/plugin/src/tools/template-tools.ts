@@ -40,7 +40,7 @@ export function createTemplateTools(runtime: ToolRuntime): HostToolDefinition[] 
 
     textTool(
       'template_create',
-      'Create a worker template (HR permission required); it carries preset/tools/listen policy.',
+      'Create a worker template (HR permission required); it carries preset/tools/listen policy. Recommended listenPolicy: {"level":"mention"} for shared channels, "silent" for noisy ones, "full" only for core collaborators; workers may adjust at runtime via channel_set_listen_level (audited).',
       {
         type: 'object',
         properties: {

@@ -99,6 +99,8 @@ export const ERROR_CODES = {
   METHOD_NOT_ALLOWED: 'method_not_allowed',
   RATE_LIMITED: 'rate_limited',
   PROJECT_ARCHIVED: 'project_archived',
+  CHANNEL_ARCHIVED: 'channel_archived',
+  FORBIDDEN: 'forbidden',
   INTERNAL: 'internal',
   ALREADY_RUNNING: 'already_running',
   VERSION_MISMATCH: 'version_mismatch',
@@ -165,3 +167,6 @@ export * from './collaboration.js';
 
 /** 消息检索策略（T3.0：trigram + <3 字 LIKE 兜底）。 */
 export * from './search.js';
+
+/** 频道/成员/消息契约（P3 T3.1）。 */
+export * from './channel.js';

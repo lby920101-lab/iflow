@@ -24,6 +24,18 @@ describe('workbench SPA', () => {
     expect(html).toContain('/export');
   });
 
+  it('ships the channel list, message stream, members drawer, and archive/interrupt actions', () => {
+    const html = renderWorkbench(model);
+    expect(html).toContain('/channels');
+    expect(html).toContain('message-stream');
+    expect(html).toContain('中断全部成员');
+    expect(html).toContain('归档频道');
+    expect(html).toContain('成员与监听级别');
+    expect(html).toContain('这个频道还没有消息');
+    expect(html).toContain('q=');
+    expect(html).toContain('LIKE 兜底');
+  });
+
   it('does not load any external resource', () => {
     const html = renderWorkbench(model);
     const withoutLocal = html.replaceAll('127.0.0.1', '');

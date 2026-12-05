@@ -18,6 +18,7 @@ import {
   type ErrorCode,
 } from '@iflow/shared';
 import { loadConfig } from './config.js';
+import { ChannelService } from './domain/channels.js';
 import { CommandService, type CommandServiceOptions } from './domain/commands.js';
 import { DispatchService, type DispatchOptions } from './domain/dispatch.js';
 import { HandoffService, TemplateService } from './domain/collaboration.js';
@@ -179,6 +180,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   const workers = new WorkerService({ projects, logger });
   const dispatch = new DispatchService({ projects, workers, logger }, options.dispatch ?? {});
   const commands = new CommandService({ projects, workers, logger }, options.commands ?? {});
+  const channels = new ChannelService({ projects, workers, dispatch, commands, logger });
   const templates = new TemplateService({ projects, logger });
   const handoffs = new HandoffService({ projects, logger });
   const logs = new SessionLogService({
@@ -187,7 +189,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
     ...(options.dshHome === undefined ? {} : { dshHome: options.dshHome }),
   });
   const lifecycle = createServiceLifecycle();
-  const router = createProjectsRouter(projects, workers, dispatch, commands, templates, handoffs, logs, {
+  const router = createProjectsRouter(projects, workers, dispatch, commands, channels, templates, handoffs, logs, {
     ...(options.events ?? {}),
     signal: lifecycle.signal,
   });

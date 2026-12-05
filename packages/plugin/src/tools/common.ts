@@ -1,4 +1,4 @@
-import type { Worker } from '@iflow/shared';
+import type { Worker, WorkerPermissions } from '@iflow/shared';
 import { isWorkerToolAllowed, workerPermissions } from '@iflow/shared';
 import type { HostLogger, HostToolDefinition, ToolExecution } from '../host.js';
 import type { ServiceClient } from '../service/client.js';
@@ -90,7 +90,7 @@ export function allowed(caller: CallerContext, toolName: string): ToolTextResult
 
 export function requirePermission(
   caller: CallerContext,
-  permission: 'createWorker' | 'interruptOthers' | 'manageTemplates' | 'manageHandoffs',
+  permission: keyof WorkerPermissions,
 ): ToolTextResult | undefined {
   if (workerPermissions(caller.worker)[permission]) return undefined;
   return failure(`当前工人没有权限：${permission}`);

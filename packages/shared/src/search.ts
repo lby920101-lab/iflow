@@ -53,3 +53,21 @@ export function toFtsMatchExpression(raw: string): string {
   const escaped = normalizeSearchQuery(raw).replace(/"/gu, '""');
   return `"${escaped}"`;
 }
+
+/**
+ * LIKE 兜底路径的高亮片段（纯文本）：命中处用 `[` `]` 包裹，两端按需加省略号。
+ * FTS5 路径由 SQLite `snippet()` 生成，形状保持一致（UI 不需要区分）。
+ */
+export function highlightSnippet(text: string, raw: string, radius = 40): string {
+  const query = normalizeSearchQuery(raw);
+  const flat = text.replace(/\s+/gu, ' ').trim();
+  if (query.length === 0) return flat.slice(0, radius * 2);
+  const index = flat.toLocaleLowerCase().indexOf(query.toLocaleLowerCase());
+  if (index < 0) return flat.slice(0, radius * 2);
+  const start = Math.max(0, index - radius);
+  const end = Math.min(flat.length, index + query.length + radius);
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < flat.length ? '…' : '';
+  return `${prefix}${flat.slice(start, index)}[${flat.slice(index, index + query.length)}]${flat.slice(index + query.length, end)}${suffix}`;
+}
+

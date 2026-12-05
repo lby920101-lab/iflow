@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  DEFAULT_LISTEN_LEVEL,
   HandoffCreateSchema,
   WorkerTemplateCreateSchema,
   WorkerTemplatePatchSchema,
@@ -67,7 +68,8 @@ export class TemplateService {
       presetId: input.presetId ?? null,
       model: input.model ?? null,
       tools: input.tools ?? {},
-      listenPolicy: input.listenPolicy ?? {},
+      // P3：模板携带保守默认监听级别（skill 可在运行时用工具调整并留审计）。
+      listenPolicy: input.listenPolicy ?? { level: DEFAULT_LISTEN_LEVEL },
       defaultBudget: input.defaultBudget ?? {},
       createdAt: new Date().toISOString(),
     };

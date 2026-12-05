@@ -31,4 +31,12 @@ export class DomainError extends Error {
   static archived(message: string, details?: unknown): DomainError {
     return new DomainError(ERROR_CODES.PROJECT_ARCHIVED, message, 409, details);
   }
+
+  static channelArchived(message: string, details?: unknown): DomainError {
+    return new DomainError(ERROR_CODES.CHANNEL_ARCHIVED, message, 409, details);
+  }
+
+  static forbidden(message: string, details?: unknown): DomainError {
+    return new DomainError(ERROR_CODES.FORBIDDEN, message, 403, details);
+  }
 }

@@ -6,8 +6,10 @@ import {
   type EventRecord,
 } from '@iflow/shared';
 import type { ServerResponse } from 'node:http';
+import type { ChannelService, MessageListQuery } from '../domain/channels.js';
 import type { CommandService } from '../domain/commands.js';
 import type { DispatchService } from '../domain/dispatch.js';
+import { DomainError } from '../domain/errors.js';
 import type { ProjectService } from '../domain/projects.js';
 import type { WorkerService } from '../domain/workers.js';
 import type { HandoffService, TemplateService } from '../domain/collaboration.js';
@@ -29,12 +31,40 @@ function writeLine(res: ServerResponse, line: unknown): void {
   res.write(`${JSON.stringify(line)}\n`);
 }
 
+function queryInt(url: URL, name: string): number | undefined {
+  const raw = url.searchParams.get(name);
+  if (raw === null || raw.length === 0) return undefined;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0) throw DomainError.badRequest(`${name} 必须是非负整数`, { [name]: raw });
+  return value;
+}
+
+function messageQuery(url: URL): MessageListQuery {
+  const q = url.searchParams.get('q');
+  const sender = url.searchParams.get('sender');
+  const since = url.searchParams.get('since');
+  const until = url.searchParams.get('until');
+  const beforeSeq = queryInt(url, 'beforeSeq');
+  const afterSeq = queryInt(url, 'afterSeq');
+  const limit = queryInt(url, 'limit');
+  return {
+    ...(q === null ? {} : { q }),
+    ...(sender === null || sender.length === 0 ? {} : { sender }),
+    ...(since === null ? {} : { since }),
+    ...(until === null ? {} : { until }),
+    ...(beforeSeq === undefined ? {} : { beforeSeq }),
+    ...(afterSeq === undefined ? {} : { afterSeq }),
+    ...(limit === undefined ? {} : { limit }),
+  };
+}
+
 /** 项目 CRUD 路由 + 事件流（T1.5）+ 工人/会话（T2.2）+ 调度（T2.3/T2.12）。 */
 export function createProjectsRouter(
   projects: ProjectService,
   workers: WorkerService,
   dispatch: DispatchService,
   commands: CommandService,
+  channels: ChannelService,
   templates: TemplateService,
   handoffs: HandoffService,
   logs: SessionLogService,
@@ -283,6 +313,93 @@ export function createProjectsRouter(
       sendJson(res, 200, dispatch.heartbeat(params.slug ?? '', params.leaseId ?? ''));
     },
   );
+
+  // 频道 / 成员 / 消息（P3 T3.1–T3.6）。
+  router.add('GET', '/v1/projects/:slug/channels', ({ res, params, url }) => {
+    const includeArchived = url.searchParams.get('includeArchived') === '1' || url.searchParams.get('includeArchived') === 'true';
+    sendJson(res, 200, { items: channels.list(params.slug ?? '', includeArchived), nextCursor: null });
+  });
+
+  router.add('POST', '/v1/projects/:slug/channels', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const channel = channels.create(params.slug ?? '', body);
+    sendJson(res, 201, channel, {
+      location: `/v1/projects/${encodeURIComponent(params.slug ?? '')}/channels/${channel.id}`,
+    });
+  });
+
+  router.add('GET', '/v1/projects/:slug/channels/:channelId', ({ res, params }) => {
+    sendJson(res, 200, channels.get(params.slug ?? '', params.channelId ?? ''));
+  });
+
+  router.add('PATCH', '/v1/projects/:slug/channels/:channelId', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, channels.patch(params.slug ?? '', params.channelId ?? '', body));
+  });
+
+  router.add('POST', '/v1/projects/:slug/channels/:channelId/archive', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const actorId =
+      body !== null && typeof body === 'object' && typeof (body as { actorId?: unknown }).actorId === 'string'
+        ? (body as { actorId: string }).actorId
+        : undefined;
+    sendJson(res, 200, channels.archive(params.slug ?? '', params.channelId ?? '', actorId));
+  });
+
+  router.add('POST', '/v1/projects/:slug/channels/:channelId/interrupt', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, channels.interrupt(params.slug ?? '', params.channelId ?? '', body));
+  });
+
+  router.add('GET', '/v1/projects/:slug/channels/:channelId/members', ({ res, params }) => {
+    sendJson(res, 200, { items: channels.members(params.slug ?? '', params.channelId ?? ''), nextCursor: null });
+  });
+
+  router.add('POST', '/v1/projects/:slug/channels/:channelId/members', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 201, channels.addMember(params.slug ?? '', params.channelId ?? '', body));
+  });
+
+  router.add(
+    'PATCH',
+    '/v1/projects/:slug/channels/:channelId/members/:workerId',
+    async ({ req, res, params }) => {
+      const body = await readJsonBody(req);
+      sendJson(
+        res,
+        200,
+        channels.setListenLevel(
+          params.slug ?? '',
+          params.channelId ?? '',
+          params.workerId ?? '',
+          body,
+        ),
+      );
+    },
+  );
+
+  router.add(
+    'DELETE',
+    '/v1/projects/:slug/channels/:channelId/members/:workerId',
+    ({ res, params }) => {
+      channels.removeMember(params.slug ?? '', params.channelId ?? '', params.workerId ?? '');
+      sendJson(res, 200, { ok: true });
+    },
+  );
+
+  router.add('GET', '/v1/projects/:slug/channels/:channelId/messages', ({ res, params, url }) => {
+    sendJson(res, 200, channels.listMessages(params.slug ?? '', params.channelId ?? '', messageQuery(url)));
+  });
+
+  router.add('POST', '/v1/projects/:slug/channels/:channelId/messages', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const result = channels.send(params.slug ?? '', params.channelId ?? '', body);
+    sendJson(res, 201, result, {
+      location: `/v1/projects/${encodeURIComponent(params.slug ?? '')}/channels/${encodeURIComponent(
+        params.channelId ?? '',
+      )}/messages/${result.message.id}`,
+    });
+  });
 
   /**
    * `GET /v1/projects/{slug}/events?since=<seq>`：NDJSON。
