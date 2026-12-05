@@ -1,0 +1,142 @@
+/**
+ * @iflow/shared —— 插件与服务共用的协议层。
+ *
+ * 约束：不做 IO、不依赖 Node API，浏览器与 Node 两侧复用。
+ * 契约变更必须同步 doc/plan/overall.md（唯一契约源）。
+ */
+
+/** 插件与服务的主版本；两边不一致时插件拒绝启动服务（overall.md §3.5）。 */
+export const IFLOW_VERSION = '0.1.0';
+
+/** 协议版本（HTTP/NDJSON 载荷形状）；不兼容变更 +1。 */
+export const PROTOCOL_VERSION = 1;
+
+/** 数据面 schema 版本；迁移按此顺序执行（overall.md §3.6）。 */
+export const SCHEMA_VERSION = 1;
+
+/** 服务就绪握手行前缀；服务在监听成功后向 stdout 打印一行（overall.md §3.4）。 */
+export const READY_PREFIX = 'IFLOW_READY';
+
+/** 工作台页面路径（与 /v1/* 同一监听端口，overall.md §3.5）。 */
+export const UI_PATH = '/ui';
+
+/** 健康检查端点。 */
+export const HEALTH_PATH = '/v1/health';
+
+/** 优雅退出端点。 */
+export const SHUTDOWN_PATH = '/v1/shutdown';
+
+/** 认证头前缀；本地 token 由服务生成并写入 runtime 文件。 */
+export const AUTH_HEADER = 'authorization';
+export const AUTH_SCHEME = 'Bearer';
+
+/** runtime.json 的文件名（位于 IFLOW_HOME 下）。 */
+export const RUNTIME_FILE_NAME = 'runtime.json';
+
+/** 服务退出码：已有实例在跑（overall.md §3.4 单实例）。 */
+export const EXIT_ALREADY_RUNNING = 75;
+
+/** 事件流序号起点。 */
+export const EVENT_SEQ_START = 1;
+
+/** 服务写出的 runtime 文件内容（overall.md §3.4）。 */
+export interface RuntimeFile {
+  schemaVersion: 1;
+  protocolVersion: number;
+  /** 实际监听端口（服务用 127.0.0.1:0 让 OS 分配）。 */
+  port: number;
+  /** 本次进程的一次性 token，仅回环地址可用。 */
+  token: string;
+  pid: number;
+  /** 服务版本，与插件版本比对。 */
+  version: string;
+  /** ISO-8601 启动时刻。 */
+  startedAt: string;
+  /** IFLOW_HOME 绝对路径，便于诊断与多实例排查。 */
+  home: string;
+}
+
+/** `IFLOW_READY {json}` 行里的 JSON（端口与 token 与 runtime 文件一致）。 */
+export interface ReadyLine {
+  port: number;
+  token: string;
+  pid: number;
+  version: string;
+  protocolVersion: number;
+}
+
+/** GET /v1/health 的响应。 */
+export interface HealthResponse {
+  ok: true;
+  version: string;
+  protocolVersion: number;
+  schemaVersion: number;
+  pid: number;
+  uptimeMs: number;
+  /** 控制面与数据面是否可写（P0 只查控制面）。 */
+  db: 'ok' | 'unavailable';
+}
+
+/** 统一错误响应体（对外 API 的稳定形状）。 */
+export interface ApiErrorBody {
+  error: {
+    code: ErrorCode;
+    message: string;
+  };
+}
+
+export const ERROR_CODES = {
+  UNAUTHORIZED: 'unauthorized',
+  NOT_FOUND: 'not_found',
+  BAD_REQUEST: 'bad_request',
+  METHOD_NOT_ALLOWED: 'method_not_allowed',
+  INTERNAL: 'internal',
+  ALREADY_RUNNING: 'already_running',
+  VERSION_MISMATCH: 'version_mismatch',
+  SHUTTING_DOWN: 'shutting_down',
+} as const;
+
+export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
+
+/** 构造 `IFLOW_READY {...}` 行（不含换行）。 */
+export function formatReadyLine(line: ReadyLine): string {
+  return `${READY_PREFIX} ${JSON.stringify(line)}`;
+}
+
+/** 解析握手行；非该前缀返回 undefined。 */
+export function parseReadyLine(raw: string): ReadyLine | undefined {
+  const text = raw.trim();
+  if (!text.startsWith(`${READY_PREFIX} `)) return undefined;
+  try {
+    const value = JSON.parse(text.slice(READY_PREFIX.length + 1)) as Partial<ReadyLine>;
+    if (
+      typeof value.port === 'number' &&
+      typeof value.token === 'string' &&
+      typeof value.pid === 'number' &&
+      typeof value.version === 'string' &&
+      typeof value.protocolVersion === 'number'
+    ) {
+      return value as ReadyLine;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 回环地址上的工作台 URL，token 通过查询参数首次注入（overall.md §3.5）。 */
+export function uiUrl(port: number, token?: string): string {
+  const base = `http://127.0.0.1:${port}${UI_PATH}`;
+  return token ? `${base}?token=${encodeURIComponent(token)}` : base;
+}
+
+/** 主版本是否兼容（只比 major）。 */
+export function isCompatibleVersion(a: string, b: string): boolean {
+  const major = (v: string): string => v.split('.')[0] ?? '';
+  return major(a) === major(b);
+}
+
+/** 错误体构造，服务端与测试共用。 */
+export function apiError(code: ErrorCode, message: string): ApiErrorBody {
+  return { error: { code, message } };
+}
