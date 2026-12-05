@@ -19,6 +19,45 @@ export const MAX_CONCURRENT_WORKERS_LIMIT = 32;
 export const DEFAULT_PROJECT_TIMEZONE = 'Asia/Shanghai';
 
 /**
+ * 项目目录约定（P8：项目数据跟着仓库走）。
+ *
+ * - `.iflow/project.json`：项目清单（身份信息，可提交/可忽略）；
+ * - `.iflow/data/iflow.db`：项目库；
+ * - `.iflow/workspaces/<workerId>`：工人默认工作区。
+ *
+ * 老项目（库直接在 `rootPath/iflow.db`）保持可用，按「嵌套库是否存在」识别布局。
+ */
+export const IFLOW_PROJECT_DIR = '.iflow';
+export const IFLOW_PROJECT_DATA_DIR = '.iflow/data';
+export const IFLOW_PROJECT_WORKSPACES = '.iflow/workspaces';
+export const IFLOW_PROJECT_MANIFEST = '.iflow/project.json';
+export const PROJECT_MANIFEST_FORMAT = 'iflow-project';
+export const PROJECT_MANIFEST_VERSION = 1;
+
+export const ProjectSlugSchema = z
+  .string()
+  .regex(new RegExp(PROJECT_SLUG_PATTERN, 'u'), 'slug 只能是小写字母/数字/连字符，2–63 位');
+
+/** 项目清单：只放身份，不放机器相关路径（避免分享仓库时泄露本机信息）。 */
+export const ProjectManifestSchema = z
+  .object({
+    format: z.literal(PROJECT_MANIFEST_FORMAT),
+    version: z.literal(PROJECT_MANIFEST_VERSION),
+    /** 项目 id：与库内 `project_id` 一致，导入时用它避免重建出第二个身份。 */
+    id: z.string().min(1).max(64),
+    slug: ProjectSlugSchema,
+    name: z.string().trim().min(1).max(120),
+    createdAt: z.string().min(1),
+  })
+  .strict();
+
+/** `POST /v1/projects/import`：从已有目录恢复登记（读 `.iflow/project.json`）。 */
+export const ProjectImportSchema = z.object({ rootPath: z.string().min(1) }).strict();
+
+export type ProjectManifest = z.infer<typeof ProjectManifestSchema>;
+export type ProjectImportInput = z.infer<typeof ProjectImportSchema>;
+
+/**
  * IANA 时区校验。
  *
  * 用 `Intl` 探测而不是维护白名单：既能在浏览器与 Node 两侧复用，
@@ -39,10 +78,6 @@ export const ProjectTimeZoneSchema = z
   .min(1)
   .max(64)
   .refine(isValidTimeZone, '必须是合法的 IANA 时区（如 Asia/Shanghai）');
-
-export const ProjectSlugSchema = z
-  .string()
-  .regex(new RegExp(PROJECT_SLUG_PATTERN, 'u'), 'slug 只能是小写字母/数字/连字符，2–63 位');
 
 export const ProjectCreateSchema = z
   .object({

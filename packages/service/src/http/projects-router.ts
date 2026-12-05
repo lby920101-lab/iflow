@@ -106,6 +106,13 @@ export function createProjectsRouter(
     sendJson(res, 201, project, { location: `/v1/projects/${encodeURIComponent(project.slug)}` });
   });
 
+  /** 从已有目录导入（读 `.iflow/project.json`，不重建库、不改数据）。 */
+  router.add('POST', '/v1/projects/import', async ({ req, res }) => {
+    const body = await readJsonBody(req);
+    const project = projects.importFrom(body);
+    sendJson(res, 201, project, { location: `/v1/projects/${encodeURIComponent(project.slug)}` });
+  });
+
   router.add('GET', '/v1/projects/:slug', ({ res, params }) => {
     sendJson(res, 200, projects.get(params.slug ?? ''));
   });

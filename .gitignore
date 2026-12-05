@@ -6,6 +6,7 @@ coverage/
 *.tsbuildinfo
 
 # 本地数据与运行时文件（绝不入库）
+.iflow/
 .iflow-data/
 runtime.json
 *.db

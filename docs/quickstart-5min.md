@@ -49,7 +49,6 @@ node .\scripts\dsh.mjs --profile iflow-dev --port 6110 --no-open
 在 GUI 输入框执行 `/iflow`：插件会拉起服务并打印**带一次性 token 的工作台地址**（`http://127.0.0.1:<随机端口>/ui?token=...`）。浏览器打开即是工作台；token 会换成 HttpOnly Cookie 并从 URL 去掉。
 
 ## 4. 建项目 → 建工人 → 建频道 → 对话（约 2 分钟）
-
 **一条命令版**（服务已在跑时最省事）：
 
 ```powershell
@@ -70,6 +69,14 @@ node .\scripts\quickstart.mjs            # 建 demo 项目 + Alice + general 频
    - 在宿主里 resume/followup 对应 DSH 会话（**这里才真正调用模型**）；
    - 把模型回复写回频道、把 usage 记入预算账本。
 5. 工人管理页可看会话日志、中止/重启、调额；预算页能看到金额与周期花费。
+
+## 4.1 项目目录与跨机器迁移
+
+- 项目库：`<rootPath>/.iflow/data/iflow.db`；工人工作区：`.iflow/workspaces/<workerId>`；清单：`.iflow/project.json`。
+- `.iflow/` 必须在仓库忽略列表里（本仓库已加）；`git clean -xdf` 仍会删它，重要数据靠 `backup.ps1`。
+- 换机器/换盘：把仓库拷过去后，用本地 token 调一次
+  `POST /v1/projects/import {"rootPath":"D:\\repo"}`，按清单恢复登记，**不重建库**。
+- 目录里已有 `.iflow` 数据时，`POST /v1/projects` 返回 409 并提示改用 import（防止重建出第二个项目身份）。
 
 ## 5. 验证与卸载
 

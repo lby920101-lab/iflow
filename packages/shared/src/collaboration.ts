@@ -6,7 +6,7 @@
  */
 import { z } from 'zod';
 
-const JsonObjectSchema = z.record(z.unknown());
+const JsonObjectSchema = z.record(z.string(), z.unknown());
 const StringArraySchema = z.array(z.string().min(1).max(2_000)).max(200);
 
 export const HandoffSchema = z

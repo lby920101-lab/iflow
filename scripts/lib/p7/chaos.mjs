@@ -30,6 +30,7 @@ import {
 } from './seed.mjs';
 import { api, apiOk, killService, isHealthy, pidAlive, readRuntime, startService, stopService } from './service.mjs';
 import { hostInfo, printTable, removeDir, sha256File, sleep, tempDir, writeJson } from './util.mjs';
+import { projectDb, projectAccounts, projectDbOfHome } from './paths.mjs';
 
 const SLUG = 'demo';
 const HIGH_LIMIT = { env: { IFLOW_RATE_LIMIT: '100000' } };
@@ -42,7 +43,7 @@ function check(list, name, ok, detail = {}) {
 /** 数据面一致性审计：完整性、外键、消息数与 FTS/频道计数对齐、seq 连续。 */
 export function auditProject(home, slug = SLUG) {
   const root = path.join(home, 'projects', slug);
-  const file = path.join(root, 'iflow.db');
+  const file = projectDb(root);
   const db = openDb(file);
   try {
     const integrity = integrityCheck(file);
@@ -347,7 +348,7 @@ async function caseDiskReadonly(checks) {
   try {
     await seedBaseline(service, { messages: 40 });
     const before = auditProject(home);
-    const dbFile = path.join(home, 'projects', SLUG, 'iflow.db');
+    const dbFile = projectDbOfHome(home, SLUG);
     const controlFile = path.join(home, 'control.db');
     await stopService(service);
     service = undefined;
@@ -410,7 +411,7 @@ async function caseDiskFull(checks) {
   try {
     await seedBaseline(service, { messages: 25, withAccount: false });
     const rootPath = (await apiOk(service, 'GET', `/v1/projects/${SLUG}`)).json.rootPath;
-    const accountsDir = path.join(rootPath, 'files', 'accounts');
+    const accountsDir = projectAccounts(rootPath);
     fs.mkdirSync(accountsDir, { recursive: true });
     const accountsBefore = (await listAccounts(service)).items.length;
     denyWrite(accountsDir);
@@ -430,7 +431,7 @@ async function caseDiskFull(checks) {
     check(checks, '恢复写权限后可创建账户', retry.hasPassword === true, { accountId: retry.id });
 
     // SQLite 层 SQLITE_FULL：对项目库副本压低 max_page_count，验证事务回滚。
-    const sourceDb = path.join(rootPath, 'iflow.db');
+    const sourceDb = projectDb(rootPath);
     const copyDb = path.join(copyDir, 'iflow.db');
     vacuumInto(sourceDb, copyDb);
     const db = new DatabaseSync(copyDb);
@@ -520,7 +521,7 @@ async function caseClockJump(checks) {
 
     // 模拟时钟前跳 2h：库里的 next_run_at 已过；再做一次租约过期。
     const root = path.join(home, 'projects', SLUG);
-    const dbFile = path.join(root, 'iflow.db');
+    const dbFile = projectDb(root);
     const db = openDb(dbFile);
     try {
       db.prepare(`UPDATE schedule SET next_run_at = ? WHERE id = ?`).run(due, past.json.id);

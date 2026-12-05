@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { compareCounts, integrityCheck, openDb, readProjectRegistry, schemaVersionOf, tableCounts } from './db.mjs';
 import { createBackup, restoreBackup, runningService, verifyBackup } from './backup.mjs';
 import { repoRoot, stamp, writeJson } from './util.mjs';
+import { projectDb } from './paths.mjs';
 
 /** 支持的最低数据面版本（p7 §5 升级兼容窗口）。 */
 export const MIN_SUPPORTED_VERSION = 7;
@@ -57,7 +58,7 @@ export function discoverDatabases(home, registry) {
   const controlFile = path.join(home, 'control.db');
   if (fs.existsSync(controlFile)) databases.push({ kind: 'control', slug: null, file: controlFile });
   for (const project of registry) {
-    const file = path.join(project.rootPath, 'iflow.db');
+    const file = projectDb(project.rootPath);
     if (fs.existsSync(file)) databases.push({ kind: 'project', slug: project.slug, file, rootPath: project.rootPath });
   }
   const projectsDir = path.join(home, 'projects');
@@ -66,7 +67,7 @@ export function discoverDatabases(home, registry) {
       if (!dirent.isDirectory()) continue;
       const slug = dirent.name;
       if (registry.some((project) => project.slug === slug)) continue;
-      const file = path.join(projectsDir, slug, 'iflow.db');
+      const file = path.join(projectsDir, slug, '.iflow', 'data', 'iflow.db');
       if (fs.existsSync(file)) {
         databases.push({ kind: 'project', slug, file, rootPath: path.join(projectsDir, slug), orphan: true });
       }

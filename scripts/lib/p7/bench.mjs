@@ -11,7 +11,6 @@
  * | 内存 | < 150MB（空项目） |
  */
 import fs from 'node:fs';
-import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { openDb, tableCounts } from './db.mjs';
 import {
@@ -24,6 +23,7 @@ import {
 } from './seed.mjs';
 import { api, apiOk, isHealthy, rssMb, serviceEntry, startService, stopService } from './service.mjs';
 import { hostInfo, printTable, removeDir, sleep, stats, tempDir, writeJson } from './util.mjs';
+import { projectDbOfHome } from './paths.mjs';
 
 const SLUG = 'bench';
 const HIGH_LIMIT = '100000';
@@ -193,7 +193,7 @@ async function measureMessages(handle, { count = 10_000, pageSize = 100 } = {}) 
   }
   const search = stats(searchLatencies);
   const total = await listAllMessages(handle, { slug: SLUG, channelId: channel.id, pageSize: 200 });
-  const counts = tableCounts(path.join(handle.home, 'projects', SLUG, 'iflow.db'));
+  const counts = tableCounts(projectDbOfHome(handle.home, SLUG));
 
   return {
     inserted: count + 0,
@@ -219,7 +219,7 @@ async function measureMessages(handle, { count = 10_000, pageSize = 100 } = {}) 
 /** 事件流：1 分钟内写 1000 条消息，NDJSON 不丢不重复。 */
 async function measureEvents(handle, { total = 1_000, durationMs = 60_000 } = {}) {
   const channel = await createChannel(handle, { slug: SLUG, name: '事件流', msgLimit: 10_000 });
-  const dbFile = path.join(handle.home, 'projects', SLUG, 'iflow.db');
+  const dbFile = projectDbOfHome(handle.home, SLUG);
   const db = openDb(dbFile);
   let startSeq;
   try {
@@ -431,7 +431,7 @@ export async function runBench({ evidenceFile } = {}) {
     evidence.results.events = await measureEvents(handle);
     process.stdout.write(`· 事件流：${evidence.results.events.received}/1000（60s）\n`);
 
-    const dbPath = path.join(home, 'projects', SLUG, 'iflow.db');
+    const dbPath = projectDbOfHome(home, SLUG);
     evidence.results.messages.dbBytes = fs.statSync(dbPath).size;
 
     await stopService(handle);

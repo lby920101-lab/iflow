@@ -27,6 +27,7 @@ import {
   setBudget,
 } from './seed.mjs';
 import { hostInfo, printTable, removeDir, tempDir, writeJson } from './util.mjs';
+import { projectWorkspaces } from './paths.mjs';
 
 const PROFILE = 'iflow-portable';
 const SLUG = 'demo';
@@ -54,7 +55,7 @@ async function simulateWorkerConversation(handle) {
   const sessionId = 'portable-session-1';
   await apiOk(handle, 'POST', `/v1/projects/${SLUG}/workers/${worker.id}/sessions`, {
     sessionId,
-    cwd: path.join(handle.home, 'projects', SLUG, 'files', 'workers', worker.id),
+    cwd: path.join(projectWorkspaces(path.join(handle.home, 'projects', SLUG)), worker.id),
   });
   // 2) 状态 running
   const running = (

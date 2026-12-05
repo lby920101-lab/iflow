@@ -186,7 +186,7 @@ export class AccountService {
 
   /** 写密码文件：临时文件 → 收紧权限 → rename，避免半成品被读到。 */
   private writeSecret(project: Project, accountId: string, password: string): string {
-    const dir = path.join(project.rootPath, 'files', 'accounts');
+    const dir = path.join(project.rootPath, '.iflow', 'accounts');
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `${accountId}.secret`);
     const temp = path.join(dir, `.${accountId}.${randomUUID()}.tmp`);

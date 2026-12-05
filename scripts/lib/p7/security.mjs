@@ -12,6 +12,7 @@ import { dshLayout } from '../dsh.mjs';
 import { createApiToken, createChannel, createProject, createWikiPage, createWorker, extRequest, sendMessage } from './seed.mjs';
 import { api, apiOk, startService, stopService } from './service.mjs';
 import { listFiles, repoRoot, sha256File, tempDir, hostInfo, writeJson } from './util.mjs';
+import { projectDb, projectAccounts } from './paths.mjs';
 
 const SLUG = 'demo';
 
@@ -246,7 +247,7 @@ export async function runSecurityAudit({ evidenceFile } = {}) {
 
     // ---------- 1. 凭据 ----------
     const rootPath = (await apiOk(service, 'GET', `/v1/projects/${SLUG}`)).json.rootPath;
-    const accountsDir = path.join(rootPath, 'files', 'accounts');
+    const accountsDir = projectAccounts(rootPath);
     const secretFiles = fs.readdirSync(accountsDir).filter((name) => name.endsWith('.secret'));
     const secretFile = path.join(accountsDir, secretFiles[0] ?? 'missing.secret');
     const acl = aclOf(secretFile);
@@ -284,7 +285,7 @@ export async function runSecurityAudit({ evidenceFile } = {}) {
       note: 'IFLOW_READY 是插件握手行（stdout，一次性 token），不是日志；日志里不出现 token。',
     });
 
-    const dbFile = path.join(rootPath, 'iflow.db');
+    const dbFile = projectDb(rootPath);
     const dbHas = fileContains(dbFile, password) || fileContains(`${dbFile}-wal`, password);
     const plaintextTokenInDb = fileContains(dbFile, extRead) || fileContains(`${dbFile}-wal`, extRead);
     add('cred-4', '数据库不落密码/明文 token', !dbHas && !plaintextTokenInDb, { passwordInDb: dbHas, plaintextTokenInDb });

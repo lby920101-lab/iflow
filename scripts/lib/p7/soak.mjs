@@ -22,6 +22,7 @@ import {
 } from './seed.mjs';
 import { api, apiOk, isHealthy, killService, rssMb, startService, stopService } from './service.mjs';
 import { hostInfo, percentile, printTable, removeDir, sleep, tempDir, writeJson } from './util.mjs';
+import { projectDbOfHome } from './paths.mjs';
 
 const SLUG = 'soak';
 const HIGH = { env: { IFLOW_RATE_LIMIT: '1000000' } };
@@ -198,8 +199,8 @@ export async function runSoak({
       if (tick % metricEveryTicks === 0 && tick !== lastMetricTick) {
         lastMetricTick = tick;
         try {
-          const counts = tableCounts(path.join(home, 'projects', SLUG, 'iflow.db'));
-          const db = openDb(path.join(home, 'projects', SLUG, 'iflow.db'));
+          const counts = tableCounts(projectDbOfHome(home, SLUG));
+          const db = openDb(projectDbOfHome(home, SLUG));
           let maxEventSeq = 0;
           try {
             maxEventSeq = Number(db.prepare('SELECT COALESCE(MAX(seq),0) AS seq FROM event_log').get().seq);
@@ -280,7 +281,7 @@ export async function runSoak({
     // 最终审计 + 恢复最近一次备份
     evidence.durationMs = Date.now() - startedAt;
     evidence.finalAudit = await verifyData(home, channel.id, handle);
-    const counts = tableCounts(path.join(home, 'projects', SLUG, 'iflow.db'));
+    const counts = tableCounts(projectDbOfHome(home, SLUG));
     evidence.finalCounts = counts;
     evidence.finalRssMb = rssMb(handle.pid);
     evidence.messageCount = counts.message ?? 0;
@@ -337,7 +338,7 @@ export async function runSoak({
 
 /** 数据不变式 + 少量延迟采样（沿用已运行的服务句柄，避免起第二实例）。 */
 async function verifyData(home, channelId, handle) {
-  const file = path.join(home, 'projects', SLUG, 'iflow.db');
+  const file = projectDbOfHome(home, SLUG);
   const integrity = integrityCheck(file);
   const db = openDb(file);
   let counts;

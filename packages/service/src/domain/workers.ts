@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   canTransition,
+  IFLOW_PROJECT_WORKSPACES,
   createInitialWorkerStatus,
   WorkerCreateSchema,
   WorkerPatchSchema,
@@ -69,7 +70,7 @@ export class WorkerService {
     const now = new Date().toISOString();
     if (input.accountId) this.assertAccount(store, project.id, input.accountId);
     const workspacePath = path.resolve(
-      input.workspacePath ?? path.join(project.rootPath, 'files', 'workers', id),
+      input.workspacePath ?? path.join(project.rootPath, IFLOW_PROJECT_WORKSPACES, id),
     );
     fs.mkdirSync(workspacePath, { recursive: true });
 

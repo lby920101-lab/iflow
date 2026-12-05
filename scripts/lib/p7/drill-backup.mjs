@@ -27,6 +27,7 @@ import {
 } from './seed.mjs';
 import { apiOk, startService, stopService } from './service.mjs';
 import { formatBytes, hostInfo, printTable, readJson, removeDir, tempDir, writeJson } from './util.mjs';
+import { projectDb, projectDbOfHome } from './paths.mjs';
 
 async function projectRoot(handle, slug = 'demo') {
   const project = (await apiOk(handle, 'GET', `/v1/projects/${slug}`)).json;
@@ -99,7 +100,7 @@ export async function runBackupDrill({ evidenceFile, keep = false } = {}) {
     });
 
     const root = await projectRoot(serviceA);
-    const liveDb = path.join(root, 'iflow.db');
+    const liveDb = projectDb(root);
     const liveCounts = tableCounts(liveDb);
     const liveBudget = await readBudget(serviceA, { workerId: alice.id });
     const liveMessages = await listAllMessages(serviceA, { channelId: channel.id, pageSize: 200 });
@@ -206,7 +207,7 @@ export async function runBackupDrill({ evidenceFile, keep = false } = {}) {
     );
     check('对外 token 恢复后仍可用（sha256/前缀一致）', ext.status === 200, { status: ext.status });
 
-    const restoredCounts = tableCounts(path.join(homeB, 'projects', 'demo', 'iflow.db'));
+    const restoredCounts = tableCounts(projectDbOfHome(homeB, 'demo'));
     const countDiff = Object.entries(liveCounts)
       .filter(([table]) => table !== 'event_log')
       .filter(([table, value]) => (restoredCounts[table] ?? 0) !== value)

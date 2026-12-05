@@ -11,6 +11,7 @@ import { upgradeHome, latestVersions } from './upgrade.mjs';
 import { apiOk, startService, stopService } from './service.mjs';
 import { extRequest, searchMessages, sendMessage } from './seed.mjs';
 import { hostInfo, printTable, removeDir, tempDir, writeJson } from './util.mjs';
+import { projectDb, projectDbOfHome } from './paths.mjs';
 
 const PROJECT = '/v1/projects';
 const SLUG = 'demo';
@@ -98,14 +99,14 @@ async function runScenario({ version, evidence }) {
   const backupRoot = tempDir(`iflow-p7-upgrade-v${version}-backup-`);
   const latest = await latestVersions();
   const legacy = await createLegacyHome({ home, version });
-  const shape = assertLegacyShape(path.join(legacy.rootPath, 'iflow.db'), version);
-  const beforeCounts = tableCounts(path.join(legacy.rootPath, 'iflow.db'));
+  const shape = assertLegacyShape(projectDb(legacy.rootPath), version);
+  const beforeCounts = tableCounts(projectDb(legacy.rootPath));
   const scenario = {
     version,
     home,
     latest,
     shape,
-    before: { schemaVersion: schemaVersionOf(path.join(legacy.rootPath, 'iflow.db')), tables: beforeCounts },
+    before: { schemaVersion: schemaVersionOf(projectDb(legacy.rootPath)), tables: beforeCounts },
   };
   let handle;
   try {
@@ -132,8 +133,8 @@ async function runScenario({ version, evidence }) {
       error: report.error,
     };
     scenario.after = {
-      schemaVersion: schemaVersionOf(path.join(legacy.rootPath, 'iflow.db')),
-      tables: tableCounts(path.join(legacy.rootPath, 'iflow.db')),
+      schemaVersion: schemaVersionOf(projectDb(legacy.rootPath)),
+      tables: tableCounts(projectDb(legacy.rootPath)),
     };
     const backupManifest = JSON.parse(fs.readFileSync(path.join(report.backupDir, 'backup.json'), 'utf8'));
     scenario.backup = {
@@ -170,7 +171,7 @@ async function runRollbackScenario({ evidence }) {
   const backupRoot = tempDir('iflow-p7-upgrade-rollback-backup-');
   const latest = await latestVersions();
   const legacy = await createLegacyHome({ home, version: 13 });
-  const dbFile = path.join(legacy.rootPath, 'iflow.db');
+  const dbFile = projectDb(legacy.rootPath);
   const countsBefore = tableCounts(dbFile);
   const db = openDb(dbFile);
   try {
@@ -204,7 +205,7 @@ async function runRollbackScenario({ evidence }) {
     };
     check('升级按预期失败', report.ok === false, { error: report.error });
     check('失败后自动回滚成功', report.rollback?.ok === true, report.rollback ?? {});
-    const afterDb = path.join(home, 'projects', 'demo', 'iflow.db');
+    const afterDb = projectDbOfHome(home, 'demo');
     const afterCounts = tableCounts(afterDb);
     check('回滚后 schema 仍是 v13', schemaVersionOf(afterDb) === 13, { schemaVersion: schemaVersionOf(afterDb) });
     check(
@@ -249,8 +250,8 @@ async function runRollbackScenario({ evidence }) {
       backupDir: path.join(backupRoot, 'pre-upgrade-retry'),
     });
     check('修复后重试升级成功', retry.ok === true, { error: retry.error });
-    check('重试后 schema 到 v14', schemaVersionOf(path.join(home, 'projects', 'demo', 'iflow.db')) === latest.project, {
-      schemaVersion: schemaVersionOf(path.join(home, 'projects', 'demo', 'iflow.db')),
+    check('重试后 schema 到 v14', schemaVersionOf(projectDbOfHome(home, 'demo')) === latest.project, {
+      schemaVersion: schemaVersionOf(projectDbOfHome(home, 'demo')),
     });
     handle = await startService({ home });
     const api = await verifyThroughService(handle, { version: 13 });
@@ -281,7 +282,7 @@ async function runNoopScenario() {
       ok: report.ok === true && report.needsUpgrade === false && report.backupDir === null,
       needsUpgrade: report.needsUpgrade,
       backupDir: report.backupDir,
-      schemaVersion: schemaVersionOf(path.join(legacy.rootPath, 'iflow.db')),
+      schemaVersion: schemaVersionOf(projectDb(legacy.rootPath)),
     };
   } finally {
     removeDir(home);

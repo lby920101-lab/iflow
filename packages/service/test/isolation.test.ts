@@ -68,8 +68,8 @@ describe('project isolation', () => {
     const betaRoot = path.resolve(String(beta?.rootPath));
     expect(alphaRoot).not.toBe(betaRoot);
     expect(path.relative(alphaRoot, betaRoot)).toMatch(/^\.\.[\\/]/u);
-    expect(fs.existsSync(path.join(alphaRoot, 'iflow.db'))).toBe(true);
-    expect(fs.existsSync(path.join(betaRoot, 'iflow.db'))).toBe(true);
+    expect(fs.existsSync(path.join(alphaRoot, '.iflow', 'data', 'iflow.db'))).toBe(true);
+    expect(fs.existsSync(path.join(betaRoot, '.iflow', 'data', 'iflow.db'))).toBe(true);
   });
 
   it('never leaks one project events into another stream', async () => {
@@ -118,6 +118,6 @@ describe('project isolation', () => {
     expect(created.status).toBe(201);
     const body = (await created.json()) as { rootPath: string };
     expect(path.resolve(body.rootPath)).toBe(path.resolve(customRoot));
-    expect(fs.existsSync(path.join(customRoot, 'iflow.db'))).toBe(true);
+    expect(fs.existsSync(path.join(customRoot, '.iflow', 'data', 'iflow.db'))).toBe(true);
   });
 });

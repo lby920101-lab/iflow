@@ -1,4 +1,4 @@
-﻿/**
+/**
  * P4 T4.9/T4.10/T4.11：定时、时间窗、谷时倍率契约。
  *
  * 时区一律取 `project.timezone`（默认 Asia/Shanghai）；`work_window.tz` /
@@ -30,7 +30,7 @@ export const ScheduleSchema = z
     expr: z.string().min(1).max(200),
     timezone: z.string().min(1).max(64),
     catchup: ScheduleCatchupSchema,
-    payload: z.record(z.unknown()),
+    payload: z.record(z.string(), z.unknown()),
     enabled: z.boolean(),
     nextRunAt: Iso.nullable(),
     lastRunAt: Iso.nullable(),
@@ -49,7 +49,7 @@ export const ScheduleCreateSchema = z
     /** 缺省取项目时区。 */
     timezone: z.string().min(1).max(64).optional(),
     catchup: ScheduleCatchupSchema.optional(),
-    payload: z.record(z.unknown()).optional(),
+    payload: z.record(z.string(), z.unknown()).optional(),
     enabled: z.boolean().optional(),
   })
   .strict();
@@ -60,7 +60,7 @@ export const SchedulePatchSchema = z
   .object({
     expr: z.string().trim().min(1).max(200).optional(),
     catchup: ScheduleCatchupSchema.optional(),
-    payload: z.record(z.unknown()).optional(),
+    payload: z.record(z.string(), z.unknown()).optional(),
     enabled: z.boolean().optional(),
   })
   .strict();

@@ -52,7 +52,7 @@ describe('project control plane', () => {
 
     const rootPath = String(project.rootPath);
     expect(fs.existsSync(rootPath)).toBe(true);
-    expect(fs.existsSync(path.join(rootPath, 'iflow.db'))).toBe(true);
+    expect(fs.existsSync(path.join(rootPath, '.iflow', 'data', 'iflow.db'))).toBe(true);
 
     const viaList = (await (await api(service, '/v1/projects')).json()) as { items: Array<{ slug: string }> };
     expect(viaList.items.map((item) => item.slug)).toEqual(['demo']);
@@ -151,9 +151,9 @@ describe('project control plane', () => {
     expect(alpha?.rootPath).not.toBe(beta?.rootPath);
 
     // 每个项目库各自独立：beta 只有自己的 project/created，看不到 alpha 的事件。
-    const alphaStore = openProjectStore(path.join(String(alpha?.rootPath), 'iflow.db'), String(alpha?.id));
+    const alphaStore = openProjectStore(path.join(String(alpha?.rootPath), '.iflow', 'data', 'iflow.db'), String(alpha?.id));
     alphaStore.appendEvent('project/created', { slug: 'alpha' });
-    const betaStore = openProjectStore(path.join(String(beta?.rootPath), 'iflow.db'), String(beta?.id));
+    const betaStore = openProjectStore(path.join(String(beta?.rootPath), '.iflow', 'data', 'iflow.db'), String(beta?.id));
     const betaEvents = betaStore.listEvents(0, 10);
     expect(betaEvents).toHaveLength(1);
     expect(betaEvents[0]?.type).toBe('project/created');

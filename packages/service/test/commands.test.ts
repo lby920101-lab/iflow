@@ -54,7 +54,7 @@ async function seed(service: StartedService): Promise<{ project: Project; worker
 }
 
 function enqueue(service: StartedService, project: Project, workerId: string, kind: 'interrupt' | 'pause' = 'interrupt'): DispatchCommand {
-  const store = openProjectStore(path.join(project.rootPath, 'iflow.db'), project.id);
+  const store = openProjectStore(path.join(project.rootPath, '.iflow', 'data', 'iflow.db'), project.id);
   try {
     return createDispatchCommandRepository(store.db, project.id).insert({
       id: `cmd-${Math.random().toString(36).slice(2)}`,

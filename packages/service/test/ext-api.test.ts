@@ -135,7 +135,7 @@ describe('api token model (T6.1)', () => {
     expect(listText).not.toContain(hashOf(created.token));
 
     // 库里只有 sha256；明文不落库。
-    const db = new DatabaseSync(path.join(project.rootPath, 'iflow.db'));
+    const db = new DatabaseSync(path.join(project.rootPath, '.iflow', 'data', 'iflow.db'));
     try {
       const row = db.prepare(`SELECT hash, prefix, scopes_json FROM api_token WHERE id = ?`).get(created.id) as
         | { hash: string; prefix: string; scopes_json: string }

@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { openDb } from './db.mjs';
 import { ensureDir } from './util.mjs';
 import { loadStoreModules } from './upgrade.mjs';
+import { projectDb, projectWorkspaces, projectAccounts } from './paths.mjs';
 
 /** 各版本应存在的表（用于自检：迁移计划若变化，这里会失败提醒更新夹具）。 */
 export const LEGACY_TABLES = {
@@ -49,8 +50,8 @@ export async function createLegacyHome(options) {
   const modules = await loadStoreModules();
   const projectId = randomUUID();
   const rootPath = path.join(home, 'projects', slug);
-  ensureDir(path.join(rootPath, 'files', 'accounts'));
-  ensureDir(path.join(rootPath, 'files', 'workers', 'legacy-worker'));
+  ensureDir(projectAccounts(rootPath));
+  ensureDir(path.join(projectWorkspaces(rootPath), 'legacy-worker'));
 
   const control = modules.openControlStore(home);
   control.insertProject({
@@ -65,7 +66,7 @@ export async function createLegacyHome(options) {
   });
   control.close();
 
-  const db = modules.openSqlite(path.join(rootPath, 'iflow.db'));
+  const db = modules.openSqlite(projectDb(rootPath));
   let applied;
   try {
     applied = modules.runMigrations(db, modules.PROJECT_MIGRATIONS, version);
@@ -76,9 +77,9 @@ export async function createLegacyHome(options) {
   }
 
   // 凭据文件（升级/备份要保证它不丢）。
-  const secretFile = path.join(rootPath, 'files', 'accounts', 'acct-legacy.secret');
+  const secretFile = path.join(projectAccounts(rootPath), 'acct-legacy.secret');
   fs.writeFileSync(secretFile, 'legacy-password-仅身份区分', { encoding: 'utf8', mode: 0o600 });
-  fs.writeFileSync(path.join(rootPath, 'files', 'workers', 'legacy-worker', 'notes.md'), '# legacy workspace\n', 'utf8');
+  fs.writeFileSync(path.join(projectWorkspaces(rootPath), 'legacy-worker', 'notes.md'), '# legacy workspace\n', 'utf8');
 
   return { home, slug, projectId, rootPath, version, secretFile };
 }
@@ -105,7 +106,7 @@ export function seedLegacyProject(db, { projectId, version, rootPath }) {
     attention_reason: null,
     status_version: 3,
     last_activity_at: at,
-    workspace_path: path.join(rootPath, 'files', 'workers', workerOne),
+    workspace_path: path.join(projectWorkspaces(rootPath), workerOne),
     account_id: null,
     created_at: at,
   });
@@ -126,7 +127,7 @@ export function seedLegacyProject(db, { projectId, version, rootPath }) {
     attention_reason: null,
     status_version: 1,
     last_activity_at: at,
-    workspace_path: path.join(rootPath, 'files', 'workers', workerTwo),
+    workspace_path: path.join(projectWorkspaces(rootPath), workerTwo),
     account_id: null,
     created_at: at,
   });
@@ -134,7 +135,7 @@ export function seedLegacyProject(db, { projectId, version, rootPath }) {
     session_id: 'session-legacy-1',
     worker_id: workerOne,
     project_id: projectId,
-    cwd: path.join(rootPath, 'files', 'workers', workerOne),
+    cwd: path.join(projectWorkspaces(rootPath), workerOne),
     started_at: at,
     ended_at: at,
     exit_reason: 'turn_end',
@@ -333,7 +334,7 @@ export function seedLegacyProject(db, { projectId, version, rootPath }) {
       project_id: projectId,
       name: 'ops',
       note: '旧库账户',
-      secret_ref: path.join(rootPath, 'files', 'accounts', 'acct-legacy.secret'),
+      secret_ref: path.join(projectAccounts(rootPath), 'acct-legacy.secret'),
       created_at: at,
       updated_at: at,
     });

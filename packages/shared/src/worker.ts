@@ -195,7 +195,7 @@ export const WORKER_SESSION_EXIT_REASONS = ['turn_end', 'interrupted', 'disposed
 export type WorkerSessionExitReason = (typeof WORKER_SESSION_EXIT_REASONS)[number];
 export const WorkerSessionExitReasonSchema = z.enum(WORKER_SESSION_EXIT_REASONS);
 
-const JsonObjectSchema = z.record(z.unknown());
+const JsonObjectSchema = z.record(z.string(), z.unknown());
 
 /**
  * 工人（overall.md §5）。`status/wait/attention/statusVersion` 与状态机同形；

@@ -80,7 +80,7 @@ describe('accounts (T4.6)', () => {
     expect(JSON.stringify(account)).not.toContain(password);
     expect(Object.keys(account).sort()).toEqual(['createdAt', 'hasPassword', 'id', 'name', 'note', 'updatedAt']);
 
-    const file = path.join(project.rootPath, 'files', 'accounts', `${account.id}.secret`);
+    const file = path.join(project.rootPath, '.iflow', 'accounts', `${account.id}.secret`);
     expect(fs.existsSync(file)).toBe(true);
     expect(fs.readFileSync(file, 'utf8')).toBe(password);
     if (process.platform === 'win32') {
@@ -103,7 +103,7 @@ describe('accounts (T4.6)', () => {
     const project = await setup(service);
     const account = await createAccount(service, { name: 'blank', password: '' });
     expect(account.hasPassword).toBe(true);
-    const file = path.join(project.rootPath, 'files', 'accounts', `${account.id}.secret`);
+    const file = path.join(project.rootPath, '.iflow', 'accounts', `${account.id}.secret`);
     expect(fs.statSync(file).size).toBe(0);
 
     // 建工人时绑定 + 账户 bind 接口两条路径都成立。
@@ -147,7 +147,7 @@ describe('accounts (T4.6)', () => {
     const service = await start();
     const project = await setup(service);
     const account = await createAccount(service, { name: 'bob', password: 'secret' });
-    const file = path.join(project.rootPath, 'files', 'accounts', `${account.id}.secret`);
+    const file = path.join(project.rootPath, '.iflow', 'accounts', `${account.id}.secret`);
     const worker = await createWorker(service, { accountId: account.id });
 
     const delBound = await api(service, `/v1/projects/demo/accounts/${account.id}`, { method: 'DELETE' });

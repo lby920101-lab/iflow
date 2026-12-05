@@ -34,6 +34,7 @@ import {
   vacuumInto,
 } from './db.mjs';
 import { isHealthy, pidAlive, readRuntime } from './service.mjs';
+import { projectDb, projectManifest } from './paths.mjs';
 
 const FORMAT = 'iflow-backup';
 const FORMAT_VERSION = 1;
@@ -123,7 +124,7 @@ export async function createBackup(options) {
 
     // 已注册项目：db 在 root_path，文件在 root_path/files。
     for (const project of registry) {
-      const sourceDb = path.join(project.rootPath, 'iflow.db');
+      const sourceDb = projectDb(project.rootPath);
       if (!fs.existsSync(sourceDb)) {
         unregistered.push({ slug: project.slug, reason: `注册表存在但库缺失: ${sourceDb}` });
         continue;
@@ -135,19 +136,43 @@ export async function createBackup(options) {
         name: project.name,
         rootPath: project.rootPath,
         db: `projects/${project.slug}/iflow.db`,
+        manifest: null,
         ...snapshot,
         files: { dir: null, fileCount: 0, bytes: 0, entries: [] },
       };
+      const manifestSource = projectManifest(project.rootPath);
+      if (fs.existsSync(manifestSource)) {
+        const manifestDest = path.join(outDir, 'projects', project.slug, 'project.json');
+        ensureDir(path.dirname(manifestDest));
+        fs.copyFileSync(manifestSource, manifestDest);
+        entry.manifest = `projects/${project.slug}/project.json`;
+      }
       if (includeFiles) {
-        const sourceFiles = path.join(project.rootPath, 'files');
+        // 项目文件面 = `.iflow` 下除 `data`（库单独快照）之外的全部：workspaces、accounts、清单。
+        const sourceFiles = path.join(project.rootPath, '.iflow');
         if (fs.existsSync(sourceFiles)) {
           const destFiles = path.join(outDir, 'projects', project.slug, 'files');
-          const copied = copyTree(sourceFiles, destFiles);
+          const entries = [];
+          let bytes = 0;
+          for (const dirent of fs.readdirSync(sourceFiles, { withFileTypes: true })) {
+            if (dirent.name === 'data') continue;
+            const from = path.join(sourceFiles, dirent.name);
+            const to = path.join(destFiles, dirent.name);
+            if (dirent.isDirectory()) {
+              const copied = copyTree(from, to);
+              for (const item of copied.files) entries.push({ ...item, path: `${dirent.name}/${item.path}` });
+              bytes += copied.bytes;
+            } else if (dirent.isFile()) {
+              const copied = copyFileWithHash(from, to);
+              entries.push({ path: dirent.name, bytes: copied.bytes, sha256: copied.sha256 });
+              bytes += copied.bytes;
+            }
+          }
           entry.files = {
             dir: `projects/${project.slug}/files`,
-            fileCount: copied.files.length,
-            bytes: copied.bytes,
-            entries: copied.files,
+            fileCount: entries.length,
+            bytes,
+            entries,
           };
         }
       }
@@ -161,7 +186,7 @@ export async function createBackup(options) {
         if (!dirent.isDirectory()) continue;
         const slug = dirent.name;
         if (registry.some((project) => project.slug === slug)) continue;
-        const sourceDb = path.join(projectsDir, slug, 'iflow.db');
+        const sourceDb = path.join(projectsDir, slug, '.iflow', 'data', 'iflow.db');
         if (!fs.existsSync(sourceDb)) continue;
         const destDb = path.join(outDir, 'projects', `${slug}.orphan`, 'iflow.db');
         const snapshot = snapshotOneDb(sourceDb, destDb);
@@ -258,6 +283,7 @@ export async function restoreBackup(options) {
       source: path.join(from, ...project.db.split('/')),
       targetRoot: options.keepPaths === true ? project.rootPath : path.join(home, 'projects', project.slug),
       files: project.files?.dir ? path.join(from, ...project.files.dir.split('/')) : null,
+      manifest: project.manifest ? path.join(from, ...project.manifest.split('/')) : null,
       fileCount: project.files?.fileCount ?? 0,
       tables: project.tables,
       schemaVersion: project.schemaVersion,
@@ -299,13 +325,18 @@ export async function restoreBackup(options) {
     // 2) 每个项目库 + 文件面
     for (const project of plan.projects) {
       ensureDir(project.targetRoot);
-      const targetDb = path.join(project.targetRoot, 'iflow.db');
+      const targetDb = projectDb(project.targetRoot);
       copyFileWithHash(project.source, targetDb);
       const restored = verifyRestoredDb(targetDb, { schemaVersion: project.schemaVersion, tables: project.tables });
       let filesRestored = 0;
+      if (project.manifest && fs.existsSync(project.manifest)) {
+        const targetManifest = projectManifest(project.targetRoot);
+        ensureDir(path.dirname(targetManifest));
+        fs.copyFileSync(project.manifest, targetManifest);
+      }
       if (project.files && fs.existsSync(project.files)) {
-        copyTree(project.files, path.join(project.targetRoot, 'files'));
-        filesRestored = listFiles(path.join(project.targetRoot, 'files')).length;
+        copyTree(project.files, path.join(project.targetRoot, '.iflow'));
+        filesRestored = listFiles(path.join(project.targetRoot, '.iflow')).length;
       }
       report.projects.push({
         slug: project.slug,
