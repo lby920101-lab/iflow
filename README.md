@@ -33,8 +33,8 @@ dist-portable/  打包产物（gitignore）；`node scripts/pack.mjs` 生成
 ```powershell
 cd "D:\your path\iflow-0.1.0"
 powershell -ExecutionPolicy Bypass -File .\install.ps1          # 注册 profile + junction + patch
-node .\scripts\dsh.mjs --profile iflow-dev --port 6110 --no-open # 或直接启动 DSH
-# GUI 输入 /iflow → 打开工作台 → 建项目/工人/频道
+node .\scripts\dsh.mjs --profile iflow-dev --port 6110        # 启动 iflow-dev（Web UI，自动开浏览器）
+# Web UI 输入 /iflow → 打开工作台 → 建项目/工人/频道
 ```
 
 详见 [5 分钟上手](docs/quickstart-5min.md)。卸载：`.\uninstall.ps1`（默认保留数据，`-Purge -Yes` 才删）。

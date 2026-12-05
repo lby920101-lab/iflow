@@ -59,10 +59,11 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Profile iflow -IflowHome
 ### B 机：启动并验收
 
 ```powershell
-& "$env:DSH_INSTALL_DIR\DeepSeek Harness.exe" --profile iflow
+# iflow 自定义 profile 用 CLI 启动（DSH 桌面程序固定跑 desktop，不解析 --profile）
+node .\scripts\dsh.mjs --profile iflow --port 6110
 ```
 
-在 GUI 执行 `/iflow` 打开工作台，逐项检查：
+在 Web UI 执行 `/iflow` 打开工作台，逐项检查：
 
 - [ ] 项目列表数量与 A 机一致；
 - [ ] 随便进一个频道，消息条数/最近消息与 A 机一致，检索能命中历史；

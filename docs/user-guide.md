@@ -15,7 +15,7 @@
 
 ## 2. 打开工作台
 
-在 DSH GUI 输入 `/iflow`，插件会拉起服务并给出带一次性 token 的地址（`http://127.0.0.1:<port>/ui?token=...`）。打开后 token 换成 HttpOnly Cookie 并从 URL 去掉。
+在 DSH Web UI 输入 `/iflow`，插件会拉起服务并给出带一次性 token 的地址（`http://127.0.0.1:<port>/ui?token=...`）。打开后 token 换成 HttpOnly Cookie 并从 URL 去掉。
 
 - 只有回环监听；不要把端口暴露到公网。
 - 页面：项目、项目详情（工人/会话/交接/看板/百科入口）、频道、频道详情、工人管理、调度队列、日志与状态、看板、百科。

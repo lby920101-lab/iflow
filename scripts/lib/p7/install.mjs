@@ -314,9 +314,9 @@ function isForbiddenTarget(target) {
 /** 安装后打印的启动步骤（文档与 CLI 共用）。 */
 export function launchSteps({ profile, iflowHome }) {
   return [
-    `1) 启动 DSH（本机）： "%DSH_INSTALL_DIR%\\DeepSeek Harness.exe" --profile ${profile}`,
-    '   或：node scripts\\dsh.mjs --profile ' + profile + ' --port 6110',
-    `2) GUI 里输入 /iflow：插件会拉起服务并给出工作台地址（127.0.0.1 随机端口 + 一次性 token）`,
+    `1) 启动 DSH（profile=${profile}，Web UI）：node scripts\\dsh.mjs --profile ${profile} --port 6110`,
+    '   注意：DeepSeek Harness.exe 固定启动 desktop profile，不解析 --profile；自定义 profile 必须用上面的 CLI 启动。',
+    `2) 在 Web UI 输入 /iflow：插件会拉起服务并给出工作台地址（127.0.0.1 随机端口 + 一次性 token）`,
     `3) 数据目录：${iflowHome ?? '环境变量 IFLOW_HOME，未设置则 %USERPROFILE%\\.iflow'}`,
     '4) 工作台里建项目 → 建工人 → 建频道，即可让工人开始对话',
   ];

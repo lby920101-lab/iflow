@@ -38,15 +38,20 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 ## 3. 启动 DSH 并打开工作台（约 1 分钟）
 
-```powershell
-# 方式 A：直接启动 DSH 桌面程序
-& "$env:DSH_INSTALL_DIR\DeepSeek Harness.exe" --profile iflow-dev
+> DSH 桌面程序固定启动 `desktop` profile，且不解析 `--profile`；`DeepSeek Harness.exe --profile ...`
+> 的参数会被忽略。要跑 `iflow-dev` 请用下面的 CLI——它启动 DSH 的 Web UI（浏览器打开），不是桌面窗口。
 
-# 方式 B：用便携包自带脚本（等价，适合排障）
+```powershell
+# 启动 iflow-dev（Web UI；会打印带 token 的地址并自动打开默认浏览器）
+node .\scripts\dsh.mjs --profile iflow-dev --port 6110
+
+# 不想自动开浏览器：加 --no-open，再手动打开它打印的地址
 node .\scripts\dsh.mjs --profile iflow-dev --port 6110 --no-open
 ```
 
-在 GUI 输入框执行 `/iflow`：插件会拉起服务并打印**带一次性 token 的工作台地址**（`http://127.0.0.1:<随机端口>/ui?token=...`）。浏览器打开即是工作台；token 会换成 HttpOnly Cookie 并从 URL 去掉。
+在 Web UI 输入框执行 `/iflow`：插件会拉起服务并打印**带一次性 token 的工作台地址**（`http://127.0.0.1:<随机端口>/ui?token=...`）。浏览器打开即是工作台；token 会换成 HttpOnly Cookie 并从 URL 去掉。
+
+DSH 桌面窗口仍可用于 `desktop` profile，但那里没有 iflow；iflow 只存在于你安装的 profile（默认 `iflow-dev`）。
 
 ## 4. 建项目 → 建工人 → 建频道 → 对话（约 2 分钟）
 **一条命令版**（服务已在跑时最省事）：
