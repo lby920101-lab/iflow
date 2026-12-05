@@ -24,7 +24,7 @@
 | [P2](p2-workers.md) | AI 工人与调度 | 17 | P1 | — | `done` |
 | [P3](p3-channels.md) | 频道与消息 | 15 | P2 | — | `done` |
 | [P4](p4-budget.md) | 预算、定时与工人管理 | 11 | P2 | P5 | `done` |
-| [P5](p5-board-wiki.md) | 看板与百科 | 10 | P1 | P4 | `pending` |
+| [P5](p5-board-wiki.md) | 看板与百科 | 10 | P1 | P4 | `done` |
 | [P6](p6-api-mcp.md) | 对外 API 与 MCP | 9 | P3 | — | `pending` |
 | [P7](p7-hardening.md) | 加固与便携交付 | 8 | P4/P5/P6 | — | `pending` |
 | — | 合计 | **85 人日**（单人约 17 周） | | | |
@@ -34,6 +34,7 @@
 > 2026-12-05：P0、P1、P2 **done**；下一步 P3（频道与消息）。P2 偏差见其完成记录（工具 schema 级可见性、租约心跳、验收 5/8 为单测覆盖）。
 > 2026-12-05（二）：调度设计并入——P2 建调度闭环（+3 人日）、P4 加时间窗/定时/谷时（+5 人日），见 overall §3.7 与 D11–D13。
 > 2026-12-05（三）：P4 **done**——账本（sessionId+seq 幂等、微-分取整）、预算硬中止经指令通道、账户+脱敏、定时/窗口/谷时、后台工人管理与调度可视化；证据见 `docs/adr/ADR-3-P4预算定时与工人管理.md`、`docs/adr/evidence-t4.8.json`、`docs/adr/evidence-billing.json`。
+> 2026-12-05（四）：P5 **done**——看板（稀疏 order、卡片 rev CAS、依赖环检测、活动流水、归档只读）、百科（版本只增不改、回滚生成新 rev、FTS5 trigram + 2 字 LIKE、1k 页 P95 < 300ms）、8 个下划线工具、SPA 拆壳后新增看板/百科两页；证据见 `docs/adr/ADR-4-P5看板与百科.md` 与 `packages/{service,plugin,shared}/test/*`（P5 专项 8 个测试文件）。
 
 ## 状态约定
 
