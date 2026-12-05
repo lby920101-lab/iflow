@@ -15,6 +15,8 @@ export interface ProjectsRouterOptions {
   pollMs?: number;
   /** 心跳间隔（默认 15s）。 */
   heartbeatMs?: number;
+  /** 服务关闭信号：触发时结束挂起的 NDJSON 流，避免 close() 被长连接拖死。 */
+  signal?: AbortSignal;
 }
 
 function writeLine(res: ServerResponse, line: unknown): void {
@@ -68,6 +70,11 @@ export function createProjectsRouter(projects: ProjectService, options: Projects
     const project = projects.get(params.slug ?? '');
     const once = url.searchParams.get('once') === '1';
     const store = projects.projectStore(project);
+    const signal = options.signal;
+    if (signal?.aborted) {
+      sendError(res, 503, ERROR_CODES.SHUTTING_DOWN, '服务正在退出');
+      return;
+    }
 
     res.writeHead(200, {
       'content-type': 'application/x-ndjson; charset=utf-8',
@@ -101,10 +108,15 @@ export function createProjectsRouter(projects: ProjectService, options: Projects
 
     const poll = setInterval(() => drain(), pollMs);
     const heartbeat = setInterval(() => writeLine(res, { heartbeat: true, at: new Date().toISOString() }), heartbeatMs);
+    const onClosing = (): void => {
+      if (!res.writableEnded) res.end();
+    };
+    signal?.addEventListener('abort', onClosing, { once: true });
     await new Promise<void>((resolve) => {
       res.once('close', () => resolve());
       void req;
     });
+    signal?.removeEventListener('abort', onClosing);
     clearInterval(poll);
     clearInterval(heartbeat);
   });

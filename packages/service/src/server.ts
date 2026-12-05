@@ -20,10 +20,12 @@ import {
 import { loadConfig } from './config.js';
 import { DomainError } from './domain/errors.js';
 import { ProjectService } from './domain/projects.js';
+import { TickHost, DEFAULT_DISPATCH_TICK_MS } from './dispatch/tick-host.js';
 import { createProjectsRouter } from './http/projects-router.js';
-import { createRateLimiter } from './http/rate-limit.js';
+import { createRateLimiter, DEFAULT_DISPATCH_RATE_LIMIT, isDispatchPath, type RateLimiterOptions } from './http/rate-limit.js';
 import { redactUrl } from './http/redact.js';
 import { BodyError, sendError, sendJson } from './http/respond.js';
+import { createServiceLifecycle } from './lifecycle.js';
 import { createLogger, type Logger } from './logger.js';
 import { isProcessAlive, makeRuntimeFile, readRuntimeFile, removeRuntimeFile, writeRuntimeFile } from './runtime.js';
 import { openControlStore, type ControlStore } from './store/control.js';
@@ -49,6 +51,10 @@ export interface StartOptions {
   writeReady?: (line: string) => void;
   /** 事件流节奏（测试可调小）。 */
   events?: { pollMs?: number; heartbeatMs?: number };
+  /** 限流配额（测试可调小）；`/dispatch/*` 与全局分开记账。 */
+  rateLimit?: { global?: RateLimiterOptions; dispatch?: RateLimiterOptions };
+  /** 调度 tick 宿主；T2.3 接入调度器前默认空任务（测试可注入以验证关闭顺序）。 */
+  tick?: { intervalMs?: number; run?: () => void | Promise<void> };
 }
 
 export interface StartedService {
@@ -159,18 +165,31 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
     throw error;
   }
   const projects = new ProjectService({ home, control, logger });
-  const router = createProjectsRouter(projects, options.events ?? {});
-  const limiter = createRateLimiter();
+  const lifecycle = createServiceLifecycle();
+  const router = createProjectsRouter(projects, { ...(options.events ?? {}), signal: lifecycle.signal });
+  const limiter = createRateLimiter(options.rateLimit?.global);
+  const dispatchLimiter = createRateLimiter({
+    limit: DEFAULT_DISPATCH_RATE_LIMIT,
+    ...options.rateLimit?.dispatch,
+  });
+  const ticker = new TickHost({
+    intervalMs: options.tick?.intervalMs ?? DEFAULT_DISPATCH_TICK_MS,
+    run: options.tick?.run ?? (() => undefined),
+    logger,
+  });
   const token = options.token ?? config.token ?? crypto.randomBytes(32).toString('hex');
 
   const runtime = makeRuntimeFile({ port: 0, token, version, home, schemaVersion: control.schemaVersion });
-  let closed = false;
   let closing: Promise<void> | undefined;
 
   const close = async (): Promise<void> => {
     if (closing) return closing;
     closing = (async () => {
-      closed = true;
+      // 1) 停 tick：清定时器并等在途 tick 结束，之后才允许碰库。
+      await ticker.stop();
+      // 2) 标记 closing：新请求 503；在途 claim/事件流收到 abort 后收尾。
+      lifecycle.beginClosing();
+      // 3) 等 HTTP 连接结束，再关库（顺序反了 tick/请求会碰已关闭连接）。
       await new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeAllConnections();
       projects.close();
@@ -184,7 +203,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
 
   const handle = async ({ req, res, url }: RequestContext): Promise<void> => {
     const path = url.pathname;
-    if (closed) {
+    if (lifecycle.closing) {
       sendError(res, 503, ERROR_CODES.SHUTTING_DOWN, '服务正在退出');
       return;
     }
@@ -271,8 +290,15 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
         sendError(res, 401, ERROR_CODES.UNAUTHORIZED, '缺少或错误的本地 token');
         return;
       }
-      if (!limiter.hit()) {
-        sendError(res, 429, ERROR_CODES.RATE_LIMITED, '请求过于频繁（P1 占位限流）');
+      // `/dispatch/*` 独立配额：长轮询不挤占全局桶（overall.md §3.3）。
+      const dispatch = isDispatchPath(path);
+      if (!(dispatch ? dispatchLimiter : limiter).hit()) {
+        sendError(
+          res,
+          429,
+          ERROR_CODES.RATE_LIMITED,
+          dispatch ? '调度请求过于频繁（/dispatch 独立配额）' : '请求过于频繁（P1 占位限流）',
+        );
         return;
       }
       const match = router.match(req.method ?? 'GET', path);
@@ -356,6 +382,9 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
     schemaVersion: control.schemaVersion,
     home,
   });
+
+  // 监听成功后再起 tick：启动失败不留下空转定时器（close() 顺序见上）。
+  ticker.start();
 
   return {
     port: runtime.port,

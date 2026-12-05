@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { withTransaction } from './transaction.js';
 
 /** 一条按版本顺序执行的迁移；失败即回滚（overall.md §3.6）。 */
 export interface Migration {
@@ -57,16 +58,15 @@ export function runMigrations(db: DatabaseSync, migrations: readonly Migration[]
   for (const migration of migrations) {
     if (migration.version <= current) continue;
     if (migration.version > goal) break;
-    db.exec('BEGIN');
     try {
-      for (const statement of migration.statements) db.exec(statement);
-      db.prepare(
-        `INSERT INTO _meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      ).run(META_KEY, String(migration.version));
-      db.exec('COMMIT');
+      withTransaction(db, () => {
+        for (const statement of migration.statements) db.exec(statement);
+        db.prepare(
+          `INSERT INTO _meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        ).run(META_KEY, String(migration.version));
+      });
       current = migration.version;
     } catch (error) {
-      db.exec('ROLLBACK');
       throw new MigrationError(migration.version, error);
     }
   }

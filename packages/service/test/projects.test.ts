@@ -46,6 +46,7 @@ describe('project control plane', () => {
     const project = (await response.json()) as Record<string, unknown>;
     expect(project.slug).toBe('demo');
     expect(project.maxConcurrentWorkers).toBe(4);
+    expect(project.timezone).toBe('Asia/Shanghai');
     expect(project.archivedAt).toBeNull();
     expect(response.headers.get('location')).toBe('/v1/projects/demo');
 
@@ -93,12 +94,19 @@ describe('project control plane', () => {
 
     const patched = await api(service, '/v1/projects/demo', {
       method: 'PATCH',
-      body: JSON.stringify({ name: 'Renamed', maxConcurrentWorkers: 8 }),
+      body: JSON.stringify({ name: 'Renamed', maxConcurrentWorkers: 8, timezone: 'Europe/Berlin' }),
     });
     expect(patched.status).toBe(200);
-    const patchedBody = (await patched.json()) as { name: string; maxConcurrentWorkers: number };
+    const patchedBody = (await patched.json()) as { name: string; maxConcurrentWorkers: number; timezone: string };
     expect(patchedBody.name).toBe('Renamed');
     expect(patchedBody.maxConcurrentWorkers).toBe(8);
+    expect(patchedBody.timezone).toBe('Europe/Berlin');
+
+    const invalidZone = await api(service, '/v1/projects/demo', {
+      method: 'PATCH',
+      body: JSON.stringify({ timezone: 'Mars/Olympus' }),
+    });
+    expect(invalidZone.status).toBe(400);
 
     const archived = await api(service, '/v1/projects/demo', { method: 'DELETE' });
     expect(archived.status).toBe(200);

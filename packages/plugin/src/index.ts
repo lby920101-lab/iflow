@@ -13,8 +13,8 @@ import { ServiceSupervisor, type ServiceStatus } from './service/supervisor.js';
 /** cordis 插件名（出现在加载日志与 fiber 名称里）。 */
 export const name = 'iflow';
 
-/** 依赖的宿主服务：命令面（GUI 入口）。 */
-export const inject = ['commands'] as const;
+/** 依赖的宿主服务：命令面（GUI 入口）+ agents 会话面（P2 工人在宿主进程内跑）。 */
+export const inject = ['commands', 'agents'] as const;
 
 export interface ServiceConfig {
   /** 是否管理服务进程；默认 true。 */

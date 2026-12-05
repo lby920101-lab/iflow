@@ -10,9 +10,19 @@ export interface RateLimiterOptions {
   now?: () => number;
 }
 
+/** 全局限额默认值（P1 基线）。 */
+export const DEFAULT_RATE_LIMIT = 1200;
+export const DEFAULT_RATE_WINDOW_MS = 60_000;
+
+/**
+ * `/dispatch/*` 独立配额：长轮询 claim 单独记账，不吃全局 1200/min
+ * （overall.md §3.3；否则每秒轮询会把 UI 挤成 429）。
+ */
+export const DEFAULT_DISPATCH_RATE_LIMIT = 600;
+
 export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter {
-  const limit = options.limit ?? 1200;
-  const windowMs = options.windowMs ?? 60_000;
+  const limit = options.limit ?? DEFAULT_RATE_LIMIT;
+  const windowMs = options.windowMs ?? DEFAULT_RATE_WINDOW_MS;
   const now = options.now ?? (() => Date.now());
   let windowStart = 0;
   let count = 0;
@@ -28,3 +38,12 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
     },
   };
 }
+
+/**
+ * 是否走独立配额。只匹配项目下的 `/dispatch/*`（claim/settle/queue），
+ * `/v1/projects/{slug}/work` 等普通端点仍走全局桶。
+ */
+export function isDispatchPath(pathname: string): boolean {
+  return /^\/v1\/projects\/[^/]+\/dispatch(?:\/|$)/u.test(pathname);
+}
+

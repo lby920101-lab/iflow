@@ -29,6 +29,82 @@ export interface ContentBlock {
   text: string;
 }
 
+/**
+ * 投递给 agent 的用户消息（结构性最小面）。
+ *
+ * 真实消息由 `createUserMessage` 生成：必须带 `id`（inbox 用它去重），
+ * `content` 是块数组，`source` 由插件自定（如 `{ kind: 'iflow' }`）。
+ * 这里不 import `@deepseek-ai/*`，P2.2 用字面量构造（ADR-1 V3/§4.4）。
+ */
+export interface HostUserMessage {
+  id: string;
+  role?: 'user';
+  content: ContentBlock[] | string;
+  source?: { kind: string } & Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/** interrupt 的 cause 闭集（ADR-1 §2 V3.4：`cancel({kind:'user'},{keepInbox:true})`）。 */
+export interface HostCancelCause {
+  kind: 'user' | 'parent' | 'disposed' | 'hook';
+  [key: string]: unknown;
+}
+
+/** agent 作用域上下文：P2.2 主要用 `on('session/event')` 订阅 usage/状态。 */
+export interface HostAgentContext {
+  on(event: string, listener: (...args: unknown[]) => void): () => void;
+  get?(name: string): unknown;
+}
+
+/** 宿主 agent 实例（`ctx.agents.create/resume` 返回的 `handle.agent`）。 */
+export interface HostAgent {
+  /** agent id 恒等于 session id（ADR-1 §2 V3.1）。 */
+  readonly id: string;
+  /** DSH 内部状态，已知值含 `idle` / `running`；P2.2 只用它判断是否在跑。 */
+  readonly status: string;
+  readonly ctx?: HostAgentContext;
+  readonly session?: { readonly id?: string };
+  followup(message: HostUserMessage): void;
+  steer(message: HostUserMessage): void;
+  inject(message: HostUserMessage): void;
+  cancel(cause: HostCancelCause, options?: { keepInbox?: boolean }): void;
+  whenIdle(): Promise<void>;
+  dispose(): Promise<void>;
+}
+
+/** `create` / `resume` 返回的句柄：`dispose()` 停 loop、注销并结束 scope。 */
+export interface HostAgentHandle {
+  agent: HostAgent;
+  dispose(): Promise<void>;
+}
+
+/** `ctx.agents.create` 的选项（只列 iflow 会用到的字段）。 */
+export interface HostAgentCreateOptions {
+  /** 同时是 agent id；省略时由宿主生成 `session-<n>`。 */
+  sessionId?: string;
+  /** 落 SessionHeader；`cwd` 必须是绝对路径。 */
+  meta?: { cwd?: string; agentPreset?: string } & Record<string, unknown>;
+  agentOptions?: { provider?: string; model?: string; reasoningEffort?: string; maxTokens?: number };
+  setup?: (agentCtx: HostAgentContext, agent: HostAgent) => void | Promise<void>;
+  signal?: AbortSignal;
+}
+
+/** `ctx.agents.resume` 的选项：冷恢复用 `resumeSessionId`，不接受 meta/seed。 */
+export interface HostAgentResumeOptions {
+  resumeSessionId: string;
+  agentOptions?: { provider?: string; model?: string; reasoningEffort?: string; maxTokens?: number };
+  setup?: (agentCtx: HostAgentContext, agent: HostAgent) => void | Promise<void>;
+  signal?: AbortSignal;
+}
+
+/** iflow 依赖的 `ctx.agents` 面（ADR-1 §5 只依赖稳定子集）。 */
+export interface HostAgentsService {
+  create(options?: HostAgentCreateOptions): Promise<HostAgentHandle>;
+  resume(options: HostAgentResumeOptions): Promise<HostAgentHandle>;
+  get?(id: string): HostAgent | undefined;
+}
+
+
 /** `ctx.tools.register` 接受的结构（dsh-tools `register()` 的校验面）。 */
 export interface HostToolDefinition {
   name: string;
@@ -63,5 +139,6 @@ export interface HostContext {
   logger: HostLoggerService;
   commands: { register(definition: HostCommandDefinition): unknown };
   tools: { register(definition: HostToolDefinition): unknown };
+  agents: HostAgentsService;
   effect(callback: () => void | (() => void), label?: string): unknown;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { apply, inject, name, statusText } from '../src/index.js';
-import type { HostCommandDefinition, HostContext, HostLogger } from '../src/host.js';
+import type { HostAgentsService, HostCommandDefinition, HostContext, HostLogger } from '../src/host.js';
 import type { ServiceStatus } from '../src/service/supervisor.js';
 
 interface FakeHost {
@@ -21,6 +21,14 @@ function fakeHost(): FakeHost {
     error: () => undefined,
   };
   const loggerService = Object.assign((_name?: string) => logger, logger) as unknown as HostContext['logger'];
+  const agents: HostAgentsService = {
+    create: async () => {
+      throw new Error('fake host: agents.create is not used by the P1 entry tests');
+    },
+    resume: async () => {
+      throw new Error('fake host: agents.resume is not used by the P1 entry tests');
+    },
+  };
   const ctx: HostContext = {
     logger: loggerService,
     commands: {
@@ -30,6 +38,7 @@ function fakeHost(): FakeHost {
       },
     },
     tools: { register: () => () => undefined },
+    agents,
     effect: (callback) => {
       const dispose = callback();
       if (typeof dispose === 'function') disposers.push(dispose);
@@ -52,7 +61,7 @@ function applyQuiet(host: FakeHost, config: Record<string, unknown> = {}): void 
 describe('iflow plugin entry (P1)', () => {
   it('declares its cordis identity and injected services', () => {
     expect(name).toBe('iflow');
-    expect([...inject]).toEqual(['commands']);
+    expect([...inject]).toEqual(['commands', 'agents']);
   });
 
   it('registers exactly one GUI entry command', () => {

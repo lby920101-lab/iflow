@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   DEFAULT_MAX_CONCURRENT_WORKERS,
+  DEFAULT_PROJECT_TIMEZONE,
   ProjectCreateSchema,
   ProjectPatchSchema,
   type Project,
@@ -50,6 +51,7 @@ export class ProjectService {
       name: input.name,
       rootPath,
       maxConcurrentWorkers: input.maxConcurrentWorkers ?? DEFAULT_MAX_CONCURRENT_WORKERS,
+      timezone: input.timezone ?? DEFAULT_PROJECT_TIMEZONE,
       createdAt: new Date().toISOString(),
       archivedAt: null,
     };
@@ -77,9 +79,10 @@ export class ProjectService {
   update(slug: string, raw: unknown): Project {
     const current = this.get(slug);
     const patch: ProjectPatchInput = parse(ProjectPatchSchema, raw);
-    const update: { name?: string; maxConcurrentWorkers?: number; archivedAt?: string | null } = {};
+    const update: { name?: string; maxConcurrentWorkers?: number; timezone?: string; archivedAt?: string | null } = {};
     if (patch.name !== undefined) update.name = patch.name;
     if (patch.maxConcurrentWorkers !== undefined) update.maxConcurrentWorkers = patch.maxConcurrentWorkers;
+    if (patch.timezone !== undefined) update.timezone = patch.timezone;
     if (patch.archived !== undefined) {
       update.archivedAt = patch.archived ? (current.archivedAt ?? new Date().toISOString()) : null;
     }
