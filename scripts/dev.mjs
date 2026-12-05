@@ -1,19 +1,19 @@
 /**
- * dev.mjs —— P0 开发装配：构建 → 链接进 iflow-dev profile → 打印重启步骤。
+ * dev.mjs —— 开发装配：构建 → 链接进 iflow-dev profile → 打印重启步骤。
  *
  * 用法:
  *   node scripts/dev.mjs [--profile iflow-dev] [--home <DSH_HOME>] [--no-build] [--no-link]
  *
  * 设计值：
- * - 只动 `$DSH_HOME/profiles/<profile>`，绝不碰 desktop（V1.4 收尾会复核哈希）。
- * - 链接用 junction（Windows 不需要管理员），插件按包名 `@iflow/plugin` 被 patch 引用。
- * - 每次运行都重新计算 desktop 四个文件的哈希，便于「开工前/收工后」对照。
+ * - 只动 `$DSH_HOME/profiles/<profile>`，绝不碰 desktop（每次运行复核四文件哈希）。
+ * - 链接与 patch 逻辑复用 `scripts/lib/p7/profile.mjs`（与安装脚本同一套，避免两套行为）。
+ * - profile 不存在时用 desktop 四文件作模板创建（P7：干净设备也能一条命令跑起来）。
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import { repoRoot } from './lib/repo.mjs';
-import { dshCliCommand, dshHome, hashDesktopProfile, profileDir } from './lib/dsh.mjs';
-import { run, runCapture, localBin } from './lib/repo.mjs';
+import { dshHome, hashDesktopProfile } from './lib/dsh.mjs';
+import { buildAll } from './build.mjs';
+import { dumpConfigCheck, ensurePatchEntry, ensureProfile, linkPlugin } from './lib/p7/profile.mjs';
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
@@ -24,98 +24,54 @@ const profile = option('--profile', 'iflow-dev');
 const home = path.resolve(option('--home', dshHome()));
 const build = !args.includes('--no-build');
 const link = !args.includes('--no-link');
-
 const pluginDir = path.join(repoRoot, 'packages', 'plugin');
-const profilePath = profileDir(profile, home);
-const patchFile = path.join(profilePath, 'cordis.patch.yml');
 const failures = [];
 
 function log(message) {
   process.stdout.write(`${message}\n`);
 }
 
-function ensureProfile() {
-  if (!fs.existsSync(path.join(profilePath, 'package.json'))) {
-    throw new Error(`profile 不存在或未初始化: ${profilePath}（先创建 dsh profile，或把 --profile 指向已有开发 profile）`);
-  }
-}
-
-function linkPlugin() {
-  const modulesDir = path.join(profilePath, 'node_modules', '@iflow');
-  const linkPath = path.join(modulesDir, 'plugin');
-  fs.mkdirSync(modulesDir, { recursive: true });
-  let existing = undefined;
-  try {
-    existing = fs.lstatSync(linkPath);
-  } catch {
-    existing = undefined;
-  }
-  if (existing?.isSymbolicLink() || existing?.isDirectory()) {
-    if (existing.isSymbolicLink()) fs.unlinkSync(linkPath);
-    else {
-      log(`⚠ 跳过链接：${linkPath} 是真实目录（不是 junction），请人工确认后删除`);
-      failures.push('link');
-      return;
-    }
-  }
-  fs.symlinkSync(pluginDir, linkPath, 'junction');
-  log(`✓ 链接 @iflow/plugin -> ${pluginDir}`);
-}
-
-const PATCH_BLOCK = `
-# iflow（P0 起）：本地插件入口。由 scripts/dev.mjs 生成，重复运行不会重复追加。
-- insert:
-    - id: iflow
-      name: "@iflow/plugin"
-      config:
-        logEntryTrigger: true
-        printStartupBanner: true
-`;
-
-function ensurePatchEntry() {
-  const current = fs.existsSync(patchFile) ? fs.readFileSync(patchFile, 'utf8') : '';
-  if (/^\s*-\s+id:\s*iflow\s*$/mu.test(current)) {
-    log('✓ cordis.patch.yml 已有 iflow 行');
-    return;
-  }
-  const next = `${current.replace(/\s*$/u, '')}\n${PATCH_BLOCK}`;
-  fs.writeFileSync(patchFile, next);
-  log(`✓ 已追加 iflow 行到 ${patchFile}`);
-}
-
-async function dumpConfigCheck() {
-  const command = dshCliCommand(['--profile', profile, '--dump-config'], { home, cwd: repoRoot });
-  const result = await runCapture(command.command, command.args, { env: command.env, cwd: command.cwd });
-  if (result.code !== 0) {
-    log(`✗ --dump-config 失败（退出码 ${result.code}）\n${result.stderr.trim()}`);
-    failures.push('dump-config');
-    return;
-  }
-  if (!result.stdout.includes('@iflow/plugin')) {
-    log('✗ --dump-config 输出里没有 @iflow/plugin');
-    failures.push('dump-config');
-    return;
-  }
-  log('✓ --dump-config 已包含 @iflow/plugin');
-}
-
 async function main() {
   const before = hashDesktopProfile(home);
-  log(`\niflow P0 · 开发装配`);
+  log(`\niflow · 开发装配`);
   log(`  DSH_HOME : ${home}`);
   log(`  profile  : ${profile}`);
   log(`  仓库     : ${repoRoot}\n`);
 
-  ensureProfile();
+  const ensured = ensureProfile({ profile, home });
+  if (ensured.created) log(`✓ 已用 desktop 模板创建 profile: ${ensured.profilePath}`);
+
   if (build) {
-    log('▶ tsc -b');
-    await run(process.execPath, [localBin('tsc'), '-b', '--pretty', 'false']);
-    log('✓ 构建完成');
+    log('▶ tsc -b + shared bundle');
+    await buildAll();
   }
-  if (link) linkPlugin();
-  else log('· 跳过链接（--no-link）');
-  ensurePatchEntry();
-  await dumpConfigCheck();
+
+  if (link) {
+    const linked = linkPlugin({ profile, home, pluginDir });
+    if (linked.status === 'skipped-directory') {
+      log(`⚠ ${linked.warning}`);
+      failures.push('link');
+    } else {
+      log(`✓ ${linked.status === 'unchanged' ? '链接已存在' : '已链接'} @iflow/plugin -> ${linked.target}`);
+    }
+  } else {
+    log('· 跳过链接（--no-link）');
+  }
+
+  const patch = ensurePatchEntry({ profile, home });
+  log(
+    patch.status === 'unchanged'
+      ? '✓ cordis.patch.yml 已有 iflow 行（幂等）'
+      : `✓ cordis.patch.yml ${patch.status === 'added' ? '已追加' : '已更新'} iflow 行`,
+  );
+
+  const dump = await dumpConfigCheck({ profile, home, cwd: repoRoot });
+  if (!dump.ok) {
+    log(`✗ --dump-config 未包含 @iflow/plugin（退出码 ${dump.code}）\n${dump.stderr.trim()}`);
+    failures.push('dump-config');
+  } else {
+    log('✓ --dump-config 已包含 @iflow/plugin');
+  }
 
   const after = hashDesktopProfile(home);
   const desktopChanged = Object.keys(before).filter((key) => before[key] !== after[key]);

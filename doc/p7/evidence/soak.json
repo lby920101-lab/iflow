@@ -1,0 +1,642 @@
+{
+  "format": "iflow-p7-soak",
+  "formatVersion": 1,
+  "host": {
+    "platform": "win32",
+    "release": "10.0.26200",
+    "arch": "x64",
+    "node": "v24.18.1",
+    "cpus": 12,
+    "totalMemBytes": 16915238912,
+    "hostname": "DESKTOP-AILLPIF",
+    "at": "2026-12-05T09:01:54.323Z"
+  },
+  "startedAt": "2026-12-05T09:01:54.324Z",
+  "plannedMinutes": 60,
+  "ticks": 3599,
+  "metrics": [
+    {
+      "at": "2026-12-05T09:01:55.153Z",
+      "minute": 0,
+      "rssMb": 74.63671875,
+      "messages": 1,
+      "events": 17,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:02:55.198Z",
+      "minute": 1,
+      "rssMb": 71.8984375,
+      "messages": 61,
+      "events": 307,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:03:55.172Z",
+      "minute": 2,
+      "rssMb": 73.2890625,
+      "messages": 121,
+      "events": 597,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:04:55.170Z",
+      "minute": 3,
+      "rssMb": 74.09375,
+      "messages": 181,
+      "events": 849,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:05:55.187Z",
+      "minute": 4,
+      "rssMb": 75.609375,
+      "messages": 241,
+      "events": 1094,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:06:55.170Z",
+      "minute": 5,
+      "rssMb": 76.46875,
+      "messages": 301,
+      "events": 1386,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:07:55.169Z",
+      "minute": 6,
+      "rssMb": 52.38671875,
+      "messages": 361,
+      "events": 1636,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:08:55.169Z",
+      "minute": 7,
+      "rssMb": 35.9140625,
+      "messages": 421,
+      "events": 1883,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:09:55.177Z",
+      "minute": 8,
+      "rssMb": 33.6953125,
+      "messages": 481,
+      "events": 2129,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:10:55.229Z",
+      "minute": 9,
+      "rssMb": 35.94140625,
+      "messages": 541,
+      "events": 2458,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:11:55.153Z",
+      "minute": 10,
+      "rssMb": 36.3984375,
+      "messages": 601,
+      "events": 2747,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:12:55.353Z",
+      "minute": 11,
+      "rssMb": 33.60546875,
+      "messages": 661,
+      "events": 3039,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:13:55.248Z",
+      "minute": 12,
+      "rssMb": 30.71484375,
+      "messages": 721,
+      "events": 3372,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:14:55.178Z",
+      "minute": 13,
+      "rssMb": 31.1015625,
+      "messages": 781,
+      "events": 3618,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:15:55.185Z",
+      "minute": 14,
+      "rssMb": 32,
+      "messages": 841,
+      "events": 3907,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:16:55.189Z",
+      "minute": 15,
+      "rssMb": 32.30078125,
+      "messages": 901,
+      "events": 4152,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:17:55.172Z",
+      "minute": 16,
+      "rssMb": 33.5859375,
+      "messages": 961,
+      "events": 4524,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:18:55.187Z",
+      "minute": 17,
+      "rssMb": 33.74609375,
+      "messages": 1021,
+      "events": 4776,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:19:55.177Z",
+      "minute": 18,
+      "rssMb": 33,
+      "messages": 1081,
+      "events": 5070,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:20:55.187Z",
+      "minute": 19,
+      "rssMb": 42.30859375,
+      "messages": 1141,
+      "events": 5403,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:21:55.179Z",
+      "minute": 20,
+      "rssMb": 43.29296875,
+      "messages": 1201,
+      "events": 5646,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:22:55.196Z",
+      "minute": 21,
+      "rssMb": 72.7265625,
+      "messages": 1261,
+      "events": 5896,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:23:55.174Z",
+      "minute": 22,
+      "rssMb": 73.16015625,
+      "messages": 1321,
+      "events": 6146,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:24:55.213Z",
+      "minute": 23,
+      "rssMb": 59.328125,
+      "messages": 1381,
+      "events": 6474,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:25:55.214Z",
+      "minute": 24,
+      "rssMb": 51.4375,
+      "messages": 1441,
+      "events": 6809,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:26:55.213Z",
+      "minute": 25,
+      "rssMb": 42.7109375,
+      "messages": 1501,
+      "events": 7184,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:27:55.185Z",
+      "minute": 26,
+      "rssMb": 41.6171875,
+      "messages": 1561,
+      "events": 7469,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:28:55.199Z",
+      "minute": 27,
+      "rssMb": 37.49609375,
+      "messages": 1621,
+      "events": 7719,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:29:55.175Z",
+      "minute": 28,
+      "rssMb": 36.96875,
+      "messages": 1681,
+      "events": 8009,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:30:55.199Z",
+      "minute": 29,
+      "rssMb": 38.44921875,
+      "messages": 1741,
+      "events": 8259,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:31:55.170Z",
+      "minute": 30,
+      "rssMb": 39.359375,
+      "messages": 1801,
+      "events": 8505,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:32:55.449Z",
+      "minute": 31,
+      "rssMb": 35.33203125,
+      "messages": 1861,
+      "events": 8755,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:33:55.171Z",
+      "minute": 32,
+      "rssMb": 35.95703125,
+      "messages": 1921,
+      "events": 9040,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:34:55.164Z",
+      "minute": 33,
+      "rssMb": 34.2890625,
+      "messages": 1981,
+      "events": 9288,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:35:55.164Z",
+      "minute": 34,
+      "rssMb": 35.62109375,
+      "messages": 2041,
+      "events": 9579,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:36:55.181Z",
+      "minute": 35,
+      "rssMb": 36.0078125,
+      "messages": 2101,
+      "events": 9871,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:37:55.212Z",
+      "minute": 36,
+      "rssMb": 37.1796875,
+      "messages": 2161,
+      "events": 10121,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:38:55.199Z",
+      "minute": 37,
+      "rssMb": 45.703125,
+      "messages": 2221,
+      "events": 10453,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:39:55.208Z",
+      "minute": 38,
+      "rssMb": 43.81640625,
+      "messages": 2281,
+      "events": 10702,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:40:55.198Z",
+      "minute": 39,
+      "rssMb": 44.07421875,
+      "messages": 2341,
+      "events": 10996,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:41:55.250Z",
+      "minute": 40,
+      "rssMb": 37.42578125,
+      "messages": 2401,
+      "events": 11286,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:42:55.203Z",
+      "minute": 41,
+      "rssMb": 73.22265625,
+      "messages": 2461,
+      "events": 11572,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:43:55.215Z",
+      "minute": 42,
+      "rssMb": 73.75390625,
+      "messages": 2521,
+      "events": 11826,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:44:55.232Z",
+      "minute": 43,
+      "rssMb": 62.73828125,
+      "messages": 2581,
+      "events": 12074,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:45:55.196Z",
+      "minute": 44,
+      "rssMb": 41.4296875,
+      "messages": 2641,
+      "events": 12366,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:46:55.204Z",
+      "minute": 45,
+      "rssMb": 38.4140625,
+      "messages": 2701,
+      "events": 12616,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:47:55.218Z",
+      "minute": 46,
+      "rssMb": 37.69140625,
+      "messages": 2761,
+      "events": 12950,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:48:55.214Z",
+      "minute": 47,
+      "rssMb": 37.9921875,
+      "messages": 2821,
+      "events": 13195,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:49:55.207Z",
+      "minute": 48,
+      "rssMb": 37.41015625,
+      "messages": 2881,
+      "events": 13489,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:50:55.209Z",
+      "minute": 49,
+      "rssMb": 38.9921875,
+      "messages": 2941,
+      "events": 13778,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:51:55.209Z",
+      "minute": 50,
+      "rssMb": 38.88671875,
+      "messages": 3001,
+      "events": 14024,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:52:55.188Z",
+      "minute": 51,
+      "rssMb": 38.55859375,
+      "messages": 3061,
+      "events": 14318,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:53:55.193Z",
+      "minute": 52,
+      "rssMb": 38.1484375,
+      "messages": 3121,
+      "events": 14608,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:54:55.218Z",
+      "minute": 53,
+      "rssMb": 38.5546875,
+      "messages": 3181,
+      "events": 14856,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:55:55.203Z",
+      "minute": 54,
+      "rssMb": 36.9375,
+      "messages": 3241,
+      "events": 15102,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:56:55.206Z",
+      "minute": 55,
+      "rssMb": 36.25,
+      "messages": 3301,
+      "events": 15345,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:57:55.277Z",
+      "minute": 56,
+      "rssMb": 44.47265625,
+      "messages": 3361,
+      "events": 15637,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:58:55.249Z",
+      "minute": 57,
+      "rssMb": 44.8515625,
+      "messages": 3421,
+      "events": 15884,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T09:59:55.182Z",
+      "minute": 58,
+      "rssMb": 44.34765625,
+      "messages": 3481,
+      "events": 16262,
+      "errors": 0
+    },
+    {
+      "at": "2026-12-05T10:00:55.197Z",
+      "minute": 59,
+      "rssMb": 44.71484375,
+      "messages": 3541,
+      "events": 16595,
+      "errors": 0
+    }
+  ],
+  "restarts": [
+    {
+      "at": "2026-12-05T09:21:57.945Z",
+      "tick": 1200,
+      "mode": "kill",
+      "ms": 1648,
+      "healthy": true,
+      "messages": 1201,
+      "invariants": true
+    },
+    {
+      "at": "2026-12-05T09:42:00.227Z",
+      "tick": 2400,
+      "mode": "graceful",
+      "ms": 2761,
+      "healthy": true,
+      "messages": 2401,
+      "invariants": true
+    }
+  ],
+  "backups": [
+    {
+      "at": "2026-12-05T09:01:55.708Z",
+      "tick": 0,
+      "ms": 113,
+      "messages": 1,
+      "verified": true
+    },
+    {
+      "at": "2026-12-05T09:11:55.909Z",
+      "tick": 600,
+      "ms": 264,
+      "messages": 601,
+      "verified": true
+    },
+    {
+      "at": "2026-12-05T09:21:56.297Z",
+      "tick": 1200,
+      "ms": 498,
+      "messages": 1201,
+      "verified": true
+    },
+    {
+      "at": "2026-12-05T09:31:56.280Z",
+      "tick": 1800,
+      "ms": 556,
+      "messages": 1801,
+      "verified": true
+    },
+    {
+      "at": "2026-12-05T09:41:57.466Z",
+      "tick": 2400,
+      "ms": 1268,
+      "messages": 2401,
+      "verified": true
+    },
+    {
+      "at": "2026-12-05T09:51:56.645Z",
+      "tick": 3000,
+      "ms": 829,
+      "messages": 3001,
+      "verified": true
+    }
+  ],
+  "errors": [],
+  "operations": {
+    "message": 3600,
+    "wiki": 113,
+    "backup": 6,
+    "list": 157,
+    "search": 116,
+    "usage": 91,
+    "dispatch": 46,
+    "board": 120,
+    "budget": 77,
+    "restart": 2
+  },
+  "ok": true,
+  "durationMs": 3600800,
+  "finalAudit": {
+    "ok": true,
+    "messages": 3600,
+    "channelCount": 3600,
+    "fts": 3600,
+    "integrity": [
+      "ok"
+    ],
+    "foreignKeyViolations": 0,
+    "latencies": [
+      15,
+      3,
+      2,
+      11,
+      15
+    ],
+    "latencyP95": 15
+  },
+  "finalCounts": {
+    "_meta": 1,
+    "account": 0,
+    "api_token": 0,
+    "board": 1,
+    "board_column": 3,
+    "card": 120,
+    "card_activity": 120,
+    "channel": 1,
+    "channel_member": 4,
+    "dispatch_command": 0,
+    "dispatch_lease": 46,
+    "event_log": 16834,
+    "handoff": 0,
+    "message": 3600,
+    "message_fts": 3600,
+    "model_price": 4,
+    "price_window": 4,
+    "schedule": 0,
+    "usage_record": 91,
+    "wiki_fts": 1,
+    "wiki_page": 1,
+    "wiki_revision": 114,
+    "work_request": 10966,
+    "work_window": 0,
+    "worker": 4,
+    "worker_budget": 1,
+    "worker_session": 0,
+    "worker_template": 0
+  },
+  "finalRssMb": 45.30078125,
+  "messageCount": 3600,
+  "channelApiCount": 3600,
+  "latencySamples": [
+    15,
+    3,
+    2,
+    11,
+    15
+  ],
+  "restoreCheck": {
+    "ok": true,
+    "restoredMessages": 3001,
+    "projectCount": 1
+  },
+  "completedAt": "2026-12-05T10:01:58.382Z"
+}

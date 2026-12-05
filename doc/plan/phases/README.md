@@ -26,7 +26,7 @@
 | [P4](p4-budget.md) | 预算、定时与工人管理 | 11 | P2 | P5 | `done` |
 | [P5](p5-board-wiki.md) | 看板与百科 | 10 | P1 | P4 | `done` |
 | [P6](p6-api-mcp.md) | 对外 API 与 MCP | 9 | P3 | — | `done` |
-| [P7](p7-hardening.md) | 加固与便携交付 | 8 | P4/P5/P6 | — | `pending` |
+| [P7](p7-hardening.md) | 加固与便携交付 | 8 | P4/P5/P6 | — | `done` |
 | — | 合计 | **85 人日**（单人约 17 周） | | | |
 
 依赖：`P0 → P1 → P2 → P3 → {P4, P5} → P6 → P7`；P4 与 P5 可并行；P6 在 P3 接口稳定后即可动工。
@@ -36,6 +36,7 @@
 > 2026-12-05（三）：P4 **done**——账本（sessionId+seq 幂等、微-分取整）、预算硬中止经指令通道、账户+脱敏、定时/窗口/谷时、后台工人管理与调度可视化；证据见 `docs/adr/ADR-3-P4预算定时与工人管理.md`、`docs/adr/evidence-t4.8.json`、`docs/adr/evidence-billing.json`。
 > 2026-12-05（四）：P5 **done**——看板（稀疏 order、卡片 rev CAS、依赖环检测、活动流水、归档只读）、百科（版本只增不改、回滚生成新 rev、FTS5 trigram + 2 字 LIKE、1k 页 P95 < 300ms）、8 个下划线工具、SPA 拆壳后新增看板/百科两页；证据见 `docs/adr/ADR-4-P5看板与百科.md` 与 `packages/{service,plugin,shared}/test/*`（P5 专项 8 个测试文件）。
 > 2026-12-05（五）：P6 **done**——对外 API（`/v1/ext/*` 19 条最小投影、token 哈希/前缀/scope/吊销、按 token 令牌桶 429、写与鉴权失败审计）、OpenAPI 由路由注册表生成并双向契约测试、MCP stdio 薄适配（stdout 仅 JSON-RPC）、诊断包统一 redact；证据见 `docs/adr/ADR-5-P6对外API与MCP.md`、`packages/service/test/{ext-api,openapi,mcp,diagnostics}.test.ts`、`packages/service/examples/`。
+> 2026-12-05（六）：P7 **done**——备份/恢复（VACUUM INTO + 恢复演练）、v7/v10/v13 升级与失败回滚、混沌矩阵 6 项 61 检查、性能六项达标、便携包 + install/uninstall（干净 DSH_HOME、空格路径、幂等、卸载保留数据）、安全清单 22 pass/3 POSIX unverified/0 fail（zod 与 vitest 升级修 1 high + 2 critical）、1h 长稳（**未跑满 72h**，已写明原因）、用户/迁移/排障/5 分钟上手文档。执行记录：`doc/p7/README.md`，证据：`doc/p7/evidence/`。
 
 ## 状态约定
 

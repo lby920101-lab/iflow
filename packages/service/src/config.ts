@@ -11,6 +11,11 @@ export interface ServiceConfig {
   token?: string;
   /** 是否打印 `IFLOW_READY` 行；默认 true。 */
   printReady: boolean;
+  /**
+   * 全局限流上限（次/分钟）；默认 1200（P1 基线）。
+   * `IFLOW_RATE_LIMIT` 仅供压测/演练脚本把上限调高（默认行为不变），见 docs/performance-baseline.md。
+   */
+  rateLimit?: number;
 }
 
 export function resolveHome(env: NodeJS.ProcessEnv = process.env): string {
@@ -31,7 +36,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServiceConfig 
   }
   const token = env.IFLOW_TOKEN?.trim();
   const printReady = env.IFLOW_NO_READY !== '1';
-  return token && token.length > 0 ? { home, port, token, printReady } : { home, port, printReady };
+  const rateLimitRaw = env.IFLOW_RATE_LIMIT?.trim();
+  let rateLimit: number | undefined;
+  if (rateLimitRaw && rateLimitRaw.length > 0) {
+    rateLimit = Number(rateLimitRaw);
+    if (!Number.isInteger(rateLimit) || rateLimit < 1) {
+      throw new Error(`IFLOW_RATE_LIMIT 非法: ${rateLimitRaw}`);
+    }
+  }
+  return {
+    home,
+    port,
+    printReady,
+    ...(token && token.length > 0 ? { token } : {}),
+    ...(rateLimit === undefined ? {} : { rateLimit }),
+  };
 }
 
 /** 数据目录布局（overall.md §3.6）。 */

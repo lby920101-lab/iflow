@@ -1,0 +1,474 @@
+{
+  "format": "iflow-p7-security",
+  "formatVersion": 1,
+  "host": {
+    "platform": "win32",
+    "release": "10.0.26200",
+    "arch": "x64",
+    "node": "v24.18.1",
+    "cpus": 12,
+    "totalMemBytes": 16915238912,
+    "hostname": "DESKTOP-AILLPIF",
+    "at": "2026-12-05T10:10:15.170Z"
+  },
+  "startedAt": "2026-12-05T10:10:15.178Z",
+  "checks": [
+    {
+      "id": "deps-1",
+      "title": "依赖漏洞审计（npm/pnpm audit）",
+      "status": "pass",
+      "detail": {
+        "counts": {
+          "info": 0,
+          "low": 0,
+          "moderate": 0,
+          "high": 0,
+          "critical": 0
+        },
+        "highCritical": 0,
+        "advisories": [],
+        "npm": {
+          "tool": "npm",
+          "ok": false,
+          "code": 1,
+          "stdout": "{\n  \"error\": {\n    \"code\": \"ENOLOCK\",\n    \"summary\": \"This command requires an existing lockfile.\",\n    \"detail\": \"Try creating one first with: npm i --package-lock-only\\nOriginal error: loadVirtual requires existing shrinkwrap file\"\n  }\n}\n",
+          "stderr": "npm error code ENOLOCK\nnpm error audit This command requires an existing lockfile.\nnpm error audit Try creating one first with: npm i --package-lock-only\nnpm error audit Original error: loadVirtual requires existing shrinkwrap file\nnpm error A complete log of this run can be found in: C:\\Users\\83584\\AppData\\Local\\npm-cache\\_logs\\2026-12-05T10_10_16_135Z-debug-0.log\n"
+        },
+        "pnpm": {
+          "tool": "pnpm(DSH)",
+          "ok": true,
+          "output": "{\n  \"advisories\": {},\n  \"metadata\": {\n    \"vulnerabilities\": {\n      \"info\": 0,\n      \"low\": 0,\n      \"moderate\": 0,\n      \"high\": 0,\n      \"critical\": 0\n    },\n    \"dependencies\": 4,\n    \"devDependencies\": 225,\n    \"optionalDependencies\": 79,\n    \"totalDependencies\": 229\n  }\n}\n"
+        }
+      }
+    },
+    {
+      "id": "deps-2",
+      "title": "依赖清单与 lockfile 完整",
+      "status": "pass",
+      "detail": {
+        "lockfile": {
+          "file": "pnpm-lock.yaml",
+          "bytes": 71315
+        },
+        "direct": [
+          {
+            "manifest": "packages/shared/package.json",
+            "deps": [
+              "zod"
+            ],
+            "devDeps": [],
+            "peerDeps": []
+          },
+          {
+            "manifest": "packages/service/package.json",
+            "deps": [
+              "@iflow/shared"
+            ],
+            "devDeps": [],
+            "peerDeps": []
+          },
+          {
+            "manifest": "packages/plugin/package.json",
+            "deps": [
+              "@iflow/shared"
+            ],
+            "devDeps": [],
+            "peerDeps": [
+              "@deepseek-ai/cordis"
+            ]
+          },
+          {
+            "manifest": "package.json",
+            "deps": [],
+            "devDeps": [
+              "@types/node",
+              "esbuild",
+              "eslint",
+              "typescript",
+              "typescript-eslint",
+              "vitest"
+            ],
+            "peerDeps": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "cred-1",
+      "title": "账户密码文件 Windows ACL 仅当前用户",
+      "status": "pass",
+      "detail": {
+        "file": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-sec-a-c6zaVv\\projects\\demo\\files\\accounts\\cf19f3f2-a3f5-47da-8964-5b865ec09da9.secret",
+        "acl": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-sec-a-c6zaVv\\projects\\demo\\files\\accounts\\cf19f3f2-a3f5-47da-8964-5b865ec09da9.secret DESKTOP-AILLPIF\\83584:(F)\n\n�ѳɹ����� 1 ���ļ�; ���� 0 ���ļ�ʱʧ��",
+        "mode": "666",
+        "note": "POSIX 600 由 fs.chmodSync(0o600) 写入；本机为 Windows，无法验证 POSIX 语义（见 unverified 项）。"
+      }
+    },
+    {
+      "id": "cred-2",
+      "title": "账户 API/诊断包不含密码正文与 secretRef",
+      "status": "pass",
+      "detail": {
+        "accountListHasPassword": false,
+        "diagnosticsHasPassword": false,
+        "diagnosticsHasSecretPath": false
+      }
+    },
+    {
+      "id": "cred-3",
+      "title": "服务日志不含密码/token 明文（握手行除外）",
+      "status": "pass",
+      "detail": {
+        "hasPassword": false,
+        "hasExtToken": false,
+        "hasLocalToken": false,
+        "readyLineIsSeparate": true,
+        "runtimeMode": "666",
+        "runtimeAclHasOnlyUser": true,
+        "note": "IFLOW_READY 是插件握手行（stdout，一次性 token），不是日志；日志里不出现 token。"
+      }
+    },
+    {
+      "id": "cred-4",
+      "title": "数据库不落密码/明文 token",
+      "status": "pass",
+      "detail": {
+        "passwordInDb": false,
+        "plaintextTokenInDb": false
+      }
+    },
+    {
+      "id": "cred-5",
+      "title": "对外 token 只存 sha256",
+      "status": "pass",
+      "detail": {
+        "rows": [
+          {
+            "name": "sec-read",
+            "prefix": "58bd164b",
+            "hashLength": 64
+          },
+          {
+            "name": "sec-write",
+            "prefix": "7ce772dd",
+            "hashLength": 64
+          },
+          {
+            "name": "sec-revoke",
+            "prefix": "ce999c9d",
+            "hashLength": 64
+          }
+        ]
+      }
+    },
+    {
+      "id": "authz-1",
+      "title": "ext token 不能访问内部端点（403）",
+      "status": "pass",
+      "detail": {
+        "statuses": [
+          403,
+          403
+        ]
+      }
+    },
+    {
+      "id": "authz-2",
+      "title": "read scope 无误写权限（403）",
+      "status": "pass",
+      "detail": {
+        "status": 403,
+        "body": "{\"error\":{\"code\":\"forbidden\",\"message\":\"token scope 不足：需要 write\",\"details\":{\"requiredScope\":\"write\",\"grantedScopes\":[\"read\"]}}}"
+      }
+    },
+    {
+      "id": "authz-3",
+      "title": "write scope 可写 ext 频道（正向对照）",
+      "status": "pass",
+      "detail": {
+        "status": 201
+      }
+    },
+    {
+      "id": "authz-4",
+      "title": "吊销后的 ext token 401",
+      "status": "pass",
+      "detail": {
+        "status": 401
+      }
+    },
+    {
+      "id": "authz-5",
+      "title": "本地 token 不能走 /v1/ext（403）",
+      "status": "pass",
+      "detail": {
+        "status": 403
+      }
+    },
+    {
+      "id": "authz-6",
+      "title": "ext token 只看到自己项目的工人",
+      "status": "pass",
+      "detail": {
+        "status": 200,
+        "workerNames": [
+          "Alice"
+        ]
+      }
+    },
+    {
+      "id": "path-1",
+      "title": "项目 slug 拒绝穿越/大写/过短（400）",
+      "status": "pass",
+      "detail": {
+        "slugStatuses": [
+          {
+            "slug": "../evil",
+            "status": 400
+          },
+          {
+            "slug": "..%2Fevil",
+            "status": 400
+          },
+          {
+            "slug": "Demo",
+            "status": 400
+          },
+          {
+            "slug": "a",
+            "status": 400
+          },
+          {
+            "slug": "x/y",
+            "status": 400
+          }
+        ]
+      }
+    },
+    {
+      "id": "path-2",
+      "title": "路径穿越请求返回 404/400（不命中文件）",
+      "status": "pass",
+      "detail": {
+        "traversalStatuses": [
+          {
+            "url": "/v1/projects/..%2F..%2Fetc",
+            "status": 404
+          },
+          {
+            "url": "/v1/projects/demo/channels/..%2F..%2F..%2Fetc/messages",
+            "status": 404
+          },
+          {
+            "url": "/v1/projects/demo/wiki/pages/by-slug/..%2F..%2Fsecret",
+            "status": 404
+          },
+          {
+            "url": "/ui/..%2F..%2Fetc%2Fpasswd",
+            "status": 404
+          }
+        ]
+      }
+    },
+    {
+      "id": "path-3",
+      "title": "/v1/* 不接受 URL 查询 token（401）",
+      "status": "pass",
+      "detail": {
+        "status": 401
+      }
+    },
+    {
+      "id": "xss-1",
+      "title": "Markdown 渲染转义脚本/事件属性/危险协议",
+      "status": "pass",
+      "detail": {
+        "rendered": "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>\n<p>&lt;img src=x onerror=alert(2)&gt;</p>\n<p>x)</p>\n<p>!i)</p>",
+        "note": "原始 HTML 与事件属性被转义成文本；javascript: 链接被剥离为纯文本。"
+      }
+    },
+    {
+      "id": "xss-2",
+      "title": "/ui 带 CSP、禁止被嵌入、不含用户内容",
+      "status": "pass",
+      "detail": {
+        "status": 200,
+        "csp": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "redirectStatus": 303,
+        "uiHtmlHasScriptPayload": false
+      }
+    },
+    {
+      "id": "xss-3",
+      "title": "消息接口以 JSON 返回（不拼 HTML）",
+      "status": "pass",
+      "detail": {
+        "contentType": "application/json; charset=utf-8"
+      }
+    },
+    {
+      "id": "multi-1",
+      "title": "同一 IFLOW_HOME 第二实例被拒绝（75）",
+      "status": "pass",
+      "detail": {
+        "exit": "75"
+      }
+    },
+    {
+      "id": "multi-2",
+      "title": "两实例共享 $DSH_HOME 并发读会话日志无异常",
+      "status": "pass",
+      "detail": {
+        "requests": 20,
+        "statuses": [
+          200
+        ],
+        "eventCounts": [
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "id": "multi-3",
+      "title": "服务对 $DSH_HOME 只读（并发后文件清单/哈希不变）",
+      "status": "pass",
+      "detail": {
+        "before": {
+          "files": [
+            "sessions/shared-session.jsonl"
+          ],
+          "hash": "83a0970a0fe90f0da0554a0349c6c09e2748375c3d0bcfd9600e69b0e4058d3b"
+        },
+        "after": {
+          "files": [
+            "sessions/shared-session.jsonl"
+          ],
+          "hash": "83a0970a0fe90f0da0554a0349c6c09e2748375c3d0bcfd9600e69b0e4058d3b"
+        }
+      }
+    },
+    {
+      "id": "posix-1",
+      "title": "POSIX 凭据 600 语义",
+      "status": "unverified",
+      "detail": {
+        "reason": "本机为 Windows；服务代码走 fs.chmodSync(0o600)，ACL 已按 Windows 语义验证；未在 POSIX 真机验证。"
+      }
+    },
+    {
+      "id": "posix-2",
+      "title": "POSIX 大小写敏感路径",
+      "status": "unverified",
+      "detail": {
+        "reason": "NTFS 大小写不敏感，无法真机验证；语义缓解：项目 slug 只允许小写字母/数字/连字符（path-1 已验证大写被拒）。"
+      }
+    },
+    {
+      "id": "posix-3",
+      "title": "install.sh 在 POSIX 真机执行",
+      "status": "unverified",
+      "detail": {
+        "reason": "只按语义编写（node 探测 + install.mjs），本机无 POSIX 环境，未执行。"
+      }
+    }
+  ],
+  "audit": {
+    "attempts": [
+      {
+        "tool": "npm",
+        "ok": false,
+        "code": 1,
+        "stdout": "{\n  \"error\": {\n    \"code\": \"ENOLOCK\",\n    \"summary\": \"This command requires an existing lockfile.\",\n    \"detail\": \"Try creating one first with: npm i --package-lock-only\\nOriginal error: loadVirtual requires existing shrinkwrap file\"\n  }\n}\n",
+        "stderr": "npm error code ENOLOCK\nnpm error audit This command requires an existing lockfile.\nnpm error audit Try creating one first with: npm i --package-lock-only\nnpm error audit Original error: loadVirtual requires existing shrinkwrap file\nnpm error A complete log of this run can be found in: C:\\Users\\83584\\AppData\\Local\\npm-cache\\_logs\\2026-12-05T10_10_16_135Z-debug-0.log\n"
+      },
+      {
+        "tool": "pnpm(DSH)",
+        "ok": true,
+        "output": "{\n  \"advisories\": {},\n  \"metadata\": {\n    \"vulnerabilities\": {\n      \"info\": 0,\n      \"low\": 0,\n      \"moderate\": 0,\n      \"high\": 0,\n      \"critical\": 0\n    },\n    \"dependencies\": 4,\n    \"devDependencies\": 225,\n    \"optionalDependencies\": 79,\n    \"totalDependencies\": 229\n  }\n}\n"
+      }
+    ],
+    "vulnerabilityCounts": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0,
+      "advisories": []
+    },
+    "direct": [
+      {
+        "manifest": "packages/shared/package.json",
+        "dependencies": {
+          "zod": "^4.6.7"
+        },
+        "devDependencies": {},
+        "peerDependencies": {}
+      },
+      {
+        "manifest": "packages/service/package.json",
+        "dependencies": {
+          "@iflow/shared": "workspace:*"
+        },
+        "devDependencies": {},
+        "peerDependencies": {}
+      },
+      {
+        "manifest": "packages/plugin/package.json",
+        "dependencies": {
+          "@iflow/shared": "workspace:*"
+        },
+        "devDependencies": {},
+        "peerDependencies": {
+          "@deepseek-ai/cordis": "~4.0.5"
+        }
+      },
+      {
+        "manifest": "package.json",
+        "dependencies": {},
+        "devDependencies": {
+          "@types/node": "^24.10.1",
+          "esbuild": "^0.25.12",
+          "eslint": "^9.39.1",
+          "typescript": "^5.9.3",
+          "typescript-eslint": "^8.46.4",
+          "vitest": "^4.1.12"
+        },
+        "peerDependencies": {}
+      }
+    ],
+    "lockfile": {
+      "file": "pnpm-lock.yaml",
+      "bytes": 71315
+    },
+    "packageLock": false,
+    "note": "npm audit 对 pnpm 项目报 ENOLOCK；pnpm audit 用 DSH 自带 pnpm 执行，结果见 vulnerabilityCounts。"
+  },
+  "ok": true,
+  "failed": [],
+  "unverified": [
+    "posix-1",
+    "posix-2",
+    "posix-3"
+  ],
+  "completedAt": "2026-12-05T10:10:24.473Z",
+  "durationMs": 9313
+}

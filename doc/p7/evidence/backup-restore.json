@@ -1,0 +1,187 @@
+{
+  "format": "iflow-p7-backup-drill",
+  "formatVersion": 1,
+  "host": {
+    "platform": "win32",
+    "release": "10.0.26200",
+    "arch": "x64",
+    "node": "v24.18.1",
+    "cpus": 12,
+    "totalMemBytes": 16915238912,
+    "hostname": "DESKTOP-AILLPIF",
+    "at": "2026-12-05T10:11:05.319Z"
+  },
+  "startedAt": "2026-12-05T10:11:05.320Z",
+  "steps": [
+    {
+      "name": "seed",
+      "at": "2026-12-05T10:11:10.473Z",
+      "messages": 1200,
+      "seedMs": 4279,
+      "workerIds": [
+        "41d6343b-dc7d-4451-8b98-2c03afdeab1d",
+        "88535c91-ca9a-47f6-9897-2331c8f9e514"
+      ],
+      "accountId": "9822b50e-7903-4836-a99a-9acd4f5b0316",
+      "budgetTotalCents": 5000,
+      "usageRecords": null
+    },
+    {
+      "name": "backup",
+      "at": "2026-12-05T10:11:10.765Z",
+      "outDir": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-backup-out-WxQ2Mj\\snapshot",
+      "backupMs": 128,
+      "projects": 1,
+      "dbBytes": 1654784,
+      "fileCount": 1
+    },
+    {
+      "name": "naive-copy",
+      "at": "2026-12-05T10:11:10.775Z",
+      "naiveMessages": 1186,
+      "vacuumMessages": 1200,
+      "naiveError": null,
+      "naiveBytes": 1658880
+    },
+    {
+      "name": "restore",
+      "at": "2026-12-05T10:11:10.971Z",
+      "home": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-backup-b-yw6TrP",
+      "restoreMs": 131,
+      "projects": [
+        {
+          "slug": "demo",
+          "rootPath": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-backup-b-yw6TrP\\projects\\demo",
+          "schemaVersion": 14,
+          "tablesMatch": true,
+          "tokenRows": 1,
+          "budgetRows": 1,
+          "filesRestored": 1
+        }
+      ],
+      "movedAside": null
+    },
+    {
+      "name": "restore-force",
+      "at": "2026-12-05T10:11:11.846Z",
+      "movedAside": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-backup-b-yw6TrP.pre-restore-20261205T181111",
+      "backupSize": "1.6 MiB"
+    }
+  ],
+  "checks": [
+    {
+      "name": "备份期间服务在运行",
+      "ok": true,
+      "serviceRunning": true
+    },
+    {
+      "name": "备份状态 ok",
+      "ok": true,
+      "status": "ok"
+    },
+    {
+      "name": "备份 manifest 记录行数",
+      "ok": true,
+      "tables": 2
+    },
+    {
+      "name": "备份自校验通过",
+      "ok": true,
+      "problems": []
+    },
+    {
+      "name": "VACUUM INTO 快照包含全部消息",
+      "ok": true,
+      "vacuumMessages": 1200
+    },
+    {
+      "name": "裸拷 .db 丢失 WAL 尾部（对照）",
+      "ok": true,
+      "naiveMessages": 1186,
+      "vacuumMessages": 1200,
+      "naiveError": null,
+      "note": "裸拷结果取决于自动 checkpoint，此检查只证明风险存在；备份实现一律用 VACUUM INTO。"
+    },
+    {
+      "name": "恢复到新 home 成功",
+      "ok": true
+    },
+    {
+      "name": "恢复后控制面 root_path 已重写",
+      "ok": true,
+      "roots": {
+        "demo": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-backup-b-yw6TrP\\projects\\demo"
+      }
+    },
+    {
+      "name": "消息条数一致",
+      "ok": true,
+      "live": 1200,
+      "restored": 1200
+    },
+    {
+      "name": "消息 seq 连续无重复",
+      "ok": true,
+      "first": 1,
+      "last": 1200,
+      "unique": 1200
+    },
+    {
+      "name": "全文检索可命中恢复后的消息",
+      "ok": true,
+      "mode": "trigram",
+      "hits": 1
+    },
+    {
+      "name": "预算可读且与备份前一致",
+      "ok": true,
+      "before": {
+        "totalCents": 5000,
+        "spentCents": 135
+      },
+      "after": {
+        "totalCents": 5000,
+        "spentCents": 135
+      }
+    },
+    {
+      "name": "百科页与版本恢复",
+      "ok": true,
+      "title": "迁移手册草稿",
+      "currentRev": 1
+    },
+    {
+      "name": "账户引用恢复（密码文件存在）",
+      "ok": true,
+      "accounts": [
+        {
+          "name": "ops",
+          "hasPassword": true
+        }
+      ]
+    },
+    {
+      "name": "对外 token 恢复后仍可用（sha256/前缀一致）",
+      "ok": true,
+      "status": 200
+    },
+    {
+      "name": "关键表行数一致（event_log 除外，日志不参与业务计数）",
+      "ok": true,
+      "countDiff": []
+    },
+    {
+      "name": "目标非空且未 --force 时拒绝恢复",
+      "ok": true,
+      "message": "目标 home 已有数据（C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-backup-b-yw6TrP\\control.db），恢复会覆盖；确认后加 --force（旧目录会改名保留）"
+    },
+    {
+      "name": "--force 覆盖恢复成功且旧目录保留",
+      "ok": true,
+      "movedAside": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-backup-b-yw6TrP.pre-restore-20261205T181111"
+    }
+  ],
+  "ok": true,
+  "completedAt": "2026-12-05T10:11:11.846Z",
+  "durationMs": 6535
+}

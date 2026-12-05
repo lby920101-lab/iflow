@@ -1,0 +1,202 @@
+{
+  "format": "iflow-p7-bench",
+  "formatVersion": 1,
+  "host": {
+    "platform": "win32",
+    "release": "10.0.26200",
+    "arch": "x64",
+    "node": "v24.18.1",
+    "cpus": 12,
+    "totalMemBytes": 16915238912,
+    "hostname": "DESKTOP-AILLPIF",
+    "at": "2026-12-05T10:07:49.914Z"
+  },
+  "startedAt": "2026-12-05T10:07:49.922Z",
+  "targets": {
+    "concurrency": 8,
+    "paginationP95Ms": 150,
+    "searchP95Ms": 300,
+    "eventsPerMin": 1000,
+    "coldStartMs": 800,
+    "memoryMb": 150
+  },
+  "results": {
+    "concurrency": {
+      "maxConcurrentWorkers": 8,
+      "workers": 9,
+      "granted": 8,
+      "queued": 1,
+      "leasesGranted": 8,
+      "uniqueRequestIds": 8,
+      "activeLeaseCountAfterDrain": 0,
+      "ninthRetryStatus": 200,
+      "claimMs": 51,
+      "claimLatencyMs": {
+        "count": 8,
+        "min": 16.65059999999994,
+        "max": 45.220800000000054,
+        "avg": 31.40874999999997,
+        "p50": 29.18029999999999,
+        "p95": 45.220800000000054,
+        "p99": 45.220800000000054
+      },
+      "ok": true
+    },
+    "concurrentClients": {
+      "clients": 8,
+      "requests": 288,
+      "errors": 0,
+      "elapsedMs": 989,
+      "throughputPerSec": 291.2032355915066,
+      "latencyMs": {
+        "count": 288,
+        "min": 10.21049999999991,
+        "max": 42.700399999999945,
+        "avg": 27.158908680555538,
+        "p50": 27.986799999999675,
+        "p95": 36.81089999999995,
+        "p99": 39.98630000000003
+      },
+      "ok": true
+    },
+    "messages": {
+      "inserted": 10000,
+      "seedMs": 37623,
+      "seedPerSec": 265.7948595274167,
+      "pageSize": 100,
+      "pages": 100,
+      "channelMessages": 10240,
+      "paginationMs": {
+        "count": 100,
+        "min": 2.4950000000026193,
+        "max": 17.53280000000086,
+        "avg": 13.938823999999876,
+        "p50": 15.4146999999939,
+        "p95": 17.117899999997462,
+        "p99": 17.365599999997357
+      },
+      "searchMs": {
+        "count": 30,
+        "min": 4.55460000000312,
+        "max": 81.67639999999665,
+        "avg": 42.953270000000096,
+        "p50": 52.50170000000071,
+        "p95": 69.36480000000302,
+        "p99": 81.67639999999665
+      },
+      "searchQueries": 30,
+      "readBack": 10000,
+      "ok": true,
+      "targets": {
+        "paginationP95Ms": 150,
+        "searchP95Ms": 300
+      },
+      "dbBytes": 12079104
+    },
+    "events": {
+      "total": 1000,
+      "durationMs": 60489,
+      "sendMs": 59961,
+      "targetPerMin": 1000,
+      "received": 1000,
+      "unique": 1000,
+      "heartbeats": 5,
+      "parseErrors": 0,
+      "monotonic": true,
+      "firstSeq": 1,
+      "lastSeq": 1000,
+      "contiguous": true,
+      "ok": true
+    },
+    "coldStart": {
+      "runs": [
+        {
+          "readyMs": 466.76050000000396,
+          "healthMs": 6.487999999997555,
+          "port": 63673,
+          "schemaVersion": 3,
+          "healthy": true
+        },
+        {
+          "readyMs": 370.3993999999948,
+          "healthMs": 6.944399999993038,
+          "port": 63676,
+          "schemaVersion": 3,
+          "healthy": true
+        },
+        {
+          "readyMs": 370.23970000000554,
+          "healthMs": 4.223600000012084,
+          "port": 63679,
+          "schemaVersion": 3,
+          "healthy": true
+        }
+      ],
+      "readyMs": {
+        "count": 3,
+        "min": 370.23970000000554,
+        "max": 466.76050000000396,
+        "avg": 402.4665333333348,
+        "p50": 370.3993999999948,
+        "p95": 466.76050000000396,
+        "p99": 466.76050000000396
+      },
+      "maxMs": 466.76050000000396,
+      "targetMs": 800,
+      "ok": true
+    },
+    "memory": {
+      "emptyProjectMb": 71.3046875,
+      "loadedProjectMb": 75.69921875,
+      "targetMb": 150,
+      "ok": true
+    }
+  },
+  "verdicts": [
+    {
+      "metric": "并发工人",
+      "target": "8 并发获批、第 9 个排队",
+      "actual": "8 获批 / 1 排队",
+      "ok": true
+    },
+    {
+      "metric": "10k 消息分页 P95",
+      "target": "< 150ms",
+      "actual": "17.1ms（100 页）",
+      "ok": true
+    },
+    {
+      "metric": "10k 消息检索 P95",
+      "target": "< 300ms",
+      "actual": "69.4ms（30 次）",
+      "ok": true
+    },
+    {
+      "metric": "事件流 1k/min",
+      "target": "不丢不重复（1000 条/60s）",
+      "actual": "1000 条、去重 1000、连续 true",
+      "ok": true
+    },
+    {
+      "metric": "冷启动",
+      "target": "< 800ms",
+      "actual": "467ms（3 次最大）",
+      "ok": true
+    },
+    {
+      "metric": "内存（空项目）",
+      "target": "< 150MB",
+      "actual": "71.3MB",
+      "ok": true
+    },
+    {
+      "metric": "并发客户端（8 客户端读写）",
+      "target": "错误率 0",
+      "actual": "0 错误",
+      "ok": true
+    }
+  ],
+  "ok": true,
+  "completedAt": "2026-12-05T10:09:59.720Z",
+  "durationMs": 129816
+}

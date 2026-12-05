@@ -4,12 +4,12 @@
   "private": false,
   "type": "module",
   "description": "iflow 插件与服务共用的协议层（类型、常量、错误码）",
-  "main": "./dist/index.js",
+  "main": "./dist/index.node.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+      "default": "./dist/index.node.js"
     }
   },
   "files": [
@@ -17,6 +17,6 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   }
 }

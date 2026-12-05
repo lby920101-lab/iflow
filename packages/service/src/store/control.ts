@@ -7,8 +7,10 @@ import { runMigrations, type Migration } from './migrate.js';
 /**
  * 控制面迁移：v1 = `_meta`（由迁移器建立），v2 = `project` 注册表，
  * v3 = `project.timezone`（调度/时间窗按项目时区求值，overall.md §5）。
+ *
+ * P7：导出 `CONTROL_MIGRATIONS`，升级脚本用 `runMigrations(db, list, target)` 造旧控制面。
  */
-const CONTROL_MIGRATIONS: Migration[] = [
+export const CONTROL_MIGRATIONS: Migration[] = [
   { version: 1, statements: [] },
   {
     version: 2,

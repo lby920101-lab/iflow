@@ -14,8 +14,11 @@ import { runMigrations, type Migration } from './migrate.js';
  * v12 = `board` / `board_column` / `card` / `card_activity`（P5 T5.1/T5.2），
  * v13 = `wiki_page` / `wiki_revision` / `wiki_fts`（P5 T5.4/T5.5），
  * v14 = `api_token`（P6 T6.1：对外 API token，只存 sha256、只回前缀）。
+ *
+ * P7：导出 `PROJECT_MIGRATIONS`，供升级/备份脚本用 `runMigrations(db, list, target)`
+ * 构造真实旧库（禁止脚本手写 SQL 猜 schema）。
  */
-const PROJECT_MIGRATIONS: Migration[] = [
+export const PROJECT_MIGRATIONS: Migration[] = [
   { version: 1, statements: [] },
   {
     version: 2,

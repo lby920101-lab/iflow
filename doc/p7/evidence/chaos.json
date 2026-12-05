@@ -1,0 +1,650 @@
+{
+  "format": "iflow-p7-chaos-matrix",
+  "formatVersion": 1,
+  "host": {
+    "platform": "win32",
+    "release": "10.0.26200",
+    "arch": "x64",
+    "node": "v24.18.1",
+    "cpus": 12,
+    "totalMemBytes": 16915238912,
+    "hostname": "DESKTOP-AILLPIF",
+    "at": "2026-12-05T10:11:17.331Z"
+  },
+  "startedAt": "2026-12-05T10:11:17.334Z",
+  "cases": [
+    {
+      "id": "power-loss",
+      "title": "硬杀服务（模拟断电）",
+      "simulated": true,
+      "injection": "写入进行中 SIGKILL 服务进程（TerminateProcess），不执行 dispose / 不 checkpoint",
+      "expected": "已提交事务全部保留；在途请求失败但不产生半条消息；重启后 seq 连续、FTS 与频道计数一致、WAL 可回放",
+      "recovery": "重新启动服务（插件 supervisor 或 install 后启动）；必要时 restore 备份",
+      "checks": [
+        {
+          "name": "注入前基线一致",
+          "ok": true,
+          "detail": {
+            "message": 100,
+            "fts": 100
+          }
+        },
+        {
+          "name": "服务进程被硬杀",
+          "ok": true,
+          "detail": {
+            "pid": 156588
+          }
+        },
+        {
+          "name": "遗留 runtime.json 的 pid 已失效",
+          "ok": true,
+          "detail": {
+            "stalePid": 156588
+          }
+        },
+        {
+          "name": "重启后服务健康",
+          "ok": true,
+          "detail": {
+            "port": 52555
+          }
+        },
+        {
+          "name": "恢复后：数据库完整（integrity_check=ok）",
+          "ok": true,
+          "detail": [
+            "ok"
+          ]
+        },
+        {
+          "name": "恢复后：外键无违规",
+          "ok": true,
+          "detail": {
+            "violations": 0
+          }
+        },
+        {
+          "name": "恢复后：消息行数 = 频道 msg_count",
+          "ok": true,
+          "detail": {
+            "message": 230,
+            "msgCount": 230
+          }
+        },
+        {
+          "name": "恢复后：消息行数 = FTS 行数（无半写索引）",
+          "ok": true,
+          "detail": {
+            "message": 230,
+            "fts": 230
+          }
+        },
+        {
+          "name": "恢复后：seq 连续且唯一（1..N）",
+          "ok": true,
+          "detail": {
+            "minSeq": 1,
+            "maxSeq": 230,
+            "uniqueSeq": 230,
+            "message": 230
+          }
+        },
+        {
+          "name": "恢复后：next_seq = 最大 seq + 1",
+          "ok": true,
+          "detail": {
+            "nextSeq": 231,
+            "message": 230
+          }
+        },
+        {
+          "name": "已确认写入无丢失",
+          "ok": true,
+          "detail": {
+            "confirmed": 200,
+            "after": 230
+          }
+        },
+        {
+          "name": "在途请求全部有确定结果（无挂死）",
+          "ok": true,
+          "detail": {
+            "inFlight": 30,
+            "failed": 0,
+            "messages": 230
+          }
+        },
+        {
+          "name": "预算仍可读（金额未丢）",
+          "ok": true,
+          "detail": {
+            "totalCents": 9000,
+            "spentCents": 90
+          }
+        },
+        {
+          "name": "对外 token 仍可用",
+          "ok": true,
+          "detail": {
+            "status": 200
+          }
+        },
+        {
+          "name": "全文索引可检索已提交消息",
+          "ok": true,
+          "detail": {
+            "hits": 1
+          }
+        }
+      ],
+      "ok": true,
+      "killMs": 548,
+      "dataIntegrity": {
+        "before": {
+          "ok": true,
+          "integrity": [
+            "ok"
+          ],
+          "schemaVersion": 14,
+          "foreignKeyViolations": 0,
+          "counts": {
+            "message": 100,
+            "msgCount": 100,
+            "nextSeq": 101,
+            "minSeq": 1,
+            "maxSeq": 100,
+            "uniqueSeq": 100,
+            "messageFts": 100,
+            "worker": 2,
+            "usageRecord": 1,
+            "workerBudget": 1
+          }
+        },
+        "after": {
+          "ok": true,
+          "integrity": [
+            "ok"
+          ],
+          "schemaVersion": 14,
+          "foreignKeyViolations": 0,
+          "counts": {
+            "message": 230,
+            "msgCount": 230,
+            "nextSeq": 231,
+            "minSeq": 1,
+            "maxSeq": 230,
+            "uniqueSeq": 230,
+            "messageFts": 230,
+            "worker": 2,
+            "usageRecord": 1,
+            "workerBudget": 1
+          }
+        },
+        "inFlight": 30,
+        "inFlightFailed": 0
+      },
+      "durationMs": 2676
+    },
+    {
+      "id": "kill-host",
+      "title": "宿主进程消失（模拟）",
+      "simulated": true,
+      "injection": "硬杀服务并保持不重启，模拟宿主随服务一起消失；随后写坏 runtime.json 再启动新宿主；最后并发起第二实例",
+      "expected": "陈旧/损坏 runtime.json 不阻塞启动；旧 token 失效；同 home 第二实例退出码 75；数据完整",
+      "recovery": "重新启动 DSH（插件自动拉起服务）；陈旧 runtime 由新实例覆盖",
+      "checks": [
+        {
+          "name": "宿主消失后服务进程退出（无孤儿）",
+          "ok": true,
+          "detail": {
+            "pid": 157760
+          }
+        },
+        {
+          "name": "新宿主启动时替换损坏/陈旧的 runtime.json",
+          "ok": true,
+          "detail": {
+            "port": 52587
+          }
+        },
+        {
+          "name": "旧一次性 token 失效（401）",
+          "ok": true,
+          "detail": {
+            "status": 401
+          }
+        },
+        {
+          "name": "重启后：数据库完整（integrity_check=ok）",
+          "ok": true,
+          "detail": [
+            "ok"
+          ]
+        },
+        {
+          "name": "重启后：外键无违规",
+          "ok": true,
+          "detail": {
+            "violations": 0
+          }
+        },
+        {
+          "name": "重启后：消息行数 = 频道 msg_count",
+          "ok": true,
+          "detail": {
+            "message": 30,
+            "msgCount": 30
+          }
+        },
+        {
+          "name": "重启后：消息行数 = FTS 行数（无半写索引）",
+          "ok": true,
+          "detail": {
+            "message": 30,
+            "fts": 30
+          }
+        },
+        {
+          "name": "重启后：seq 连续且唯一（1..N）",
+          "ok": true,
+          "detail": {
+            "minSeq": 1,
+            "maxSeq": 30,
+            "uniqueSeq": 30,
+            "message": 30
+          }
+        },
+        {
+          "name": "重启后：next_seq = 最大 seq + 1",
+          "ok": true,
+          "detail": {
+            "nextSeq": 31,
+            "message": 30
+          }
+        },
+        {
+          "name": "同 home 第二实例被拒绝（退出码 75）",
+          "ok": true,
+          "detail": {
+            "exit": "75",
+            "error": "服务启动失败（exit=75）\n{\"ts\":\"2026-12-05T10:11:21.811Z\",\"level\":\"warn\",\"msg\":\"existing instance detected\",\"pid\":105952,\"port\":52587}\n{\"ts\":\"2026-12-05T10:11:21.813Z\",\""
+          }
+        },
+        {
+          "name": "第一实例仍健康",
+          "ok": true,
+          "detail": {
+            "port": 52587
+          }
+        }
+      ],
+      "ok": true,
+      "oldPid": 157760,
+      "newPid": 105952,
+      "staleRuntimeTolerated": true,
+      "durationMs": 2003
+    },
+    {
+      "id": "port-occupied",
+      "title": "端口占用",
+      "simulated": false,
+      "injection": "先占用固定端口，再让服务 IFLOW_PORT 指向该端口",
+      "expected": "启动失败并快速退出（退出码 1，错误含 EADDRINUSE/address）；不写 runtime、不半初始化；释放端口后可正常启动",
+      "recovery": "释放占用端口的进程，或让服务继续用 IFLOW_PORT=0（默认随机端口）",
+      "checks": [
+        {
+          "name": "被占用端口启动失败（退出码 1）",
+          "ok": true,
+          "detail": {
+            "exit": "1"
+          }
+        },
+        {
+          "name": "错误信息包含端口占用原因",
+          "ok": true,
+          "detail": {
+            "error": "服务启动失败（exit=1）\n{\"ts\":\"2026-12-05T10:11:22.481Z\",\"level\":\"error\",\"msg\":\"service failed to start\",\"error\":\"Error: listen EADDRINUSE: address already in use 127.0.0.1:52590\\n    at Server.setupListenHandle [as _listen2] (no"
+          }
+        },
+        {
+          "name": "失败后不留下 runtime.json",
+          "ok": true,
+          "detail": {
+            "runtime": null
+          }
+        },
+        {
+          "name": "失败后不留下半初始化控制面",
+          "ok": true,
+          "detail": {
+            "controlDbExists": true
+          }
+        },
+        {
+          "name": "启动失败耗时 < 5s（快速失败）",
+          "ok": true,
+          "detail": {
+            "ms": 552
+          }
+        },
+        {
+          "name": "释放端口后同一 home 可正常启动",
+          "ok": true,
+          "detail": {
+            "port": 52590
+          }
+        },
+        {
+          "name": "恢复后可建项目",
+          "ok": true,
+          "detail": {
+            "slug": "after-port"
+          }
+        }
+      ],
+      "ok": true,
+      "port": 52590,
+      "elapsedMs": 552,
+      "durationMs": 1178
+    },
+    {
+      "id": "disk-readonly",
+      "title": "磁盘只读（模拟）",
+      "simulated": true,
+      "injection": "用 NTFS 拒绝当前用户写权限模拟只读盘（未使用真实只读介质/写保护）",
+      "expected": "启动失败并指出不可写；数据未被破坏；恢复写权限后正常启动且消息可读",
+      "recovery": "恢复目录写权限（icacls /remove:d），再启动服务",
+      "checks": [
+        {
+          "name": "只读数据目录下启动失败（退出码 1）",
+          "ok": true,
+          "detail": {
+            "exit": "1",
+            "error": "服务启动失败（exit=1）\n{\"ts\":\"2026-12-05T10:11:24.660Z\",\"level\":\"error\",\"msg\":\"service failed to start\",\"error\":\"Error: unable to open database file\\n    at openSqlite (file:///D:/coding-is-fun/iflow/packages"
+          }
+        },
+        {
+          "name": "错误信息指出不可写（readonly/access/denied）",
+          "ok": true,
+          "detail": {
+            "error": "服务启动失败（exit=1）\n{\"ts\":\"2026-12-05T10:11:24.660Z\",\"level\":\"error\",\"msg\":\"service failed to start\",\"error\":\"Error: unable to open database file\\n    at openSqlite (file:///D:/coding-is-fun/iflow/packages/service/dist/store/connection.js:8:8)\\n"
+          }
+        },
+        {
+          "name": "只读期间数据库文件字节未变（无半写）",
+          "ok": true,
+          "detail": {
+            "before": {
+              "project": "f8c3d8ba6925bc914a93b59b386b4d3784b73368ac7933233bd213eea64d3d30",
+              "control": "5ed5c59d68afcf91fc02d90581cfadc0dc7d2e9dd770eeb5efbbec46c0e991fd"
+            },
+            "during": {
+              "project": "f8c3d8ba6925bc914a93b59b386b4d3784b73368ac7933233bd213eea64d3d30",
+              "control": "5ed5c59d68afcf91fc02d90581cfadc0dc7d2e9dd770eeb5efbbec46c0e991fd"
+            }
+          }
+        },
+        {
+          "name": "恢复写权限后可正常启动",
+          "ok": true,
+          "detail": {
+            "port": 52620
+          }
+        },
+        {
+          "name": "恢复后：数据库完整（integrity_check=ok）",
+          "ok": true,
+          "detail": [
+            "ok"
+          ]
+        },
+        {
+          "name": "恢复后：外键无违规",
+          "ok": true,
+          "detail": {
+            "violations": 0
+          }
+        },
+        {
+          "name": "恢复后：消息行数 = 频道 msg_count",
+          "ok": true,
+          "detail": {
+            "message": 40,
+            "msgCount": 40
+          }
+        },
+        {
+          "name": "恢复后：消息行数 = FTS 行数（无半写索引）",
+          "ok": true,
+          "detail": {
+            "message": 40,
+            "fts": 40
+          }
+        },
+        {
+          "name": "恢复后：seq 连续且唯一（1..N）",
+          "ok": true,
+          "detail": {
+            "minSeq": 1,
+            "maxSeq": 40,
+            "uniqueSeq": 40,
+            "message": 40
+          }
+        },
+        {
+          "name": "恢复后：next_seq = 最大 seq + 1",
+          "ok": true,
+          "detail": {
+            "nextSeq": 41,
+            "message": 40
+          }
+        },
+        {
+          "name": "恢复后可读取消息",
+          "ok": true,
+          "detail": {
+            "hits": 10
+          }
+        }
+      ],
+      "ok": true,
+      "before": {
+        "ok": true,
+        "integrity": [
+          "ok"
+        ],
+        "schemaVersion": 14,
+        "foreignKeyViolations": 0,
+        "counts": {
+          "message": 40,
+          "msgCount": 40,
+          "nextSeq": 41,
+          "minSeq": 1,
+          "maxSeq": 40,
+          "uniqueSeq": 40,
+          "messageFts": 40,
+          "worker": 2,
+          "usageRecord": 1,
+          "workerBudget": 1
+        }
+      },
+      "hashesBefore": {
+        "project": "f8c3d8ba6925bc914a93b59b386b4d3784b73368ac7933233bd213eea64d3d30",
+        "control": "5ed5c59d68afcf91fc02d90581cfadc0dc7d2e9dd770eeb5efbbec46c0e991fd"
+      },
+      "hashesDuring": {
+        "project": "f8c3d8ba6925bc914a93b59b386b4d3784b73368ac7933233bd213eea64d3d30",
+        "control": "5ed5c59d68afcf91fc02d90581cfadc0dc7d2e9dd770eeb5efbbec46c0e991fd"
+      },
+      "restored": true,
+      "durationMs": 2246
+    },
+    {
+      "id": "disk-full",
+      "title": "满盘（等价注入）",
+      "simulated": true,
+      "injection": "两段等价注入：① 凭据目录拒绝写（真实文件 I/O 失败）；② 项目库副本 PRAGMA max_page_count 触发 SQLITE_FULL（未写满系统盘）",
+      "expected": "请求失败但不留库内脏行/半成品密钥文件；SQLITE_FULL 时事务回滚无半条写入；恢复后写入正常",
+      "recovery": "清理磁盘或恢复 ACL；SQLite 上限在连接关闭后自动恢复（生产需要真实扩容）",
+      "checks": [
+        {
+          "name": "文件面写满/不可写时请求失败（5xx）",
+          "ok": true,
+          "detail": {
+            "status": 500
+          }
+        },
+        {
+          "name": "失败的账户创建不留库内脏行",
+          "ok": true,
+          "detail": {
+            "before": 0,
+            "after": 0
+          }
+        },
+        {
+          "name": "失败的账户创建不留半成品密钥文件",
+          "ok": true,
+          "detail": {
+            "secretFiles": []
+          }
+        },
+        {
+          "name": "恢复写权限后可创建账户",
+          "ok": true,
+          "detail": {
+            "accountId": "58ec5b1d-0722-48fc-8824-a5199f5108f8"
+          }
+        },
+        {
+          "name": "SQLITE_FULL 被触发（database or disk is full）",
+          "ok": true,
+          "detail": {
+            "error": "database or disk is full"
+          }
+        },
+        {
+          "name": "SQLITE_FULL 时事务回滚，无半条写入",
+          "ok": true,
+          "detail": {
+            "before": 34,
+            "after": 34
+          }
+        },
+        {
+          "name": "提高页上限后写入恢复",
+          "ok": true,
+          "detail": {
+            "after": 35
+          }
+        }
+      ],
+      "ok": true,
+      "fileWriteFailure": 500,
+      "sqliteFullError": "database or disk is full",
+      "copyChecked": true,
+      "durationMs": 1150
+    },
+    {
+      "id": "clock-jump",
+      "title": "时钟跳变（模拟）",
+      "simulated": true,
+      "injection": "直接改库内 next_run_at / expires_at 到过去（未改系统时钟，也未改 NTP）",
+      "expected": "过期 once 定时补跑且只跑一次；未来定时不提前触发；过期租约被启动扫描回收；数据一致",
+      "recovery": "无需人工步骤：重启服务即完成补跑与回收；重复启动幂等",
+      "checks": [
+        {
+          "name": "时钟前跳后过期定时被补跑一次",
+          "ok": true,
+          "detail": {
+            "requestIds": [
+              "8e3fbf9f-95b7-4bdc-938e-0d93fbfe43aa"
+            ],
+            "dueSchedule": "c28d02a8-df2d-48b7-b32e-40b81c1542de"
+          }
+        },
+        {
+          "name": "未来定时未被提前触发",
+          "ok": true,
+          "detail": {
+            "futureSchedule": "25b44595-3b51-45b2-b837-2bab282f63a5"
+          }
+        },
+        {
+          "name": "过期租约被启动扫描回收/标记",
+          "ok": true,
+          "detail": {
+            "activeLeaseCount": 0,
+            "leases": []
+          }
+        },
+        {
+          "name": "时钟跳变后：数据库完整（integrity_check=ok）",
+          "ok": true,
+          "detail": [
+            "ok"
+          ]
+        },
+        {
+          "name": "时钟跳变后：外键无违规",
+          "ok": true,
+          "detail": {
+            "violations": 0
+          }
+        },
+        {
+          "name": "时钟跳变后：消息行数 = 频道 msg_count",
+          "ok": true,
+          "detail": {
+            "message": 20,
+            "msgCount": 20
+          }
+        },
+        {
+          "name": "时钟跳变后：消息行数 = FTS 行数（无半写索引）",
+          "ok": true,
+          "detail": {
+            "message": 20,
+            "fts": 20
+          }
+        },
+        {
+          "name": "时钟跳变后：seq 连续且唯一（1..N）",
+          "ok": true,
+          "detail": {
+            "minSeq": 1,
+            "maxSeq": 20,
+            "uniqueSeq": 20,
+            "message": 20
+          }
+        },
+        {
+          "name": "时钟跳变后：next_seq = 最大 seq + 1",
+          "ok": true,
+          "detail": {
+            "nextSeq": 21,
+            "message": 20
+          }
+        },
+        {
+          "name": "再次启动不重复补跑（幂等）",
+          "ok": true,
+          "detail": {
+            "count": 1
+          }
+        }
+      ],
+      "ok": true,
+      "simulatedSystemClock": true,
+      "dueSchedule": "c28d02a8-df2d-48b7-b32e-40b81c1542de",
+      "futureSchedule": "25b44595-3b51-45b2-b837-2bab282f63a5",
+      "requests": 1,
+      "dueRequests": 1,
+      "durationMs": 2081
+    }
+  ],
+  "ok": true,
+  "completedAt": "2026-12-05T10:11:28.669Z",
+  "durationMs": 11345
+}

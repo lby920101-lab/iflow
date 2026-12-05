@@ -1,0 +1,284 @@
+{
+  "format": "iflow-p7-portable-drill",
+  "formatVersion": 1,
+  "host": {
+    "platform": "win32",
+    "release": "10.0.26200",
+    "arch": "x64",
+    "node": "v24.18.1",
+    "cpus": 12,
+    "totalMemBytes": 16915238912,
+    "hostname": "DESKTOP-AILLPIF",
+    "at": "2026-12-05T10:13:14.115Z"
+  },
+  "startedAt": "2026-12-05T10:13:14.118Z",
+  "checks": [
+    {
+      "name": "便携包构建产物完整",
+      "ok": true,
+      "detail": {
+        "ok": true,
+        "missing": [],
+        "missingModules": [],
+        "mode": "portable",
+        "root": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-portable-Quwi6o\\pack"
+      }
+    },
+    {
+      "name": "便携包可复制到含空格路径",
+      "ok": true,
+      "detail": {
+        "portableRoot": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-portable-Quwi6o\\iflow portable 测试 dir\\iflow-package"
+      }
+    },
+    {
+      "name": "干净设备未初始化 desktop 时给出可操作错误",
+      "ok": true,
+      "detail": {
+        "error": "profile \"iflow-portable\" 不存在，且 desktop 模板缺少文件（package.json, cordis.yml, cordis.patch.yml, pnpm-workspace.yaml）：C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-portable-Quwi6o\\dsh home with space\\profiles\\desktop\n请先启动一次 DeepSeek Harness 生成 desktop profile，或用 -Profile 指向已有 profile。"
+      }
+    },
+    {
+      "name": "首次安装通过",
+      "ok": true,
+      "detail": {
+        "checks": []
+      }
+    },
+    {
+      "name": "重复安装通过（幂等）",
+      "ok": true,
+      "detail": {
+        "checks": []
+      }
+    },
+    {
+      "name": "cordis.patch.yml 只有一条 iflow 行",
+      "ok": true,
+      "detail": {
+        "entries": 1
+      }
+    },
+    {
+      "name": "重复安装不重写 patch / 不重建链接",
+      "ok": true,
+      "detail": {
+        "patchStatus": "unchanged",
+        "linkStatus": "unchanged"
+      }
+    },
+    {
+      "name": "desktop 四文件哈希未变",
+      "ok": true,
+      "detail": {
+        "before": {
+          "package.json": "eafc5b4ebc3e702e8aaee00f6012ae1d76ef8ea24b8bbe03a003f369c5d2934f",
+          "cordis.yml": "c300dcf2ebc5f02062d6591268d29d3db6fe45e0cb138f5467276fe2ba06076e",
+          "cordis.patch.yml": "dd1b8c1b4a005129bb94240ea9925c87c95dd11a916d30516f9a6c41b4f31740",
+          "pnpm-workspace.yaml": "ae7c5b68e2f157528e62885804e69e88583897b775e03c86fcbe52feaf498aba"
+        },
+        "after": {
+          "package.json": "eafc5b4ebc3e702e8aaee00f6012ae1d76ef8ea24b8bbe03a003f369c5d2934f",
+          "cordis.yml": "c300dcf2ebc5f02062d6591268d29d3db6fe45e0cb138f5467276fe2ba06076e",
+          "cordis.patch.yml": "dd1b8c1b4a005129bb94240ea9925c87c95dd11a916d30516f9a6c41b4f31740",
+          "pnpm-workspace.yaml": "ae7c5b68e2f157528e62885804e69e88583897b775e03c86fcbe52feaf498aba"
+        }
+      }
+    },
+    {
+      "name": "便携服务可建项目并完成工人对话闭环",
+      "ok": true,
+      "detail": {
+        "ms": 369,
+        "workerId": "a6c485e2-05ba-4b98-b8fd-07aa2b7a6209",
+        "workerStatus": "idle",
+        "messages": 2,
+        "searchHits": 1,
+        "budget": {
+          "totalCents": 2000,
+          "spentCents": 24
+        },
+        "extStatus": 200
+      }
+    },
+    {
+      "name": "10 分钟内跑通（安装 → 建项目 → 工人对话）",
+      "ok": true,
+      "detail": {
+        "readyMs": 1943
+      }
+    },
+    {
+      "name": "服务运行时卸载被拒绝且不改注册/链接",
+      "ok": true,
+      "detail": {
+        "error": "目标 IFLOW_HOME 有服务在运行（pid 139224），请先停止服务再卸载",
+        "entries": 1,
+        "linkExists": true
+      }
+    },
+    {
+      "name": "默认卸载通过",
+      "ok": true,
+      "detail": {
+        "checks": []
+      }
+    },
+    {
+      "name": "iflow patch 行已移除",
+      "ok": true,
+      "detail": {
+        "entries": 0
+      }
+    },
+    {
+      "name": "插件链接已移除",
+      "ok": true,
+      "detail": {
+        "linkPath": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-portable-Quwi6o\\dsh home with space\\profiles\\iflow-portable\\node_modules\\@iflow\\plugin"
+      }
+    },
+    {
+      "name": "packages/plugin 未被递归删除",
+      "ok": true,
+      "detail": {
+        "packageJson": true
+      }
+    },
+    {
+      "name": "默认卸载保留 IFLOW_HOME 数据",
+      "ok": true,
+      "detail": {
+        "iflowHome": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-portable-Quwi6o\\iflow data 空格\\home"
+      }
+    },
+    {
+      "name": "卸载后数据仍可读（项目列表）",
+      "ok": true,
+      "detail": {
+        "projects": [
+          "demo"
+        ]
+      }
+    },
+    {
+      "name": "重装通过",
+      "ok": true,
+      "detail": {
+        "checks": []
+      }
+    },
+    {
+      "name": "--purge 未给 --yes 时拒绝删除",
+      "ok": true,
+      "detail": {
+        "checks": [
+          {
+            "name": "--purge 需要同时给 --yes 确认",
+            "ok": false,
+            "hint": "数据删除不可恢复；确认后重跑 uninstall -Purge -Yes"
+          }
+        ]
+      }
+    },
+    {
+      "name": "--purge --yes 删除数据目录",
+      "ok": true,
+      "detail": {
+        "dataHome": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-portable-Quwi6o\\iflow data 空格\\home"
+      }
+    },
+    {
+      "name": "purge 后 packages/plugin 仍在",
+      "ok": true,
+      "detail": {}
+    }
+  ],
+  "steps": [
+    {
+      "name": "pack",
+      "at": "2026-12-05T10:13:19.363Z",
+      "target": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-portable-Quwi6o\\pack",
+      "version": "0.1.0",
+      "files": 1449,
+      "bytes": 11237252,
+      "human": "10.7 MiB",
+      "byTopLevel": [
+        {
+          "name": "node_modules",
+          "bytes": 7539833,
+          "human": "7.2 MiB"
+        },
+        {
+          "name": "packages",
+          "bytes": 3256572,
+          "human": "3.1 MiB"
+        },
+        {
+          "name": "scripts",
+          "bytes": 277245,
+          "human": "270.7 KiB"
+        },
+        {
+          "name": "docs",
+          "bytes": 156090,
+          "human": "152.4 KiB"
+        },
+        {
+          "name": "README.md",
+          "bytes": 4590,
+          "human": "4.5 KiB"
+        },
+        {
+          "name": "package.json",
+          "bytes": 1042,
+          "human": "1.0 KiB"
+        },
+        {
+          "name": "uninstall.ps1",
+          "bytes": 963,
+          "human": "963 B"
+        },
+        {
+          "name": "install.ps1",
+          "bytes": 917,
+          "human": "917 B"
+        }
+      ],
+      "buildMs": 5242
+    },
+    {
+      "name": "install",
+      "at": "2026-12-05T10:13:21.640Z",
+      "installMs": 721,
+      "profile": "iflow-portable",
+      "dshHome": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-portable-Quwi6o\\dsh home with space",
+      "iflowHome": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-portable-Quwi6o\\iflow data 空格\\home",
+      "entries": 1
+    },
+    {
+      "name": "conversation",
+      "at": "2026-12-05T10:13:22.844Z",
+      "ms": 369,
+      "workerId": "a6c485e2-05ba-4b98-b8fd-07aa2b7a6209",
+      "workerStatus": "idle",
+      "messages": 2,
+      "searchHits": 1,
+      "budget": {
+        "totalCents": 2000,
+        "spentCents": 24
+      },
+      "extStatus": 200,
+      "readyMs": 1943
+    },
+    {
+      "name": "uninstall",
+      "at": "2026-12-05T10:13:23.617Z",
+      "dataHome": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-portable-Quwi6o\\iflow data 空格\\home",
+      "purge": false
+    }
+  ],
+  "ok": true,
+  "completedAt": "2026-12-05T10:13:24.742Z",
+  "durationMs": 10635
+}

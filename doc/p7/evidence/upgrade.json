@@ -1,0 +1,793 @@
+{
+  "format": "iflow-p7-upgrade-drill",
+  "formatVersion": 1,
+  "host": {
+    "platform": "win32",
+    "release": "10.0.26200",
+    "arch": "x64",
+    "node": "v24.18.1",
+    "cpus": 12,
+    "totalMemBytes": 16915238912,
+    "hostname": "DESKTOP-AILLPIF",
+    "at": "2026-12-05T10:11:12.015Z"
+  },
+  "startedAt": "2026-12-05T10:11:12.017Z",
+  "latest": {
+    "project": 14,
+    "control": 3
+  },
+  "scenarios": [
+    {
+      "version": 7,
+      "home": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-upgrade-v7-FUeHex",
+      "latest": {
+        "project": 14,
+        "control": 3
+      },
+      "shape": {
+        "ok": true,
+        "missing": []
+      },
+      "before": {
+        "schemaVersion": 7,
+        "tables": {
+          "_meta": 1,
+          "channel": 1,
+          "channel_member": 2,
+          "dispatch_command": 1,
+          "dispatch_lease": 1,
+          "event_log": 2,
+          "handoff": 1,
+          "message": 3,
+          "message_fts": 3,
+          "work_request": 1,
+          "worker": 2,
+          "worker_session": 1,
+          "worker_template": 1
+        }
+      },
+      "report": {
+        "ok": true,
+        "needsUpgrade": true,
+        "backupDir": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-upgrade-v7-backup-uo1cc1\\pre-upgrade-v7",
+        "dbs": [
+          {
+            "kind": "control",
+            "slug": null,
+            "status": "current",
+            "integrity": true
+          },
+          {
+            "kind": "project",
+            "slug": "demo",
+            "status": "upgraded",
+            "from": 7,
+            "to": 14,
+            "integrity": true,
+            "tablesPreserved": true,
+            "newTables": [
+              "account",
+              "api_token",
+              "board",
+              "board_column",
+              "card",
+              "card_activity",
+              "model_price",
+              "price_window",
+              "schedule",
+              "usage_record",
+              "wiki_fts",
+              "wiki_page",
+              "wiki_revision",
+              "work_window",
+              "worker_budget"
+            ]
+          }
+        ],
+        "rollback": null
+      },
+      "after": {
+        "schemaVersion": 14,
+        "tables": {
+          "_meta": 1,
+          "account": 0,
+          "api_token": 0,
+          "board": 0,
+          "board_column": 0,
+          "card": 0,
+          "card_activity": 0,
+          "channel": 1,
+          "channel_member": 2,
+          "dispatch_command": 1,
+          "dispatch_lease": 1,
+          "event_log": 2,
+          "handoff": 1,
+          "message": 3,
+          "message_fts": 3,
+          "model_price": 4,
+          "price_window": 0,
+          "schedule": 0,
+          "usage_record": 0,
+          "wiki_fts": 0,
+          "wiki_page": 0,
+          "wiki_revision": 0,
+          "work_request": 1,
+          "work_window": 0,
+          "worker": 2,
+          "worker_budget": 0,
+          "worker_session": 1,
+          "worker_template": 1
+        }
+      },
+      "backup": {
+        "status": "ok",
+        "projects": 1,
+        "serviceRunning": false
+      },
+      "api": {
+        "checks": [
+          {
+            "name": "项目仍可列出",
+            "ok": true,
+            "detail": {
+              "count": 1
+            }
+          },
+          {
+            "name": "工人名字保留",
+            "ok": true,
+            "detail": {
+              "names": [
+                "Alice",
+                "HR"
+              ]
+            }
+          },
+          {
+            "name": "频道保留",
+            "ok": true,
+            "detail": {
+              "channels": [
+                "general"
+              ]
+            }
+          },
+          {
+            "name": "旧消息保留（3 条）",
+            "ok": true,
+            "detail": {
+              "count": 3
+            }
+          },
+          {
+            "name": "旧消息全文检索命中（FTS 数据保留）",
+            "ok": true,
+            "detail": {
+              "mode": "trigram",
+              "hits": 1
+            }
+          },
+          {
+            "name": "升级后可写入新消息",
+            "ok": true,
+            "detail": {
+              "status": 201
+            }
+          },
+          {
+            "name": "升级后新消息可检索",
+            "ok": true,
+            "detail": {
+              "hits": 1
+            }
+          },
+          {
+            "name": "升级后新建对外 token 可用",
+            "ok": true,
+            "detail": {
+              "status": 200
+            }
+          }
+        ],
+        "ok": true
+      },
+      "ok": true
+    },
+    {
+      "version": 10,
+      "home": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-upgrade-v10-0IXPvm",
+      "latest": {
+        "project": 14,
+        "control": 3
+      },
+      "shape": {
+        "ok": true,
+        "missing": []
+      },
+      "before": {
+        "schemaVersion": 10,
+        "tables": {
+          "_meta": 1,
+          "account": 1,
+          "channel": 1,
+          "channel_member": 2,
+          "dispatch_command": 1,
+          "dispatch_lease": 1,
+          "event_log": 2,
+          "handoff": 1,
+          "message": 3,
+          "message_fts": 3,
+          "model_price": 4,
+          "usage_record": 2,
+          "work_request": 1,
+          "worker": 2,
+          "worker_budget": 1,
+          "worker_session": 1,
+          "worker_template": 1
+        }
+      },
+      "report": {
+        "ok": true,
+        "needsUpgrade": true,
+        "backupDir": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-upgrade-v10-backup-4WWtgC\\pre-upgrade-v10",
+        "dbs": [
+          {
+            "kind": "control",
+            "slug": null,
+            "status": "current",
+            "integrity": true
+          },
+          {
+            "kind": "project",
+            "slug": "demo",
+            "status": "upgraded",
+            "from": 10,
+            "to": 14,
+            "integrity": true,
+            "tablesPreserved": true,
+            "newTables": [
+              "api_token",
+              "board",
+              "board_column",
+              "card",
+              "card_activity",
+              "price_window",
+              "schedule",
+              "wiki_fts",
+              "wiki_page",
+              "wiki_revision",
+              "work_window"
+            ]
+          }
+        ],
+        "rollback": null
+      },
+      "after": {
+        "schemaVersion": 14,
+        "tables": {
+          "_meta": 1,
+          "account": 1,
+          "api_token": 0,
+          "board": 0,
+          "board_column": 0,
+          "card": 0,
+          "card_activity": 0,
+          "channel": 1,
+          "channel_member": 2,
+          "dispatch_command": 1,
+          "dispatch_lease": 1,
+          "event_log": 2,
+          "handoff": 1,
+          "message": 3,
+          "message_fts": 3,
+          "model_price": 4,
+          "price_window": 0,
+          "schedule": 0,
+          "usage_record": 2,
+          "wiki_fts": 0,
+          "wiki_page": 0,
+          "wiki_revision": 0,
+          "work_request": 1,
+          "work_window": 0,
+          "worker": 2,
+          "worker_budget": 1,
+          "worker_session": 1,
+          "worker_template": 1
+        }
+      },
+      "backup": {
+        "status": "ok",
+        "projects": 1,
+        "serviceRunning": false
+      },
+      "api": {
+        "checks": [
+          {
+            "name": "项目仍可列出",
+            "ok": true,
+            "detail": {
+              "count": 1
+            }
+          },
+          {
+            "name": "工人名字保留",
+            "ok": true,
+            "detail": {
+              "names": [
+                "Alice",
+                "HR"
+              ]
+            }
+          },
+          {
+            "name": "频道保留",
+            "ok": true,
+            "detail": {
+              "channels": [
+                "general"
+              ]
+            }
+          },
+          {
+            "name": "旧消息保留（3 条）",
+            "ok": true,
+            "detail": {
+              "count": 3
+            }
+          },
+          {
+            "name": "旧消息全文检索命中（FTS 数据保留）",
+            "ok": true,
+            "detail": {
+              "mode": "trigram",
+              "hits": 1
+            }
+          },
+          {
+            "name": "升级后可写入新消息",
+            "ok": true,
+            "detail": {
+              "status": 201
+            }
+          },
+          {
+            "name": "升级后新消息可检索",
+            "ok": true,
+            "detail": {
+              "hits": 1
+            }
+          },
+          {
+            "name": "预算配置保留",
+            "ok": true,
+            "detail": {
+              "totalCents": 5000
+            }
+          },
+          {
+            "name": "账本花费保留（12 分）",
+            "ok": true,
+            "detail": {
+              "spentCents": 12
+            }
+          },
+          {
+            "name": "账户与凭据引用保留",
+            "ok": true,
+            "detail": {
+              "accounts": [
+                {
+                  "name": "ops",
+                  "hasPassword": true
+                }
+              ]
+            }
+          },
+          {
+            "name": "升级后新建对外 token 可用",
+            "ok": true,
+            "detail": {
+              "status": 200
+            }
+          }
+        ],
+        "ok": true
+      },
+      "ok": true
+    },
+    {
+      "version": 13,
+      "home": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-upgrade-v13-trN81J",
+      "latest": {
+        "project": 14,
+        "control": 3
+      },
+      "shape": {
+        "ok": true,
+        "missing": []
+      },
+      "before": {
+        "schemaVersion": 13,
+        "tables": {
+          "_meta": 1,
+          "account": 1,
+          "board": 1,
+          "board_column": 1,
+          "card": 1,
+          "card_activity": 1,
+          "channel": 1,
+          "channel_member": 2,
+          "dispatch_command": 1,
+          "dispatch_lease": 1,
+          "event_log": 2,
+          "handoff": 1,
+          "message": 3,
+          "message_fts": 3,
+          "model_price": 4,
+          "price_window": 1,
+          "schedule": 1,
+          "usage_record": 2,
+          "wiki_fts": 1,
+          "wiki_page": 1,
+          "wiki_revision": 2,
+          "work_request": 1,
+          "work_window": 1,
+          "worker": 2,
+          "worker_budget": 1,
+          "worker_session": 1,
+          "worker_template": 1
+        }
+      },
+      "report": {
+        "ok": true,
+        "needsUpgrade": true,
+        "backupDir": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-upgrade-v13-backup-g6CZkN\\pre-upgrade-v13",
+        "dbs": [
+          {
+            "kind": "control",
+            "slug": null,
+            "status": "current",
+            "integrity": true
+          },
+          {
+            "kind": "project",
+            "slug": "demo",
+            "status": "upgraded",
+            "from": 13,
+            "to": 14,
+            "integrity": true,
+            "tablesPreserved": true,
+            "newTables": [
+              "api_token"
+            ]
+          }
+        ],
+        "rollback": null
+      },
+      "after": {
+        "schemaVersion": 14,
+        "tables": {
+          "_meta": 1,
+          "account": 1,
+          "api_token": 0,
+          "board": 1,
+          "board_column": 1,
+          "card": 1,
+          "card_activity": 1,
+          "channel": 1,
+          "channel_member": 2,
+          "dispatch_command": 1,
+          "dispatch_lease": 1,
+          "event_log": 2,
+          "handoff": 1,
+          "message": 3,
+          "message_fts": 3,
+          "model_price": 4,
+          "price_window": 1,
+          "schedule": 1,
+          "usage_record": 2,
+          "wiki_fts": 1,
+          "wiki_page": 1,
+          "wiki_revision": 2,
+          "work_request": 1,
+          "work_window": 1,
+          "worker": 2,
+          "worker_budget": 1,
+          "worker_session": 1,
+          "worker_template": 1
+        }
+      },
+      "backup": {
+        "status": "ok",
+        "projects": 1,
+        "serviceRunning": false
+      },
+      "api": {
+        "checks": [
+          {
+            "name": "项目仍可列出",
+            "ok": true,
+            "detail": {
+              "count": 1
+            }
+          },
+          {
+            "name": "工人名字保留",
+            "ok": true,
+            "detail": {
+              "names": [
+                "Alice",
+                "HR"
+              ]
+            }
+          },
+          {
+            "name": "频道保留",
+            "ok": true,
+            "detail": {
+              "channels": [
+                "general"
+              ]
+            }
+          },
+          {
+            "name": "旧消息保留（3 条）",
+            "ok": true,
+            "detail": {
+              "count": 3
+            }
+          },
+          {
+            "name": "旧消息全文检索命中（FTS 数据保留）",
+            "ok": true,
+            "detail": {
+              "mode": "trigram",
+              "hits": 1
+            }
+          },
+          {
+            "name": "升级后可写入新消息",
+            "ok": true,
+            "detail": {
+              "status": 201
+            }
+          },
+          {
+            "name": "升级后新消息可检索",
+            "ok": true,
+            "detail": {
+              "hits": 1
+            }
+          },
+          {
+            "name": "预算配置保留",
+            "ok": true,
+            "detail": {
+              "totalCents": 5000
+            }
+          },
+          {
+            "name": "账本花费保留（12 分）",
+            "ok": true,
+            "detail": {
+              "spentCents": 12
+            }
+          },
+          {
+            "name": "账户与凭据引用保留",
+            "ok": true,
+            "detail": {
+              "accounts": [
+                {
+                  "name": "ops",
+                  "hasPassword": true
+                }
+              ]
+            }
+          },
+          {
+            "name": "百科页保留",
+            "ok": true,
+            "detail": {
+              "pages": [
+                "旧百科页"
+              ]
+            }
+          },
+          {
+            "name": "百科版本保留（2 版）",
+            "ok": true,
+            "detail": {
+              "revisions": 2
+            }
+          },
+          {
+            "name": "看板保留",
+            "ok": true,
+            "detail": {
+              "boards": [
+                "旧看板"
+              ]
+            }
+          },
+          {
+            "name": "卡片保留",
+            "ok": true,
+            "detail": {
+              "cards": [
+                "旧卡片"
+              ]
+            }
+          },
+          {
+            "name": "定时保留",
+            "ok": true,
+            "detail": {
+              "schedules": 1
+            }
+          },
+          {
+            "name": "升级后新建对外 token 可用",
+            "ok": true,
+            "detail": {
+              "status": 200
+            }
+          }
+        ],
+        "ok": true
+      },
+      "ok": true
+    },
+    {
+      "version": 13,
+      "home": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-upgrade-rollback-MoK5ux",
+      "injected": "BEFORE UPDATE ON _meta RAISE(ABORT)",
+      "before": {
+        "schemaVersion": 13,
+        "tables": {
+          "_meta": 1,
+          "account": 1,
+          "board": 1,
+          "board_column": 1,
+          "card": 1,
+          "card_activity": 1,
+          "channel": 1,
+          "channel_member": 2,
+          "dispatch_command": 1,
+          "dispatch_lease": 1,
+          "event_log": 2,
+          "handoff": 1,
+          "message": 3,
+          "message_fts": 3,
+          "model_price": 4,
+          "price_window": 1,
+          "schedule": 1,
+          "usage_record": 2,
+          "wiki_fts": 1,
+          "wiki_page": 1,
+          "wiki_revision": 2,
+          "work_request": 1,
+          "work_window": 1,
+          "worker": 2,
+          "worker_budget": 1,
+          "worker_session": 1,
+          "worker_template": 1
+        }
+      },
+      "checks": [
+        {
+          "name": "升级按预期失败",
+          "ok": true,
+          "detail": {
+            "error": "数据库迁移到 v14 失败"
+          }
+        },
+        {
+          "name": "失败后自动回滚成功",
+          "ok": true,
+          "detail": {
+            "attempted": true,
+            "ok": true,
+            "movedAside": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-upgrade-rollback-MoK5ux.pre-restore-20261205T181115",
+            "projects": [
+              {
+                "slug": "demo",
+                "schemaVersion": 13,
+                "tablesMatch": true
+              }
+            ]
+          }
+        },
+        {
+          "name": "回滚后 schema 仍是 v13",
+          "ok": true,
+          "detail": {
+            "schemaVersion": 13
+          }
+        },
+        {
+          "name": "回滚后消息/看板/百科行数不变",
+          "ok": true,
+          "detail": {
+            "before": {
+              "message": 3,
+              "card": 1,
+              "wiki_page": 1
+            },
+            "after": {
+              "message": 3,
+              "card": 1,
+              "wiki_page": 1
+            }
+          }
+        },
+        {
+          "name": "回滚后数据可被服务读取",
+          "ok": true,
+          "detail": {}
+        },
+        {
+          "name": "修复后重试升级成功",
+          "ok": true,
+          "detail": {}
+        },
+        {
+          "name": "重试后 schema 到 v14",
+          "ok": true,
+          "detail": {
+            "schemaVersion": 14
+          }
+        },
+        {
+          "name": "重试后关键数据全部可读",
+          "ok": true,
+          "detail": {
+            "checks": []
+          }
+        }
+      ],
+      "report": {
+        "ok": false,
+        "error": "数据库迁移到 v14 失败",
+        "rollback": {
+          "attempted": true,
+          "ok": true,
+          "movedAside": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-upgrade-rollback-MoK5ux.pre-restore-20261205T181115",
+          "projects": [
+            {
+              "slug": "demo",
+              "schemaVersion": 13,
+              "tablesMatch": true
+            }
+          ]
+        },
+        "backupDir": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-upgrade-rollback-backup-klvc53\\pre-upgrade",
+        "dbs": [
+          {
+            "kind": "control",
+            "slug": null,
+            "file": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-p7-upgrade-rollback-MoK5ux\\control.db",
+            "rootPath": null,
+            "status": "current",
+            "integrity": true
+          }
+        ]
+      },
+      "retry": {
+        "ok": true,
+        "dbs": []
+      },
+      "ok": true
+    },
+    {
+      "ok": true,
+      "needsUpgrade": false,
+      "backupDir": null,
+      "schemaVersion": 14
+    }
+  ],
+  "failures": [],
+  "ok": true,
+  "completedAt": "2026-12-05T10:11:17.170Z",
+  "durationMs": 5161
+}

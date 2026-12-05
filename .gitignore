@@ -25,3 +25,8 @@ Thumbs.db
 # 工具缓存与一次性报告
 .cache/
 .sandbox-acl-reports/
+
+# P7 便携包产物与备份/演练输出（可重建，不入库）
+dist-portable/
+*-backups/
+*.pre-restore-*

@@ -287,7 +287,10 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
     protocolVersion: PROTOCOL_VERSION,
   };
   const extRoutes = createExtRoutes(extServices);
-  const limiter = createRateLimiter(options.rateLimit?.global);
+  const limiter = createRateLimiter({
+    ...(config.rateLimit === undefined ? {} : { limit: config.rateLimit }),
+    ...options.rateLimit?.global,
+  });
   const dispatchLimiter = createRateLimiter({
     limit: DEFAULT_DISPATCH_RATE_LIMIT,
     ...options.rateLimit?.dispatch,

@@ -20,25 +20,33 @@ function looksLikeInstall(dir) {
   return fs.existsSync(path.join(dir, 'resources', 'app.asar'));
 }
 
-/** 定位 DSH 安装目录；优先 DSH_INSTALL_DIR / DSH_EXE，再试常见安装位置。 */
+/**
+ * 定位 DSH 安装目录；优先 DSH_INSTALL_DIR / DSH_EXE，再试常见安装位置。
+ *
+ * P7 起：显式环境变量无效时不再直接失败，而是记下原因继续探测候选路径
+ * （某些宿主会把 DSH_INSTALL_DIR 指到 SDK/检出目录，装在不同盘的开发机就会踩到）；
+ * 全部失败才抛错，并列出每个候选的失败原因。
+ */
 export function findInstallDir() {
+  const attempts = [];
   const explicit = process.env.DSH_INSTALL_DIR;
   if (explicit) {
     const dir = path.resolve(explicit);
-    if (!looksLikeInstall(dir)) throw new Error(`DSH_INSTALL_DIR 不是有效安装目录（缺 resources/app.asar）: ${dir}`);
-    return dir;
+    if (looksLikeInstall(dir)) return dir;
+    attempts.push(`${dir}（DSH_INSTALL_DIR，缺 resources/app.asar）`);
   }
   const exe = process.env.DSH_EXE;
   if (exe) {
     const dir = path.dirname(path.resolve(exe));
-    if (!looksLikeInstall(dir)) throw new Error(`DSH_EXE 所在目录缺 resources/app.asar: ${dir}`);
-    return dir;
+    if (looksLikeInstall(dir)) return dir;
+    attempts.push(`${dir}（DSH_EXE 所在目录，缺 resources/app.asar）`);
   }
   for (const candidate of DEFAULT_INSTALL_CANDIDATES) {
     if (looksLikeInstall(candidate)) return candidate;
+    attempts.push(candidate);
   }
   throw new Error(
-    `找不到 DSH 安装目录。请设置 DSH_INSTALL_DIR（含 resources/app.asar），或 DSH_EXE。已尝试:\n${DEFAULT_INSTALL_CANDIDATES.join('\n')}`,
+    `找不到 DSH 安装目录（应含 resources/app.asar）。请设置 DSH_INSTALL_DIR，或 DSH_EXE。已尝试:\n${attempts.join('\n')}`,
   );
 }
 
