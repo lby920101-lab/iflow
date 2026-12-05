@@ -145,6 +145,7 @@
 - 每库启用 WAL、外键、`busy_timeout`；迁移按 `schema_version` 顺序执行，失败即回滚。
 - 写入原子性：统一用 `withTransaction(db, fn)`（`BEGIN IMMEDIATE`）包裹「读-判-写」；`appendEvent` 不自带提交，必须与业务写入同一事务。调度 claim、频道超限、预算扣减都依赖这一条。
 - 便携：上述根目录可由 `IFLOW_HOME` 覆盖；迁移到新设备时整目录复制 + 安装脚本注册插件即可。
+- 项目目录（ADR-7）：`<rootPath>/.iflow/` 放 `project.json`（清单）、`data/iflow.db`（库）、`workspaces/`、`accounts/`；`.iflow/` 必须被仓库忽略。清单只含身份，换机后 `POST /v1/projects/import {rootPath}` 按清单恢复登记，不重建库。
 
 ### 3.7 调度与唤醒
 
@@ -214,7 +215,7 @@
 
 | 表 | 关键字段 | 说明 |
 |---|---|---|
-| `project` | id, slug, name, root_path, max_concurrent_workers, timezone, created_at, archived_at | 控制面；并发上限与**项目时区**（默认 `Asia/Shanghai`） |
+| `project` | id, slug, name, root_path, max_concurrent_workers, timezone, created_at, archived_at | 控制面；并发上限与**项目时区**（默认 `Asia/Shanghai`）；数据在 `<rootPath>/.iflow/data`（ADR-7） |
 | `worker` | id, project_id, name, kind(normal\|hr), persona, preset_id, model, params_json, tools_json, listen_policy_json, status(idle\|running\|waiting\|attention\|paused), wait_reason, wait_until, attention_reason, status_version, last_activity_at, workspace_path, account_id, created_at | 工具集：skill/MCP/bash 各自启停与策略；`listen_policy` 由 skill 维护；**`status_version` 用于丢弃乱序上报** |
 | `worker_budget` | worker_id, currency, total_cents, spent_cents, per_task_cents, period, warn_ratio | 金额预算；修改权受权限约束 |
 | `worker_template` | id, project_id, name, persona, preset_id, model, tools_json, listen_policy_json, default_budget_json | HR 维护的工人模板库（含监听级别策略） |
