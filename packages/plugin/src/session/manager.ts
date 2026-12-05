@@ -1,4 +1,5 @@
 import path from 'node:path';
+import os from 'node:os';
 import type {
   WaitReason,
   WorkerSessionCreateInput,
@@ -97,6 +98,8 @@ export interface WorkerSessionSpec {
   model?: string;
   /** 服务侧当前 status_version（默认 1）。 */
   statusVersion?: number;
+  /** DSH 会话日志引用；缺省按 DSH_HOME/cwd/sessionId 推导（T2.5）。 */
+  logRef?: string;
   /** preset 挂载后的附加组装（T2.4 工具策略）。 */
   extraSetup?: AgentSetup;
 }
@@ -112,6 +115,8 @@ export interface WorkerSessionInfo {
   cwd: string;
   presetId: string;
   statusVersion: number;
+  /** DSH 会话日志目录/文件引用（T2.5 索引）。 */
+  logRef: string;
 }
 
 /** `worker_wait` 工具登记的等待（turn 结束后生效）。 */
@@ -144,6 +149,8 @@ interface SessionEntry {
   /** 本 turn 的 `turn/end.reason.kind==='error'`（whenIdle 不会 reject）。 */
   turnError?: SessionTurnError;
   offEvent?: () => void;
+  /** 重启幂等：重复点击共享同一个 promise。 */
+  restarting?: Promise<WorkerSessionInfo>;
 }
 
 /**
@@ -229,6 +236,7 @@ export class WorkerSessionManager {
       cwd: path.resolve(spec.cwd),
       presetId: spec.presetId,
       statusVersion: spec.statusVersion ?? 1,
+      logRef: spec.logRef ?? defaultLogRef(handle.agent.id, spec.cwd),
     };
     try {
       await this.registerSession(info);
@@ -260,6 +268,7 @@ export class WorkerSessionManager {
       cwd: path.resolve(spec.cwd),
       presetId: spec.presetId,
       statusVersion: spec.statusVersion ?? 1,
+      logRef: spec.logRef ?? defaultLogRef(handle.agent.id, spec.cwd),
     };
     try {
       await this.registerSession(info);
@@ -298,6 +307,43 @@ export class WorkerSessionManager {
     if (entry.active) return; // runTurn 的 whenIdle 会收敛并上报 idle
     await entry.agent.whenIdle().catch(() => undefined);
     await this.report(entry, { status: 'idle' });
+  }
+
+  /**
+   * 重启会话（T2.6）：同一 worker 的并发重启共享一个 promise（幂等）。
+   * - soft：等当前/排队 turn 自然结束后 dispose + resume 同一 sessionId；
+   * - hard：立即 cancel 当前 turn，等 idle 后 dispose + resume。
+   * 冷恢复走 `attach`，preset 会重新 mount（ADR-1 §8）。
+   */
+  restart(workerId: string, mode: 'soft' | 'hard'): Promise<WorkerSessionInfo> {
+    const entry = this.require(workerId);
+    if (entry.restarting) return entry.restarting;
+    const info = { ...entry.info };
+    const task = (async (): Promise<WorkerSessionInfo> => {
+      if (mode === 'hard') {
+        this.clearWait(workerId);
+        entry.agent.cancel({ kind: 'user' }, { keepInbox: true });
+        await entry.agent.whenIdle().catch(() => undefined);
+      } else {
+        await entry.queue.catch(() => undefined);
+      }
+      await this.dispose(workerId);
+      const attached = await this.attach({
+        project: info.project,
+        workerId: info.workerId,
+        sessionId: info.sessionId,
+        cwd: info.cwd,
+        presetId: info.presetId,
+        statusVersion: info.statusVersion,
+      });
+      await this.resetToIdle(workerId).catch(() => undefined);
+      return attached;
+    })().finally(() => {
+      const current = this.sessions.get(workerId);
+      if (current) current.restarting = undefined;
+    });
+    entry.restarting = task;
+    return task;
   }
 
   /** 释放会话；运行中的 turn 先 cancel。冷恢复所需历史仍在磁盘上。 */
@@ -407,7 +453,11 @@ export class WorkerSessionManager {
     const sessions = this.options.sessions;
     if (!sessions) return;
     try {
-      await sessions.start(info.project, info.workerId, { sessionId: info.sessionId, cwd: info.cwd });
+      await sessions.start(info.project, info.workerId, {
+        sessionId: info.sessionId,
+        cwd: info.cwd,
+        logRef: info.logRef,
+      });
     } catch (error) {
       throw new WorkerSessionError(
         `登记工人会话失败 worker=${info.workerId} session=${info.sessionId}: ${
@@ -477,4 +527,14 @@ async function withTimeoutReject<T>(promise: Promise<T>, timeoutMs: number): Pro
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/**
+ * DSH 会话目录（T2.5 索引）：`$DSH_HOME/sessions/--<normalized-cwd>--/<sessionId>`。
+ * 只记录引用，不解析日志内容；DSH 升级改变格式时不影响索引。
+ */
+function defaultLogRef(sessionId: string, cwd: string): string {
+  const root = process.env.DSH_HOME?.trim() || path.join(os.homedir(), '.dsh');
+  const normalized = path.resolve(cwd).replace(/[^A-Za-z0-9]+/gu, '-');
+  return path.join(root, 'sessions', `--${normalized}--`, sessionId);
 }

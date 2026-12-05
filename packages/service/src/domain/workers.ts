@@ -20,6 +20,7 @@ import { DomainError } from './errors.js';
 import type { ProjectStore } from '../store/project.js';
 import type { WorkerRepository } from '../store/worker.js';
 import { createWorkerRepository, WorkerSessionConflictError } from '../store/worker.js';
+import { createTemplateRepository } from '../store/collaboration.js';
 import { withTransaction } from '../store/transaction.js';
 
 export interface WorkerServiceOptions {
@@ -54,6 +55,12 @@ export class WorkerService {
   create(slug: string, raw: unknown): Worker {
     const { project, store, repo } = this.writableContext(slug);
     const input = parse(WorkerCreateSchema, raw);
+    const template = input.templateId
+      ? createTemplateRepository(store.db, project.id).find(input.templateId)
+      : undefined;
+    if (input.templateId && !template) {
+      throw DomainError.notFound(`模板不存在: ${input.templateId}`, { templateId: input.templateId });
+    }
     const id = randomUUID();
     const initial = createInitialWorkerStatus();
     const now = new Date().toISOString();
@@ -67,12 +74,12 @@ export class WorkerService {
       projectId: project.id,
       name: input.name,
       kind: input.kind ?? 'normal',
-      persona: input.persona ?? null,
-      presetId: input.presetId ?? null,
-      model: input.model ?? null,
+      persona: input.persona ?? template?.persona ?? null,
+      presetId: input.presetId ?? template?.presetId ?? null,
+      model: input.model ?? template?.model ?? null,
       params: input.params ?? {},
-      tools: input.tools ?? {},
-      listenPolicy: input.listenPolicy ?? {},
+      tools: input.tools ?? template?.tools ?? {},
+      listenPolicy: input.listenPolicy ?? template?.listenPolicy ?? {},
       status: initial.status,
       waitReason: initial.waitReason,
       waitUntil: initial.waitUntil,
@@ -183,7 +190,7 @@ export class WorkerService {
       startedAt: new Date().toISOString(),
       endedAt: null,
       exitReason: null,
-      lastLogRef: null,
+      lastLogRef: input.logRef ?? null,
     };
     try {
       withTransaction(store.db, () => {

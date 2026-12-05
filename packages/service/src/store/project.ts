@@ -105,6 +105,41 @@ const PROJECT_MIGRATIONS: Migration[] = [
          ON dispatch_lease (project_id, worker_id, status)`,
     ],
   },
+  {
+    version: 5,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS worker_template (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         name TEXT NOT NULL,
+         persona TEXT,
+         preset_id TEXT,
+         model TEXT,
+         tools_json TEXT NOT NULL DEFAULT '{}',
+         listen_policy_json TEXT NOT NULL DEFAULT '{}',
+         default_budget_json TEXT NOT NULL DEFAULT '{}',
+         created_at TEXT NOT NULL
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_worker_template_project ON worker_template (project_id, created_at)`,
+      `CREATE TABLE IF NOT EXISTS handoff (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         from_worker_id TEXT NOT NULL,
+         to_worker_id TEXT NOT NULL,
+         task TEXT NOT NULL,
+         context_refs_json TEXT NOT NULL,
+         decisions_json TEXT NOT NULL,
+         open_questions_json TEXT NOT NULL,
+         artifacts_json TEXT NOT NULL,
+         next_actions_json TEXT NOT NULL,
+         budget_spent_cents INTEGER NOT NULL DEFAULT 0,
+         created_at TEXT NOT NULL
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_handoff_from ON handoff (project_id, from_worker_id, created_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_handoff_to ON handoff (project_id, to_worker_id, created_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_handoff_time ON handoff (project_id, created_at)`,
+    ],
+  },
 ];
 
 interface EventRow {

@@ -35,11 +35,11 @@ P1 的项目隔离、事件流、插件生命周期可用；ADR-1 已确认会�
 - [x] T2.1 领域模型 + 5 态状态机（`idle/running/waiting/attention/paused` + `wait_reason` / `attention_reason`）+ 非法迁移拒绝 + `status_version` CAS（丢弃乱序上报）；单测覆盖全部边。
 - [x] T2.2 会话管理器（宿主侧）：create/attach/steer/interrupt/dispose；错误与超时；状态同步到服务。
 - [x] T2.3 调度决策（服务）：`work_request` 入库/去重/排序/合并窗、闸门骨架、名额租约、TTL 回收、孤儿租约对账（启动扫描）、`claim`/`settle` 端点；基础设施见 T2.0。
-- [ ] T2.4 工具集与权限：工具可见性按工人策略裁剪；agent 权限位在工具层校验（能否创建工人、能否中断他人等）。**承接 P1 验收 2 的工具路径交叉访问测试**（项目 A 的工人工具不得读写项目 B）。
-- [ ] T2.5 会话日志：服务侧索引 `session_id → 日志路径/摘要`；SPA 分页/筛选/导出。
-- [ ] T2.6 重启流程：软/硬两条路径 + 幂等（重复点击不产生双会话）。
-- [ ] T2.7 交接记录：schema + 校验 + 在频道/工人页可见。
-- [ ] T2.8 模板库：CRUD + 从模板创建工人（HR 场景），模板携带监听级别策略。
+- [x] T2.4 工具集与权限：工具可见性按工人策略裁剪；agent 权限位在工具层校验（能否创建工人、能否中断他人等）。**承接 P1 验收 2 的工具路径交叉访问测试**（项目 A 的工人工具不得读写项目 B）。
+- [x] T2.5 会话日志：服务侧索引 `session_id → 日志路径/摘要`；SPA 分页/筛选/导出。
+- [x] T2.6 重启流程：软/硬两条路径 + 幂等（重复点击不产生双会话）。
+- [x] T2.7 交接记录：schema + 校验 + 在频道/工人页可见。
+- [x] T2.8 模板库：CRUD + 从模板创建工人（HR 场景），模板携带监听级别策略。
 - [ ] T2.9 端到端：建 3 工人并发跑 → 第 4 个排队 → 中断 → 重启 → 冷恢复，日志完整。
 - [x] T2.10 承接 P0 遗留（ADR-1 §7）：`setup` 里挂 `agentPresets.mount` + 工具集/系统提示词；验证「resume 后重挂 preset」「长会话/压缩后 usage 仍完整」。
 - [x] T2.11 执行闭环（插件）：`claim`（长轮询，无活挂起 ≤25s；429 按退避处理）→ `agents.resume`（如需）→ `followup`（合并载荷）→ turn 结束 `settle`；失败分类（可重试 / 不可重试）与退避。
@@ -103,7 +103,7 @@ P1 的项目隔离、事件流、插件生命周期可用；ADR-1 已确认会�
 
 | 项 | 内容 |
 |---|---|
-| 实际工时 | 批次 1（T2.0 + T2.1）+ 批次 2（T2.2 + T2.10）+ 批次 3（T2.3 + T2.12）+ 批次 4（T2.11 + T2.13）约 4 小时墙钟（AI 辅助）；全阶段尚未完成 |
-| 偏差 | ① tick 宿主已进 `startService` 并覆盖关闭顺序，T2.3 起默认 tick 真正跑调度回收（不再是空任务）；② 批次 2 额外落数据面 v3（`worker` / `worker_session`）与工人 CRUD/状态上报 HTTP，否则「状态同步到服务」无处落地；③ 批次 3 又落数据面 v4（`work_request` / `dispatch_lease`）；claim/settle 形状在 `packages/shared/src/dispatch.ts` 冻结，服务测试先按契约断言再实现；④ 关闭顺序额外修了 NDJSON 长连接会拖死 `close()` 的 P1 遗留问题（closing 时主动结束流 + 周期关空闲 keep-alive）；⑤ 批次 4 的「turn 错误」不能只靠 `whenIdle`——实测 `turn/end.reason.kind='error'` 时 `whenIdle` 仍 resolve，已在会话管理器订阅 `turn/end` 并抛 `SessionTurnError`，否则会把失败的 turn 当 done 结算。 |
-| 遗留 | ① T2.10 的真机验证覆盖 create/attach + preset 重挂 + resume 后 usage（ADR-1 §8），**长会话/压缩后统计完整性仍未验证**，按 ADR-1 §7.4 留 P4 T4.1；② 租约默认 TTL 5 分钟且**尚无心跳端点**，长 turn 可能被 TTL 回收（T2.11 已按长轮询/退避处理，但心跳待 P4 或 T2.9 前补）；③ `/dispatch/queue` 已有 API，SPA 展示留 T2.5/T2.6；④ 失败分类目前按错误类型/关键词（provider/model、quota、context 等不可重试），模型/额度错误码尚未从 DSH 事件透传；⑤ `waiting` 超时真实 demo 未跑（单测覆盖 manager 定时器 → attention(timeout)），T2.9 端到端时补走查。 |
-| 决策变更 | ① 契约未改：`project.timezone`、`/dispatch/*` 独立配额、claim 长轮询 ≤25s 已在 overall.md §3.3/§5，T2.0 按契约实现；② 新增实现约定：同状态上报视为幂等刷新（不涨 `status_version`），避免插件重复上报造成版本抖动；③ `withTransaction` 只接受同步回调（跨 `await` 持事务会让 BEGIN IMMEDIATE 失效），嵌套用 SAVEPOINT；④ 工人 preset 只在 `setup` 里 mount，create/resume 共用同一 setup（ADR-1 §8）；⑤ 工人工具端点选择 `/v1/projects/{slug}/workers/...`，与 overall §3.5 `{slug}` 路径一致，未新增契约；⑥ 批次 3 冻结 claim/settle 形状：claim 200 `{lease,requests}`、无活 204；settle 200 `{accepted,reason,lease,requests}`，晚到/过期 settle 不复活请求；⑦ 合并窗按「首个待派 batch 请求」对齐（窗内后到请求加入同一批），默认 2s / 20 条；⑧ 默认闸门可注入（`DispatchGate[]`），预算/时间窗先恒放行；⑨ 插件执行闭环按项目发现工人、每 idle 工人一条长轮询；`registerWait` 只能 turn 内调用，turn 结束后统一上报 waiting 并释放租约；新 request 到达时服务把 waiting→idle（CAS）再派工；⑩ DSH 0.2.1-rc.2 要求 provider+model 成对，runner 默认 `deepseek-account/deepseek-flash`（可配），否则会静默产生 error turn（已由 §8 真机 demos 验证）。 |
+| 实际工时 | 批次 1（T2.0 + T2.1）+ 批次 2（T2.2 + T2.10）+ 批次 3（T2.3 + T2.12）+ 批次 4（T2.11 + T2.13）+ 批次 5（T2.4–T2.8）约 6 小时墙钟（AI 辅助）；仅剩 T2.9 |
+| 偏差 | ① tick 宿主已进 `startService` 并覆盖关闭顺序，T2.3 起默认 tick 真正跑调度回收（不再是空任务）；② 批次 2 额外落数据面 v3（`worker` / `worker_session`）与工人 CRUD/状态上报 HTTP，否则「状态同步到服务」无处落地；③ 批次 3 又落数据面 v4（`work_request` / `dispatch_lease`）；claim/settle 形状在 `packages/shared/src/dispatch.ts` 冻结，服务测试先按契约断言再实现；④ 关闭顺序额外修了 NDJSON 长连接会拖死 `close()` 的 P1 遗留问题（closing 时主动结束流 + 周期关空闲 keep-alive）；⑤ 批次 4 的「turn 错误」不能只靠 `whenIdle`——实测 `turn/end.reason.kind='error'` 时 `whenIdle` 仍 resolve，已在会话管理器订阅 `turn/end` 并抛 `SessionTurnError`，否则会把失败的 turn 当 done 结算；⑥ 批次 5 又落数据面 v5（`worker_template` / `handoff`）；T2.4 的「工具可见性」目前是**执行层裁剪**（`tools.allow/deny` + 权限位），DSH schema 级可见性仍由 preset 决定（P2 已知边界）；T2.5 的 SPA 是基础版（工人 → 会话 → turn/工具入参/结果 + NDJSON 导出），未做独立日志页与高级筛选；T2.6 重启是宿主侧（tool/session manager），无服务端 restart 端点。 |
+| 遗留 | ① T2.10 的真机验证覆盖 create/attach + preset 重挂 + resume 后 usage（ADR-1 §8），**长会话/压缩后统计完整性仍未验证**，按 ADR-1 §7.4 留 P4 T4.1；② 租约默认 TTL 5 分钟且**尚无心跳端点**，长 turn 可能被 TTL 回收（T2.9 前用较长 TTL/短 turn 规避，心跳留 P4）；③ `waiting` 超时真实 demo 未跑（单测覆盖 manager 定时器 → attention(timeout)），T2.9 端到端时补走查；④ T2.4 的 schema 级工具可见性、模板 `kind` 字段、日志页高级筛选留 P3/P7；⑤ T2.9（3 工人并发 → 第 4 排队 → 中断 → 重启 → 冷恢复）尚未跑。 |
+| 决策变更 | ① 契约未改：`project.timezone`、`/dispatch/*` 独立配额、claim 长轮询 ≤25s 已在 overall.md §3.3/§5，T2.0 按契约实现；② 新增实现约定：同状态上报视为幂等刷新（不涨 `status_version`），避免插件重复上报造成版本抖动；③ `withTransaction` 只接受同步回调（跨 `await` 持事务会让 BEGIN IMMEDIATE 失效），嵌套用 SAVEPOINT；④ 工人 preset 只在 `setup` 里 mount，create/resume 共用同一 setup（ADR-1 §8）；⑤ 工人工具端点选择 `/v1/projects/{slug}/workers/...`，与 overall §3.5 `{slug}` 路径一致，未新增契约；⑥ 批次 3 冻结 claim/settle 形状：claim 200 `{lease,requests}`、无活 204；settle 200 `{accepted,reason,lease,requests}`，晚到/过期 settle 不复活请求；⑦ 合并窗按「首个待派 batch 请求」对齐（窗内后到请求加入同一批），默认 2s / 20 条；⑧ 默认闸门可注入（`DispatchGate[]`），预算/时间窗先恒放行；⑨ 插件执行闭环按项目发现工人、每 idle 工人一条长轮询；`registerWait` 只能 turn 内调用，turn 结束后统一上报 waiting 并释放租约；新 request 到达时服务把 waiting→idle（CAS）再派工；⑩ DSH 0.2.1-rc.2 要求 provider+model 成对，runner 默认 `deepseek-account/deepseek-flash`（可配），否则会静默产生 error turn（已由 ADR-1 §9 真机 demos 验证）；⑪ 批次 5：`listen_policy = {level(full/mention/silent), keywords?, channels?}`（P3 消费）；工具策略 `tools.allow/deny` + `tools.permissions`，HR 默认可创建/中断他人/管模板，普通工人只能管自己交接；交接记录所有固定字段（数组可空）必填；日志引用必须落在 `$DSH_HOME/sessions` 下，服务只索引/折叠不解析 DSL。 |

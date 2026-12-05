@@ -265,9 +265,13 @@ describe('worker session manager', () => {
     const options = agents.createCalls[0];
     expect(options?.meta).toEqual({ cwd: path.resolve('D:/work/w1'), agentPreset: 'standard' });
     expect(options?.agentOptions).toEqual({ provider: 'deepseek', model: 'deepseek-flash' });
-    expect(sessions.starts).toEqual([
-      { project: 'demo', workerId: 'w1', input: { sessionId: 'sess-1', cwd: path.resolve('D:/work/w1') } },
-    ]);
+    expect(sessions.starts).toHaveLength(1);
+    expect(sessions.starts[0]).toMatchObject({
+      project: 'demo',
+      workerId: 'w1',
+      input: { sessionId: 'sess-1', cwd: path.resolve('D:/work/w1') },
+    });
+    expect(sessions.starts[0]?.input.logRef).toContain('sess-1');
     expect(sessionsManager.info('w1')?.sessionId).toBe('sess-1');
     await sessionsManager.disposeAll();
   });
@@ -383,6 +387,46 @@ describe('worker session manager', () => {
     await expect(sending).rejects.toBeInstanceOf(SessionTurnError);
     expect(status.state.status).toBe('attention');
     expect(status.state.attentionReason).toBe('error');
+    await sessionsManager.disposeAll();
+  });
+
+  it('soft-restarts by resuming the same session after the current turn (T2.6)', async () => {
+    const agents = new FakeAgents();
+    const status = new FakeStatusSync();
+    const sessionsManager = manager(agents, status);
+    const created = await sessionsManager.create(spec());
+    const sending = sessionsManager.send('w1', 'one');
+    await waitFor(() => agents.last.messages.length === 1);
+    agents.last.complete();
+    await sending;
+
+    const restarted = await sessionsManager.restart('w1', 'soft');
+    expect(restarted.sessionId).toBe(created.sessionId);
+    expect(agents.resumeCalls).toHaveLength(1);
+    expect(agents.resumeCalls[0]?.resumeSessionId).toBe(created.sessionId);
+    expect(agents.mounts.filter((id) => id === 'standard')).toHaveLength(2);
+    expect(status.state.status).toBe('idle');
+    expect(sessionsManager.info('w1')?.sessionId).toBe(created.sessionId);
+    await sessionsManager.disposeAll();
+  });
+
+  it('hard-restarts immediately, cancels the turn and is idempotent', async () => {
+    const agents = new FakeAgents();
+    const status = new FakeStatusSync();
+    const sessionsManager = manager(agents, status);
+    await sessionsManager.create(spec());
+    const sending = sessionsManager.send('w1', 'long');
+    await waitFor(() => agents.last.messages.length === 1);
+
+    const first = sessionsManager.restart('w1', 'hard');
+    const second = sessionsManager.restart('w1', 'hard');
+    expect(second).toBe(first);
+    await first;
+    await sending;
+    expect(agents.agents[0]?.cancels.length).toBeGreaterThan(0);
+    expect(agents.resumeCalls).toHaveLength(1);
+    expect(status.state.status).toBe('idle');
+    expect(sessionsManager.info('w1')?.sessionId).toBe('sess-1');
     await sessionsManager.disposeAll();
   });
 

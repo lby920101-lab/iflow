@@ -9,6 +9,8 @@ import type { ServerResponse } from 'node:http';
 import type { DispatchService } from '../domain/dispatch.js';
 import type { ProjectService } from '../domain/projects.js';
 import type { WorkerService } from '../domain/workers.js';
+import type { HandoffService, TemplateService } from '../domain/collaboration.js';
+import type { SessionLogService } from '../domain/session-logs.js';
 import { Router } from './router.js';
 import { readJsonBody, sendError, sendJson } from './respond.js';
 
@@ -31,6 +33,9 @@ export function createProjectsRouter(
   projects: ProjectService,
   workers: WorkerService,
   dispatch: DispatchService,
+  templates: TemplateService,
+  handoffs: HandoffService,
+  logs: SessionLogService,
   options: ProjectsRouterOptions = {},
 ): Router {
   const pollMs = options.pollMs ?? DEFAULT_EVENT_POLL_MS;
@@ -110,6 +115,100 @@ export function createProjectsRouter(
       );
     },
   );
+
+  // 会话日志（T2.5）：summary / 分页 raw / NDJSON 导出。
+  router.add(
+    'GET',
+    '/v1/projects/:slug/workers/:workerId/sessions/:sessionId/log',
+    ({ res, params }) => {
+      sendJson(res, 200, logs.summary(params.slug ?? '', params.workerId ?? '', params.sessionId ?? ''));
+    },
+  );
+
+  router.add(
+    'GET',
+    '/v1/projects/:slug/workers/:workerId/sessions/:sessionId/log/raw',
+    ({ res, params, url }) => {
+      const offsetRaw = url.searchParams.get('offset');
+      const limitRaw = url.searchParams.get('limit');
+      const offset = offsetRaw === null ? 0 : Number(offsetRaw);
+      const limit = limitRaw === null ? 200 : Number(limitRaw);
+      if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1) {
+        sendError(res, 400, ERROR_CODES.BAD_REQUEST, 'offset/limit 必须是非负整数');
+        return;
+      }
+      sendJson(res, 200, logs.raw(params.slug ?? '', params.workerId ?? '', params.sessionId ?? '', { offset, limit }));
+    },
+  );
+
+  router.add(
+    'GET',
+    '/v1/projects/:slug/workers/:workerId/sessions/:sessionId/export',
+    ({ res, params }) => {
+      const file = logs.exportNdjson(params.slug ?? '', params.workerId ?? '', params.sessionId ?? '');
+      res.writeHead(200, {
+        'content-type': 'application/x-ndjson; charset=utf-8',
+        'content-disposition': `attachment; filename="${file.filename.replace(/"/gu, '')}"`,
+        'cache-control': 'no-store',
+        'x-iflow-version': IFLOW_VERSION,
+      });
+      res.end(file.content);
+    },
+  );
+
+  // 模板库（T2.8）与交接记录（T2.7）。
+  router.add('GET', '/v1/projects/:slug/templates', ({ res, params }) => {
+    sendJson(res, 200, { items: templates.list(params.slug ?? ''), nextCursor: null });
+  });
+
+  router.add('POST', '/v1/projects/:slug/templates', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const template = templates.create(params.slug ?? '', body);
+    sendJson(res, 201, template, {
+      location: `/v1/projects/${encodeURIComponent(params.slug ?? '')}/templates/${template.id}`,
+    });
+  });
+
+  router.add('GET', '/v1/projects/:slug/templates/:templateId', ({ res, params }) => {
+    sendJson(res, 200, templates.get(params.slug ?? '', params.templateId ?? ''));
+  });
+
+  router.add('PATCH', '/v1/projects/:slug/templates/:templateId', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, templates.update(params.slug ?? '', params.templateId ?? '', body));
+  });
+
+  router.add('DELETE', '/v1/projects/:slug/templates/:templateId', ({ res, params }) => {
+    templates.delete(params.slug ?? '', params.templateId ?? '');
+    sendJson(res, 200, { ok: true });
+  });
+
+  router.add('GET', '/v1/projects/:slug/handoffs', ({ res, params, url }) => {
+    sendJson(res, 200, {
+      items: handoffs.list(params.slug ?? '', {
+        ...(url.searchParams.get('workerId') ? { workerId: url.searchParams.get('workerId') ?? undefined } : {}),
+        ...(url.searchParams.get('fromWorkerId')
+          ? { fromWorkerId: url.searchParams.get('fromWorkerId') ?? undefined }
+          : {}),
+        ...(url.searchParams.get('toWorkerId') ? { toWorkerId: url.searchParams.get('toWorkerId') ?? undefined } : {}),
+        ...(url.searchParams.get('since') ? { since: url.searchParams.get('since') ?? undefined } : {}),
+        ...(url.searchParams.get('until') ? { until: url.searchParams.get('until') ?? undefined } : {}),
+      }),
+      nextCursor: null,
+    });
+  });
+
+  router.add('POST', '/v1/projects/:slug/handoffs', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const handoff = handoffs.create(params.slug ?? '', body);
+    sendJson(res, 201, handoff, {
+      location: `/v1/projects/${encodeURIComponent(params.slug ?? '')}/handoffs/${handoff.id}`,
+    });
+  });
+
+  router.add('GET', '/v1/projects/:slug/handoffs/:handoffId', ({ res, params }) => {
+    sendJson(res, 200, handoffs.get(params.slug ?? '', params.handoffId ?? ''));
+  });
 
   // 调度（T2.3 / T2.12）：统一触发入口 + 长轮询 claim + settle + 队列视图。
   router.add('POST', '/v1/projects/:slug/work', async ({ req, res, params }) => {

@@ -19,6 +19,9 @@ describe('workbench SPA', () => {
     expect(html).toContain('#/status');
     expect(html).toContain('/v1/projects');
     expect(html).toContain('/events?since=0');
+    expect(html).toContain('工人与会话日志');
+    expect(html).toContain('/log');
+    expect(html).toContain('/export');
   });
 
   it('does not load any external resource', () => {

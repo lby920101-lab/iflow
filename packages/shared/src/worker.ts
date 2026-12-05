@@ -26,6 +26,17 @@ export const ATTENTION_REASONS = ['timeout', 'error', 'budget_exhausted', 'sessi
 export type AttentionReason = (typeof ATTENTION_REASONS)[number];
 export const AttentionReasonSchema = z.enum(ATTENTION_REASONS);
 
+/** 频道监听级别（P3 消费；模板会携带该策略）。 */
+export const LISTEN_LEVELS = ['full', 'mention', 'silent'] as const;
+export type ListenLevel = (typeof LISTEN_LEVELS)[number];
+export const ListenPolicySchema = z
+  .object({
+    level: z.enum(LISTEN_LEVELS).optional(),
+    keywords: z.array(z.string().min(1).max(200)).max(100).optional(),
+    channels: z.array(z.string().min(1).max(200)).max(100).optional(),
+  })
+  .passthrough();
+
 /**
  * 状态迁移表（不含自迁移；自迁移视为幂等刷新，由 `canTransition` 特判）。
  *
@@ -226,6 +237,8 @@ export const WorkerCreateSchema = z
     /** 高级用法：覆盖工作区；默认 `<project.root>/files/workers/<workerId>`。 */
     workspacePath: z.string().min(1).optional(),
     accountId: z.string().min(1).nullable().optional(),
+    /** 从模板创建：未显式给的字段取模板值。 */
+    templateId: z.string().min(1).optional(),
   })
   .strict();
 
@@ -273,6 +286,8 @@ export const WorkerSessionCreateSchema = z
   .object({
     sessionId: z.string().min(1),
     cwd: z.string().min(1),
+    /** DSH 会话日志目录/文件引用（T2.5 索引；服务不解析内容）。 */
+    logRef: z.string().min(1).nullable().optional(),
   })
   .strict();
 
@@ -298,5 +313,52 @@ export function workerStatusState(worker: Worker): WorkerStatusState {
     waitUntil: worker.waitUntil,
     attentionReason: worker.attentionReason,
     statusVersion: worker.statusVersion,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 工具集策略与权限位（T2.4；工具执行前统一校验）                        */
+/* ------------------------------------------------------------------ */
+
+export interface WorkerPermissions {
+  createWorker: boolean;
+  interruptOthers: boolean;
+  manageTemplates: boolean;
+  manageHandoffs: boolean;
+}
+
+function toolObject(worker: Pick<Worker, 'tools'>): Record<string, unknown> {
+  return typeof worker.tools === 'object' && worker.tools !== null ? (worker.tools as Record<string, unknown>) : {};
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+/**
+ * 工具可见性/可执行性：`tools.deny` 优先，`tools.allow` 非空时只允许列表内。
+ * 这是执行层裁剪；DSH 的 schema 可见性仍由 preset 决定（P2 已知边界）。
+ */
+export function isWorkerToolAllowed(worker: Pick<Worker, 'tools'>, toolName: string): boolean {
+  const tools = toolObject(worker);
+  if (stringList(tools.deny).includes(toolName)) return false;
+  const allow = stringList(tools.allow);
+  return allow.length === 0 || allow.includes(toolName);
+}
+
+/** 权限位：HR 默认能创建工人/中断他人/管模板；普通工人只能管自己的交接。 */
+export function workerPermissions(worker: Pick<Worker, 'kind' | 'tools'>): WorkerPermissions {
+  const overrides =
+    typeof toolObject(worker).permissions === 'object' && toolObject(worker).permissions !== null
+      ? (toolObject(worker).permissions as Record<string, unknown>)
+      : {};
+  const isHr = worker.kind === 'hr';
+  const bit = (name: keyof WorkerPermissions, fallback: boolean): boolean =>
+    typeof overrides[name] === 'boolean' ? (overrides[name] as boolean) : fallback;
+  return {
+    createWorker: bit('createWorker', isHr),
+    interruptOthers: bit('interruptOthers', isHr),
+    manageTemplates: bit('manageTemplates', isHr),
+    manageHandoffs: bit('manageHandoffs', true),
   };
 }

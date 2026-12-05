@@ -5,6 +5,8 @@ import {
   ATTENTION_REASONS,
   canTransition,
   createInitialWorkerStatus,
+  isWorkerToolAllowed,
+  workerPermissions,
   WAIT_REASONS,
   WORKER_STATUSES,
   WORKER_STATUS_TRANSITIONS,
@@ -237,5 +239,36 @@ describe('worker status model', () => {
     expect(
       WorkerStatusReportSchema.safeParse({ status: 'waiting', statusVersion: 1, waitUntil: 'tomorrow' }).success,
     ).toBe(false);
+  });
+
+  it('enforces tool allow/deny and HR permission defaults', () => {
+    expect(isWorkerToolAllowed({ tools: {} }, 'worker_list')).toBe(true);
+    expect(isWorkerToolAllowed({ tools: { deny: ['worker_create'] } }, 'worker_create')).toBe(false);
+    expect(isWorkerToolAllowed({ tools: { allow: ['worker_list'] } }, 'worker_create')).toBe(false);
+    expect(isWorkerToolAllowed({ tools: { allow: ['worker_list'] } }, 'worker_list')).toBe(true);
+
+    expect(workerPermissions({ kind: 'normal', tools: {} })).toEqual({
+      createWorker: false,
+      interruptOthers: false,
+      manageTemplates: false,
+      manageHandoffs: true,
+    });
+    expect(workerPermissions({ kind: 'hr', tools: {} })).toEqual({
+      createWorker: true,
+      interruptOthers: true,
+      manageTemplates: true,
+      manageHandoffs: true,
+    });
+    expect(
+      workerPermissions({
+        kind: 'normal',
+        tools: { permissions: { createWorker: true, interruptOthers: true, manageTemplates: true } },
+      }),
+    ).toEqual({
+      createWorker: true,
+      interruptOthers: true,
+      manageTemplates: true,
+      manageHandoffs: true,
+    });
   });
 });

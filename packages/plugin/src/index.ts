@@ -18,6 +18,9 @@ import {
 } from './session/manager.js';
 import { createWorkerSessionSync, createWorkerStatusSync } from './session/status-client.js';
 import { createWorkerWaitTool } from './tools/worker-wait.js';
+import { createWorkerTools } from './tools/worker-tools.js';
+import { createHandoffTools } from './tools/handoff-tools.js';
+import { createTemplateTools } from './tools/template-tools.js';
 
 /** cordis 插件名（出现在加载日志与 fiber 名称里）。 */
 export const name = 'iflow';
@@ -200,6 +203,16 @@ export function apply(ctx: HostContext, config: Config = {}): void {
   });
   ctx.tools.register(createWorkerWaitTool(sessions));
   registered.push('tool:worker_wait');
+  const toolRuntime = { getClient: () => client, sessions, logger };
+  const collaborationTools = [
+    ...createWorkerTools(toolRuntime),
+    ...createHandoffTools(toolRuntime),
+    ...createTemplateTools(toolRuntime),
+  ];
+  for (const tool of collaborationTools) {
+    ctx.tools.register(tool);
+    registered.push(`tool:${tool.name}`);
+  }
 
   const pluginRuntime = createRuntime(ctx, logger, config, registered, (supervisor) => {
     const runtime = supervisor.runtimeFile();

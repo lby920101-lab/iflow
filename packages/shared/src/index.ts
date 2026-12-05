@@ -159,3 +159,6 @@ export * from './worker.js';
 
 /** 调度契约（work_request / 租约 / claim / settle / 队列视图）。 */
 export * from './dispatch.js';
+
+/** 交接记录 + 工人模板（T2.7/T2.8）。 */
+export * from './collaboration.js';
