@@ -202,7 +202,7 @@ export class ServiceSupervisor {
             settled = true;
             clearTimeout(timer);
             const runtime: RuntimeFile = {
-              schemaVersion: 1,
+              schemaVersion: ready.schemaVersion ?? 1,
               protocolVersion: ready.protocolVersion,
               port: ready.port,
               token: ready.token,

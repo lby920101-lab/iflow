@@ -10,7 +10,9 @@ export function readRuntimeFile(home: string): RuntimeFile | undefined {
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<RuntimeFile>;
     if (
-      parsed.schemaVersion === 1 &&
+      typeof parsed.schemaVersion === 'number' &&
+      Number.isInteger(parsed.schemaVersion) &&
+      parsed.schemaVersion >= 1 &&
       typeof parsed.port === 'number' &&
       typeof parsed.token === 'string' &&
       typeof parsed.pid === 'number'
@@ -60,10 +62,12 @@ export function makeRuntimeFile(input: {
   token: string;
   version: string;
   home: string;
+  /** 控制面 schema 版本（由 `control.schemaVersion` 传入，不再写死）。 */
+  schemaVersion: number;
   startedAt?: string;
 }): RuntimeFile {
   return {
-    schemaVersion: 1,
+    schemaVersion: input.schemaVersion,
     protocolVersion: PROTOCOL_VERSION,
     port: input.port,
     token: input.token,

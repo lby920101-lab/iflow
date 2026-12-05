@@ -163,7 +163,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   const limiter = createRateLimiter();
   const token = options.token ?? config.token ?? crypto.randomBytes(32).toString('hex');
 
-  const runtime = makeRuntimeFile({ port: 0, token, version, home });
+  const runtime = makeRuntimeFile({ port: 0, token, version, home, schemaVersion: control.schemaVersion });
   let closed = false;
   let closing: Promise<void> | undefined;
 
@@ -336,7 +336,14 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   runtime.port = address.port;
   writeRuntimeFile(home, runtime);
 
-  const ready: ReadyLine = { port: runtime.port, token, pid: process.pid, version, protocolVersion: PROTOCOL_VERSION };
+  const ready: ReadyLine = {
+    port: runtime.port,
+    token,
+    pid: process.pid,
+    version,
+    protocolVersion: PROTOCOL_VERSION,
+    schemaVersion: control.schemaVersion,
+  };
   if (printReady) {
     const line = formatReadyLine(ready);
     (options.writeReady ?? ((text: string) => process.stdout.write(`${text}\n`)))(line);

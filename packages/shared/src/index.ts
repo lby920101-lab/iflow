@@ -41,7 +41,8 @@ export const EVENT_SEQ_START = 1;
 
 /** 服务写出的 runtime 文件内容（overall.md §3.4）。 */
 export interface RuntimeFile {
-  schemaVersion: 1;
+  /** 控制面 schema 版本（随迁移递增）。P1 曾写死为 1，P2 前已修正为真实值。 */
+  schemaVersion: number;
   protocolVersion: number;
   /** 实际监听端口（服务用 127.0.0.1:0 让 OS 分配）。 */
   port: number;
@@ -63,6 +64,8 @@ export interface ReadyLine {
   pid: number;
   version: string;
   protocolVersion: number;
+  /** 控制面 schema 版本；旧服务可能不带，宿主按 1 兼容。 */
+  schemaVersion?: number;
 }
 
 /** GET /v1/health 的响应。 */
@@ -120,7 +123,8 @@ export function parseReadyLine(raw: string): ReadyLine | undefined {
       typeof value.token === 'string' &&
       typeof value.pid === 'number' &&
       typeof value.version === 'string' &&
-      typeof value.protocolVersion === 'number'
+      typeof value.protocolVersion === 'number' &&
+      (value.schemaVersion === undefined || typeof value.schemaVersion === 'number')
     ) {
       return value as ReadyLine;
     }

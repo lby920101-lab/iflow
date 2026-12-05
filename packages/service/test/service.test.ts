@@ -38,7 +38,8 @@ describe('minimal service', () => {
     expect(runtime?.port).toBe(service.port);
     expect(runtime?.token).toBe(service.token);
     expect(runtime?.pid).toBe(process.pid);
-    expect(runtime?.schemaVersion).toBe(1);
+    // 控制面已迁移到 v2（project 表），runtime 必须写真实版本而不是硬编码 1。
+    expect(runtime?.schemaVersion).toBe(2);
     expect(runtime?.port).toBeGreaterThan(0);
   });
 

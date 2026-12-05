@@ -16,7 +16,9 @@ export function readRuntimeFile(home: string): RuntimeFile | undefined {
   try {
     const parsed = JSON.parse(fs.readFileSync(path.join(home, 'runtime.json'), 'utf8')) as Partial<RuntimeFile>;
     if (
-      parsed.schemaVersion === 1 &&
+      typeof parsed.schemaVersion === 'number' &&
+      Number.isInteger(parsed.schemaVersion) &&
+      parsed.schemaVersion >= 1 &&
       typeof parsed.port === 'number' &&
       typeof parsed.token === 'string' &&
       typeof parsed.pid === 'number' &&
