@@ -107,6 +107,17 @@ export interface WorkerRepository {
   update(id: string, patch: WorkerPatchInput): Worker | undefined;
   /** 单条 CAS UPDATE；调用方负责把事件写入同一事务。 */
   applyStatus(id: string, report: WorkerStatusReport, now: string): WorkerStatusUpdate;
+  /**
+   * 服务侧发起的强制状态变更（预算中止 / 后台重启）：CAS 仍用当前版本，
+   * 同状态但原因不同的「attention 换原因」也允许（版本 +1）。
+   * 返回 undefined 表示 CAS 失败（并发改动），由调用方决定重试或报冲突。
+   */
+  forceStatus(
+    id: string,
+    status: Worker['status'],
+    attentionReason: Worker['attentionReason'],
+    now: string,
+  ): Worker | undefined;
   startSession(session: WorkerSession): WorkerSession;
   findSession(sessionId: string): WorkerSession | undefined;
   listSessions(workerId: string): WorkerSession[];
@@ -236,6 +247,24 @@ export function createWorkerRepository(db: DatabaseSync, projectId: string): Wor
         return { ok: false, code: 'stale_status_version', state: workerStatusState(latest) };
       }
       return result;
+    },
+
+    forceStatus: (id, status, attentionReason, now) => {
+      const current = selectById(id);
+      if (!current) return undefined;
+      if (status === 'attention' && attentionReason === null) {
+        throw new Error('attention 状态必须带原因');
+      }
+      const version = db
+        .prepare(
+          `UPDATE worker
+              SET status = ?, wait_reason = NULL, wait_until = NULL, attention_reason = ?,
+                  status_version = status_version + 1, last_activity_at = ?
+            WHERE id = ? AND project_id = ? AND status_version = ?`,
+        )
+        .run(status, status === 'attention' ? attentionReason : null, now, id, projectId, current.statusVersion);
+      if (Number(version.changes) !== 1) return undefined;
+      return selectById(id);
     },
 
     startSession: (session) => {

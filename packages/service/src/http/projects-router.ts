@@ -12,6 +12,12 @@ import type { DispatchService } from '../domain/dispatch.js';
 import { DomainError } from '../domain/errors.js';
 import type { ProjectService } from '../domain/projects.js';
 import type { WorkerService } from '../domain/workers.js';
+import type { UsageService } from '../domain/usage.js';
+import type { BudgetService } from '../domain/budget.js';
+import type { AccountService } from '../domain/account.js';
+import type { AdminService } from '../domain/admin.js';
+import type { ScheduleService } from '../domain/schedule.js';
+import type { PriceWindowService, WorkWindowService } from '../domain/windows.js';
 import type { HandoffService, TemplateService } from '../domain/collaboration.js';
 import type { SessionLogService } from '../domain/session-logs.js';
 import { Router } from './router.js';
@@ -64,6 +70,13 @@ export function createProjectsRouter(
   workers: WorkerService,
   dispatch: DispatchService,
   commands: CommandService,
+  usage: UsageService,
+  budget: BudgetService,
+  accounts: AccountService,
+  admin: AdminService,
+  schedules: ScheduleService,
+  workWindows: WorkWindowService,
+  priceWindows: PriceWindowService,
   channels: ChannelService,
   templates: TemplateService,
   handoffs: HandoffService,
@@ -187,6 +200,205 @@ export function createProjectsRouter(
       res.end(file.content);
     },
   );
+
+  // 账本与计价（P4 T4.1/T4.2）：上报 / 明细 / 汇总 / 调账 / 对账 / 单价表。
+  router.add('POST', '/v1/projects/:slug/workers/:workerId/usage', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 201, usage.ingest(params.slug ?? '', params.workerId ?? '', body));
+  });
+
+  router.add('GET', '/v1/projects/:slug/workers/:workerId/usage', ({ res, params, url }) => {
+    const query: Record<string, string | number> = {};
+    for (const name of ['from', 'to', 'before']) {
+      const value = url.searchParams.get(name);
+      if (value !== null && value.length > 0) query[name] = value;
+    }
+    const limit = queryInt(url, 'limit');
+    if (limit !== undefined) query.limit = limit;
+    sendJson(res, 200, {
+      items: usage.list(params.slug ?? '', params.workerId ?? '', query),
+      nextCursor: null,
+    });
+  });
+
+  router.add('GET', '/v1/projects/:slug/usage/summary', ({ res, params, url }) => {
+    const query: Record<string, string> = {};
+    for (const name of ['workerId', 'from', 'to']) {
+      const value = url.searchParams.get(name);
+      if (value !== null && value.length > 0) query[name] = value;
+    }
+    sendJson(res, 200, usage.summary(params.slug ?? '', query));
+  });
+
+  router.add('POST', '/v1/projects/:slug/usage/adjust', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 201, usage.adjust(params.slug ?? '', body));
+  });
+
+  router.add('POST', '/v1/projects/:slug/usage/reconcile', async ({ req, res, params }) => {
+    const body = (await readJsonBody(req)) as { from?: unknown; to?: unknown; workerId?: unknown };
+    const from = typeof body?.from === 'string' ? body.from : '';
+    const to = typeof body?.to === 'string' ? body.to : '';
+    if (from.length === 0 || to.length === 0) {
+      sendError(res, 400, ERROR_CODES.VALIDATION_FAILED, 'from/to 必填（ISO-8601）');
+      return;
+    }
+    sendJson(
+      res,
+      200,
+      usage.reconcile(params.slug ?? '', {
+        from,
+        to,
+        ...(typeof body?.workerId === 'string' ? { workerId: body.workerId } : {}),
+      }),
+    );
+  });
+
+  router.add('GET', '/v1/projects/:slug/prices', ({ res, params }) => {
+    sendJson(res, 200, { items: usage.listPrices(params.slug ?? ''), nextCursor: null });
+  });
+
+  // 预算（P4 T4.3/T4.5）：查/调额；调额写审计事件。
+  router.add('GET', '/v1/projects/:slug/workers/:workerId/budget', ({ res, params }) => {
+    sendJson(res, 200, budget.view(params.slug ?? '', params.workerId ?? ''));
+  });
+
+  router.add('PATCH', '/v1/projects/:slug/workers/:workerId/budget', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const operator =
+      body !== null && typeof body === 'object' && typeof (body as { operator?: unknown }).operator === 'string'
+        ? (body as { operator: string }).operator
+        : 'owner';
+    const patch =
+      body !== null && typeof body === 'object' && 'patch' in (body as Record<string, unknown>)
+        ? (body as { patch: unknown }).patch
+        : body;
+    sendJson(res, 200, budget.update(params.slug ?? '', params.workerId ?? '', patch, operator));
+  });
+
+  // 账户（P4 T4.6）：只暴露 name/note/hasPassword；密码正文永不出 API/事件/日志。
+  router.add('GET', '/v1/projects/:slug/accounts', ({ res, params }) => {
+    sendJson(res, 200, { items: accounts.list(params.slug ?? ''), nextCursor: null });
+  });
+
+  router.add('POST', '/v1/projects/:slug/accounts', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const account = accounts.create(params.slug ?? '', body);
+    sendJson(res, 201, account, {
+      location: `/v1/projects/${encodeURIComponent(params.slug ?? '')}/accounts/${account.id}`,
+    });
+  });
+
+  router.add('GET', '/v1/projects/:slug/accounts/:accountId', ({ res, params }) => {
+    sendJson(res, 200, accounts.get(params.slug ?? '', params.accountId ?? ''));
+  });
+
+  router.add('PATCH', '/v1/projects/:slug/accounts/:accountId', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, accounts.update(params.slug ?? '', params.accountId ?? '', body));
+  });
+
+  router.add('DELETE', '/v1/projects/:slug/accounts/:accountId', ({ res, params }) => {
+    sendJson(res, 200, accounts.delete(params.slug ?? '', params.accountId ?? ''));
+  });
+
+  router.add('POST', '/v1/projects/:slug/accounts/:accountId/bind', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, accounts.bind(params.slug ?? '', params.accountId ?? '', body));
+  });
+
+  // 后台工人管理（P4 T4.5）：列表 / 中止 / 重启 / 立即放行 / 审计。
+  router.add('GET', '/v1/projects/:slug/admin/workers', ({ res, params }) => {
+    sendJson(res, 200, { items: admin.list(params.slug ?? ''), nextCursor: null });
+  });
+
+  router.add('POST', '/v1/projects/:slug/admin/workers/:workerId/interrupt', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, admin.interrupt(params.slug ?? '', params.workerId ?? '', body));
+  });
+
+  router.add('POST', '/v1/projects/:slug/admin/workers/:workerId/restart', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, admin.restart(params.slug ?? '', params.workerId ?? '', body));
+  });
+
+  router.add('POST', '/v1/projects/:slug/admin/workers/:workerId/dispatch-now', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, admin.dispatchNow(params.slug ?? '', params.workerId ?? '', body));
+  });
+
+  router.add('GET', '/v1/projects/:slug/admin/audit', ({ res, params, url }) => {
+    const limit = queryInt(url, 'limit') ?? 100;
+    sendJson(res, 200, { items: admin.audit(params.slug ?? '', limit), nextCursor: null });
+  });
+
+  // 定时 / 时间窗 / 谷时倍率（P4 T4.9–T4.11）。
+  router.add('GET', '/v1/projects/:slug/schedules', ({ res, params }) => {
+    sendJson(res, 200, { items: schedules.list(params.slug ?? ''), nextCursor: null });
+  });
+
+  router.add('POST', '/v1/projects/:slug/schedules', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const schedule = schedules.create(params.slug ?? '', body);
+    sendJson(res, 201, schedule, {
+      location: `/v1/projects/${encodeURIComponent(params.slug ?? '')}/schedules/${schedule.id}`,
+    });
+  });
+
+  router.add('GET', '/v1/projects/:slug/schedules/:scheduleId', ({ res, params }) => {
+    sendJson(res, 200, schedules.get(params.slug ?? '', params.scheduleId ?? ''));
+  });
+
+  router.add('PATCH', '/v1/projects/:slug/schedules/:scheduleId', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, schedules.update(params.slug ?? '', params.scheduleId ?? '', body));
+  });
+
+  router.add('DELETE', '/v1/projects/:slug/schedules/:scheduleId', ({ res, params }) => {
+    sendJson(res, 200, schedules.delete(params.slug ?? '', params.scheduleId ?? ''));
+  });
+
+  router.add('GET', '/v1/projects/:slug/windows', ({ res, params }) => {
+    sendJson(res, 200, { items: workWindows.list(params.slug ?? ''), nextCursor: null });
+  });
+
+  router.add('POST', '/v1/projects/:slug/windows', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const window = workWindows.create(params.slug ?? '', body);
+    sendJson(res, 201, window, {
+      location: `/v1/projects/${encodeURIComponent(params.slug ?? '')}/windows/${window.id}`,
+    });
+  });
+
+  router.add('PATCH', '/v1/projects/:slug/windows/:windowId', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, workWindows.update(params.slug ?? '', params.windowId ?? '', body));
+  });
+
+  router.add('DELETE', '/v1/projects/:slug/windows/:windowId', ({ res, params }) => {
+    sendJson(res, 200, workWindows.delete(params.slug ?? '', params.windowId ?? ''));
+  });
+
+  router.add('GET', '/v1/projects/:slug/price-windows', ({ res, params }) => {
+    sendJson(res, 200, { items: priceWindows.list(params.slug ?? ''), nextCursor: null });
+  });
+
+  router.add('POST', '/v1/projects/:slug/price-windows', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const window = priceWindows.create(params.slug ?? '', body);
+    sendJson(res, 201, window, {
+      location: `/v1/projects/${encodeURIComponent(params.slug ?? '')}/price-windows/${window.id}`,
+    });
+  });
+
+  router.add('PATCH', '/v1/projects/:slug/price-windows/:windowId', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, priceWindows.update(params.slug ?? '', params.windowId ?? '', body));
+  });
+
+  router.add('DELETE', '/v1/projects/:slug/price-windows/:windowId', ({ res, params }) => {
+    sendJson(res, 200, priceWindows.delete(params.slug ?? '', params.windowId ?? ''));
+  });
 
   // 模板库（T2.8）与交接记录（T2.7）。
   router.add('GET', '/v1/projects/:slug/templates', ({ res, params }) => {

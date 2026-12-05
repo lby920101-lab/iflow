@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  canTransition,
   createInitialWorkerStatus,
   WorkerCreateSchema,
   WorkerPatchSchema,
   WorkerSessionCreateSchema,
   WorkerSessionEndSchema,
   WorkerStatusUpdateSchema,
+  type AttentionReason,
   type Project,
   type Worker,
   type WorkerPatchInput,
@@ -20,6 +22,7 @@ import { DomainError } from './errors.js';
 import type { ProjectStore } from '../store/project.js';
 import type { WorkerRepository } from '../store/worker.js';
 import { createWorkerRepository, WorkerSessionConflictError } from '../store/worker.js';
+import { createAccountRepository } from '../store/account.js';
 import { createTemplateRepository } from '../store/collaboration.js';
 import { withTransaction } from '../store/transaction.js';
 
@@ -64,6 +67,7 @@ export class WorkerService {
     const id = randomUUID();
     const initial = createInitialWorkerStatus();
     const now = new Date().toISOString();
+    if (input.accountId) this.assertAccount(store, project.id, input.accountId);
     const workspacePath = path.resolve(
       input.workspacePath ?? path.join(project.rootPath, 'files', 'workers', id),
     );
@@ -107,11 +111,12 @@ export class WorkerService {
   }
 
   update(slug: string, workerId: string, raw: unknown): Worker {
-    const { store, repo } = this.writableContext(slug);
+    const { project, store, repo } = this.writableContext(slug);
     const current = this.findOrThrow(repo, workerId);
     const patch: WorkerPatchInput = parse(WorkerPatchSchema, raw);
     const fields = Object.keys(patch);
     if (fields.length === 0) return current;
+    if (patch.accountId) this.assertAccount(store, project.id, patch.accountId);
 
     const updated = withTransaction(store.db, () => {
       const next = repo.update(workerId, patch);
@@ -131,6 +136,58 @@ export class WorkerService {
       status: 'idle',
       statusVersion: current.statusVersion,
     }).worker;
+  }
+
+  /**
+   * 服务侧发起的强制状态变更（P4 T4.4：预算硬中止 → attention；T4.5：后台重启 → idle）。
+   *
+   * 与插件上报共用 `status_version` CAS，但由服务自己推进版本：
+   * 插件稍后按旧版本上报 idle 会被丢弃，避免「刚中止就被自己复位」。
+   */
+  systemSetStatus(
+    slug: string,
+    workerId: string,
+    input: {
+      status: 'idle' | 'attention' | 'paused';
+      attentionReason?: AttentionReason | null;
+      reason: string;
+      actor?: string;
+    },
+  ): Worker {
+    const { store, repo } = this.writableContext(slug);
+    const current = this.findOrThrow(repo, workerId);
+    if (input.status === 'attention' && !input.attentionReason) {
+      throw DomainError.validation('attention 状态必须带原因', { workerId });
+    }
+    if (!canTransition(current.status, input.status)) {
+      throw DomainError.conflict('非法状态迁移', {
+        workerId,
+        from: current.status,
+        to: input.status,
+      });
+    }
+    const now = new Date().toISOString();
+    return withTransaction(store.db, () => {
+      const updated = repo.forceStatus(
+        workerId,
+        input.status,
+        input.status === 'attention' ? (input.attentionReason ?? null) : null,
+        now,
+      );
+      if (!updated) {
+        throw DomainError.conflict('工人状态在本次操作期间被并发修改，请重试', { workerId });
+      }
+      store.appendEvent('worker/status_system', {
+        workerId,
+        from: current.status,
+        to: updated.status,
+        attentionReason: updated.attentionReason,
+        reason: input.reason,
+        actor: input.actor ?? 'owner',
+        statusVersion: updated.statusVersion,
+      });
+      return updated;
+    });
   }
 
   /** 插件上报状态：CAS 丢弃乱序；失败不改库（T2.1/T2.2）。 */
@@ -259,6 +316,13 @@ export class WorkerService {
     const worker = repo.find(workerId);
     if (!worker) throw DomainError.notFound(`工人不存在: ${workerId}`, { workerId });
     return worker;
+  }
+
+  /** 账户必须在同一项目里存在（P4 T4.6 绑定校验）。 */
+  private assertAccount(store: ProjectStore, projectId: string, accountId: string): void {
+    if (!createAccountRepository(store.db, projectId).find(accountId)) {
+      throw DomainError.notFound(`账户不存在: ${accountId}`, { accountId });
+    }
   }
 }
 

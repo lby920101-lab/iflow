@@ -7,7 +7,10 @@ import { runMigrations, type Migration } from './migrate.js';
  * 数据面迁移：v1 = `_meta`，v2 = `event_log`，v3 = `worker` / `worker_session`，
  * v4 = `work_request` / `dispatch_lease`（overall.md §5；P2 T2.3 调度），
  * v5 = `worker_template` / `handoff`，v6 = `dispatch_command`（P3 T3.0），
- * v7 = `channel` / `channel_member` / `message` / `message_fts`（P3 T3.1）。
+ * v7 = `channel` / `channel_member` / `message` / `message_fts`（P3 T3.1），
+ * v8 = `model_price` / `usage_record`（P4 T4.1/T4.2 账本与计价），
+ * v9 = `worker_budget`（T4.3），v10 = `account`（T4.6），
+ * v11 = `schedule` / `work_window` / `price_window`（T4.9–T4.11）。
  */
 const PROJECT_MIGRATIONS: Migration[] = [
   { version: 1, statements: [] },
@@ -215,6 +218,152 @@ const PROJECT_MIGRATIONS: Migration[] = [
       `CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(body, tokenize='trigram')`,
     ],
   },
+  {
+    // P4 T4.1/T4.2：按 session+event_seq 幂等的 usage 账本；单价表带 effective_from。
+    // cost_micros 是 1e-6 分的精确值，用于避免逐条取整把低价 step 抹成 0 分；
+    // cost_cents 是契约字段（整数分，由 micros 一次 half-up 得到）。
+    version: 8,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS model_price (
+         model TEXT NOT NULL,
+         effective_from TEXT NOT NULL,
+         input_per_mtok_cents INTEGER NOT NULL,
+         output_per_mtok_cents INTEGER NOT NULL,
+         cache_read_per_mtok_cents INTEGER NOT NULL,
+         note TEXT,
+         PRIMARY KEY (model, effective_from)
+       )`,
+      `CREATE TABLE IF NOT EXISTS usage_record (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         worker_id TEXT NOT NULL,
+         kind TEXT NOT NULL DEFAULT 'usage',
+         session_id TEXT,
+         event_seq INTEGER,
+         turn INTEGER,
+         step INTEGER,
+         attempt INTEGER,
+         model TEXT,
+         input_tokens INTEGER NOT NULL DEFAULT 0,
+         output_tokens INTEGER NOT NULL DEFAULT 0,
+         cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+         cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+         total_tokens INTEGER NOT NULL DEFAULT 0,
+         input_per_mtok_cents INTEGER NOT NULL DEFAULT 0,
+         output_per_mtok_cents INTEGER NOT NULL DEFAULT 0,
+         cache_read_per_mtok_cents INTEGER NOT NULL DEFAULT 0,
+         price_effective_from TEXT,
+         multiplier_bp INTEGER NOT NULL DEFAULT 10000,
+         price_window_id TEXT,
+         base_cost_micros INTEGER NOT NULL DEFAULT 0,
+         cost_micros INTEGER NOT NULL DEFAULT 0,
+         cost_cents INTEGER NOT NULL DEFAULT 0,
+         note TEXT,
+         at TEXT NOT NULL,
+         created_at TEXT NOT NULL,
+         UNIQUE (session_id, event_seq)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_usage_record_worker_at ON usage_record (project_id, worker_id, at)`,
+      `CREATE INDEX IF NOT EXISTS idx_usage_record_at ON usage_record (project_id, at)`,
+      `CREATE INDEX IF NOT EXISTS idx_usage_record_session ON usage_record (project_id, session_id, event_seq)`,
+      `CREATE INDEX IF NOT EXISTS idx_usage_record_model ON usage_record (project_id, model, at)`,
+      // 内置默认价（分 / 百万 tokens；DeepSeek 2026 高峰价，谷时由 price_window 乘 5000bp）。
+      `INSERT OR IGNORE INTO model_price
+         (model, effective_from, input_per_mtok_cents, output_per_mtok_cents, cache_read_per_mtok_cents, note)
+       VALUES
+         ('deepseek-flash', '2026-01-01T00:00:00.000Z', 200, 800, 4,
+          '别名 deepseek-v4-flash、deepseek-v4-flash-vision-exp 同价；高峰价（分/百万 tokens），谷时由 price_window 乘 5000bp'),
+         ('deepseek-v4-pro', '2026-01-01T00:00:00.000Z', 900, 2700, 30,
+          '高峰价（分/百万 tokens）；谷时由 price_window 乘 5000bp'),
+         ('deepseek-chat', '2025-09-06T00:00:00.000Z', 200, 800, 4, '旧模型名，仅供历史账'),
+         ('deepseek-reasoner', '2025-09-06T00:00:00.000Z', 200, 1600, 14, '旧模型名，仅供历史账')`,
+    ],
+  },
+  {
+    // P4 T4.3：工人预算（总额 / 单任务 / 周期 + 软阈值）。单行即全部配置，缺行按缺省值。
+    version: 9,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS worker_budget (
+         worker_id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         currency TEXT NOT NULL DEFAULT 'CNY',
+         total_cents INTEGER,
+         per_task_cents INTEGER,
+         period TEXT NOT NULL DEFAULT 'total',
+         warn_ratio_bp INTEGER NOT NULL DEFAULT 8000,
+         warned_at TEXT,
+         updated_at TEXT NOT NULL,
+         FOREIGN KEY (worker_id) REFERENCES worker (id)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_worker_budget_project ON worker_budget (project_id, worker_id)`,
+    ],
+  },
+  {
+    // P4 T4.6：账户只做身份区分；密码正文在 600/ACL 文件里，库里只存引用。
+    version: 10,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS account (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         name TEXT NOT NULL,
+         note TEXT,
+         secret_ref TEXT,
+         created_at TEXT NOT NULL,
+         updated_at TEXT NOT NULL,
+         UNIQUE (project_id, name)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_account_project ON account (project_id, created_at)`,
+    ],
+  },
+  {
+    // P4 T4.9–T4.11：定时、工作窗口、谷时倍率。
+    version: 11,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS schedule (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         worker_id TEXT NOT NULL,
+         kind TEXT NOT NULL,
+         expr TEXT NOT NULL,
+         tz TEXT NOT NULL,
+         catchup TEXT NOT NULL DEFAULT 'skip',
+         payload_json TEXT NOT NULL DEFAULT '{}',
+         enabled INTEGER NOT NULL DEFAULT 1,
+         next_run_at TEXT,
+         last_run_at TEXT,
+         created_at TEXT NOT NULL,
+         updated_at TEXT NOT NULL,
+         FOREIGN KEY (worker_id) REFERENCES worker (id)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_schedule_due ON schedule (project_id, enabled, next_run_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_schedule_worker ON schedule (project_id, worker_id)`,
+      `CREATE TABLE IF NOT EXISTS work_window (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         weekdays_json TEXT NOT NULL,
+         start_min INTEGER NOT NULL,
+         end_min INTEGER NOT NULL,
+         tz TEXT NOT NULL,
+         enforce TEXT NOT NULL DEFAULT 'batch',
+         enabled INTEGER NOT NULL DEFAULT 1,
+         created_at TEXT NOT NULL
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_work_window_project ON work_window (project_id, enabled)`,
+      `CREATE TABLE IF NOT EXISTS price_window (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         model TEXT,
+         weekdays_json TEXT NOT NULL,
+         start_min INTEGER NOT NULL,
+         end_min INTEGER NOT NULL,
+         tz TEXT NOT NULL,
+         multiplier_bp INTEGER NOT NULL,
+         enabled INTEGER NOT NULL DEFAULT 1,
+         created_at TEXT NOT NULL
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_price_window_project ON price_window (project_id, enabled, model)`,
+    ],
+  },
 ];
 
 interface EventRow {
@@ -231,6 +380,8 @@ export interface ProjectStore {
   /** 追加一条事件；`project_id` 由闭包绑定，调用方无法越权写入别的项目（R8）。 */
   appendEvent(type: string, payload: unknown): EventRecord;
   listEvents(since: number, limit: number): EventRecord[];
+  /** 审计流水（admin/* 与 budget/*），最新在前。 */
+  listAudit(limit: number): EventRecord[];
   close(): void;
 }
 
@@ -258,6 +409,21 @@ export function openProjectStore(file: string, projectId: string): ProjectStore 
            ORDER BY seq ASC LIMIT ?`,
         )
         .all(projectId, since, limit) as unknown as EventRow[];
+      return rows.map((row) => ({
+        seq: row.seq,
+        type: row.type,
+        payload: JSON.parse(row.payload_json) as unknown,
+        at: row.at,
+      }));
+    },
+    listAudit: (limit) => {
+      const rows = db
+        .prepare(
+          `SELECT seq, type, payload_json, at FROM event_log
+           WHERE project_id = ? AND (type LIKE 'admin/%' OR type LIKE 'budget/%')
+           ORDER BY seq DESC LIMIT ?`,
+        )
+        .all(projectId, limit) as unknown as EventRow[];
       return rows.map((row) => ({
         seq: row.seq,
         type: row.type,

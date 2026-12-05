@@ -103,10 +103,20 @@ export interface DispatchRepository {
   listOpenRequests(workerId?: string): WorkRequest[];
   /** 当前可派工的 queued 请求（按优先级、created_at）。 */
   listEligible(workerId: string, nowIso: string, limit: number): WorkRequest[];
+  /** 该工人全部 queued 请求（闸门拒绝时回填 defer_reason 用）。 */
+  listQueued(workerId: string): WorkRequest[];
+  /** 写去重原因；`status='deferred'` 时同时置 deferred 与 next_attempt_at。 */
+  deferRequests(requestIds: string[], reasonJson: string, status: 'queued' | 'deferred', nextAttemptAt: string | null): number;
+  /** 到点的 deferred 请求放回队列；返回被放行的请求（事件由领域层写）。 */
+  releaseDueDeferred(nowIso: string): WorkRequest[];
+  /** 「立即执行一次」：把某工人所有 deferred 请求放回队列（人工越过时间窗）。 */
+  releaseDeferredForWorker(workerId: string, reasonJson: string | null): WorkRequest[];
   earliestReadyAt(workerId: string): string | null;
   markLeased(requestIds: string[]): number;
   countActiveLeases(): number;
   listActiveLeases(workerId?: string): DispatchLease[];
+  /** 该工人最近一次租约（按 acquired_at 倒序）；单任务预算用它切任务起点。 */
+  lastLease(workerId: string): DispatchLease | undefined;
   findLease(id: string): DispatchLease | undefined;
   insertLease(lease: DispatchLease): void;
   updateLeaseStatus(id: string, status: DispatchLeaseStatus): void;
@@ -196,6 +206,64 @@ export function createDispatchRepository(db: DatabaseSync, projectId: string): D
         .all(projectId, workerId, nowIso, limit) as unknown as WorkRequestRow[];
       return rows.map(toRequest);
     },
+    listQueued: (workerId) => {
+      const rows = db
+        .prepare(`SELECT * FROM work_request WHERE project_id = ? AND worker_id = ? AND status = 'queued' ORDER BY created_at, id`)
+        .all(projectId, workerId) as unknown as WorkRequestRow[];
+      return rows.map(toRequest);
+    },
+    deferRequests: (requestIds, reasonJson, status, nextAttemptAt) => {
+      if (requestIds.length === 0) return 0;
+      const result = db
+        .prepare(
+          `UPDATE work_request
+              SET status = ?, defer_reason = ?, next_attempt_at = ?
+            WHERE project_id = ? AND status IN ('queued','deferred') AND id IN (${placeholders(requestIds.length)})`,
+        )
+        .run(status, reasonJson, nextAttemptAt, projectId, ...requestIds);
+      return Number(result.changes);
+    },
+    releaseDueDeferred: (nowIso) => {
+      const rows = db
+        .prepare(
+          `SELECT * FROM work_request
+            WHERE project_id = ? AND status = 'deferred'
+              AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?
+            ORDER BY next_attempt_at, id`,
+        )
+        .all(projectId, nowIso) as unknown as WorkRequestRow[];
+      const released: WorkRequest[] = [];
+      for (const row of rows) {
+        db.prepare(
+          `UPDATE work_request
+              SET status = 'queued', defer_reason = NULL, next_attempt_at = NULL
+            WHERE id = ? AND project_id = ? AND status = 'deferred'`,
+        ).run(row.id, projectId);
+        const next = selectRequest(row.id);
+        if (next) released.push(next);
+      }
+      return released;
+    },
+    releaseDeferredForWorker: (workerId, reasonJson) => {
+      const rows = db
+        .prepare(
+          `SELECT * FROM work_request
+            WHERE project_id = ? AND worker_id = ? AND status = 'deferred'
+            ORDER BY created_at, id`,
+        )
+        .all(projectId, workerId) as unknown as WorkRequestRow[];
+      const released: WorkRequest[] = [];
+      for (const row of rows) {
+        db.prepare(
+          `UPDATE work_request
+              SET status = 'queued', defer_reason = ?, next_attempt_at = NULL
+            WHERE id = ? AND project_id = ? AND status = 'deferred'`,
+        ).run(reasonJson, row.id, projectId);
+        const next = selectRequest(row.id);
+        if (next) released.push(next);
+      }
+      return released;
+    },
     earliestReadyAt: (workerId) => {
       const row = db
         .prepare(
@@ -210,7 +278,7 @@ export function createDispatchRepository(db: DatabaseSync, projectId: string): D
       const result = db
         .prepare(
           `UPDATE work_request
-              SET status = 'leased', attempts = attempts + 1
+              SET status = 'leased', attempts = attempts + 1, defer_reason = NULL, next_attempt_at = NULL
             WHERE project_id = ? AND status = 'queued' AND id IN (${placeholders(requestIds.length)})`,
         )
         .run(projectId, ...requestIds);
@@ -235,6 +303,14 @@ export function createDispatchRepository(db: DatabaseSync, projectId: string): D
       return rows.map(toLease);
     },
     findLease: selectLease,
+    lastLease: (workerId) => {
+      const row = db
+        .prepare(
+          `SELECT * FROM dispatch_lease WHERE project_id = ? AND worker_id = ? ORDER BY acquired_at DESC LIMIT 1`,
+        )
+        .get(projectId, workerId) as unknown as DispatchLeaseRow | undefined;
+      return row ? toLease(row) : undefined;
+    },
     insertLease: (lease) => {
       db.prepare(
         `INSERT INTO dispatch_lease (id, project_id, worker_id, request_ids_json, acquired_at, heartbeat_at, expires_at, status)

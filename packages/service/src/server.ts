@@ -20,9 +20,15 @@ import {
 import { loadConfig } from './config.js';
 import { ChannelService } from './domain/channels.js';
 import { CommandService, type CommandServiceOptions } from './domain/commands.js';
+import { BudgetService } from './domain/budget.js';
+import { AccountService } from './domain/account.js';
 import { DispatchService, type DispatchOptions } from './domain/dispatch.js';
+import { AdminService } from './domain/admin.js';
+import { ScheduleService } from './domain/schedule.js';
+import { PriceWindowService, WorkWindowService } from './domain/windows.js';
 import { HandoffService, TemplateService } from './domain/collaboration.js';
 import { SessionLogService } from './domain/session-logs.js';
+import { UsageService } from './domain/usage.js';
 import { DomainError } from './domain/errors.js';
 import { ProjectService } from './domain/projects.js';
 import { WorkerService } from './domain/workers.js';
@@ -67,6 +73,8 @@ export interface StartOptions {
   commands?: CommandServiceOptions;
   /** DSH_HOME（会话日志索引/读取；默认环境变量或 ~/.dsh）。 */
   dshHome?: string;
+  /** 测试注入时钟（毫秒）；缺省 Date.now。窗口/cron/预算周期都读它。 */
+  now?: () => number;
 }
 
 export interface StartedService {
@@ -176,10 +184,21 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
     activeHomes.delete(home);
     throw error;
   }
+  const clock = options.now === undefined ? {} : { now: options.now };
   const projects = new ProjectService({ home, control, logger });
   const workers = new WorkerService({ projects, logger });
-  const dispatch = new DispatchService({ projects, workers, logger }, options.dispatch ?? {});
-  const commands = new CommandService({ projects, workers, logger }, options.commands ?? {});
+  const accounts = new AccountService({ projects, workers, logger });
+  const budget = new BudgetService({ projects, workers, logger, ...clock });
+  const workWindow = new WorkWindowService({ projects, logger, ...clock });
+  const priceWindow = new PriceWindowService({ projects, logger, ...clock });
+  const dispatch = new DispatchService({ projects, workers, logger, budget, workWindow }, { ...(options.dispatch ?? {}), ...clock });
+  const commands = new CommandService({ projects, workers, logger }, { ...(options.commands ?? {}), ...clock });
+  budget.setInterruptPort({
+    interrupt: (slug, workerId, reason) => {
+      commands.enqueue(slug, { workerId, kind: 'interrupt', reason });
+      commands.wake();
+    },
+  });
   const channels = new ChannelService({ projects, workers, dispatch, commands, logger });
   const templates = new TemplateService({ projects, logger });
   const handoffs = new HandoffService({ projects, logger });
@@ -188,11 +207,38 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
     logger,
     ...(options.dshHome === undefined ? {} : { dshHome: options.dshHome }),
   });
-  const lifecycle = createServiceLifecycle();
-  const router = createProjectsRouter(projects, workers, dispatch, commands, channels, templates, handoffs, logs, {
-    ...(options.events ?? {}),
-    signal: lifecycle.signal,
+  const usage = new UsageService({
+    projects,
+    logs,
+    logger,
+    onUsage: (slug, workerId) => budget.afterUsage(slug, workerId),
+    priceWindow: (project, model, atMs) => priceWindow.resolve(project, model, atMs),
+    ...clock,
   });
+  const schedules = new ScheduleService({ projects, dispatch, logger, ...clock });
+  const admin = new AdminService({ projects, workers, usage, budget, dispatch, commands, logger, ...clock });
+  const lifecycle = createServiceLifecycle();
+  const router = createProjectsRouter(
+    projects,
+    workers,
+    dispatch,
+    commands,
+    usage,
+    budget,
+    accounts,
+    admin,
+    schedules,
+    workWindow,
+    priceWindow,
+    channels,
+    templates,
+    handoffs,
+    logs,
+    {
+      ...(options.events ?? {}),
+      signal: lifecycle.signal,
+    },
+  );
   const limiter = createRateLimiter(options.rateLimit?.global);
   const dispatchLimiter = createRateLimiter({
     limit: DEFAULT_DISPATCH_RATE_LIMIT,
@@ -200,7 +246,12 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   });
   const ticker = new TickHost({
     intervalMs: options.tick?.intervalMs ?? DEFAULT_DISPATCH_TICK_MS,
-    run: options.tick?.run ?? (() => dispatch.tick()),
+    run:
+      options.tick?.run ??
+      (async () => {
+        await dispatch.tick();
+        schedules.tick();
+      }),
     logger,
   });
   const token = options.token ?? config.token ?? crypto.randomBytes(32).toString('hex');
@@ -394,6 +445,14 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
 
   // 启动对账：回收上次进程遗留、且已过 TTL 的孤儿租约（未到期不动）。
   await dispatch.startupScan();
+  // 定时补算（T4.9）：停机期间错过的触发点按 catchup 策略处理。
+  schedules.startupCatchup();
+  // 日终对账（T4.1）：只核对昨天，差异写事件；不阻塞就绪。
+  void usage.startupReconcile().catch((error: unknown) => {
+    logger.warn('usage startup reconcile crashed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  });
 
   const ready: ReadyLine = {
     port: runtime.port,

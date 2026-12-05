@@ -1,4 +1,5 @@
 import type {
+  UsageIngestResponse,
   WorkerSession,
   WorkerSessionCreateInput,
   WorkerSessionEndInput,
@@ -6,7 +7,13 @@ import type {
   WorkerStatusResponse,
 } from '@iflow/shared';
 import type { ServiceClient } from '../service/client.js';
-import type { WorkerSessionSync, WorkerStatusSync, WorkerStatusSyncResult } from './manager.js';
+import type {
+  WorkerSessionSync,
+  WorkerStatusSync,
+  WorkerStatusSyncResult,
+  WorkerUsageSync,
+} from './manager.js';
+import type { UsageSample } from './usage.js';
 
 function workerPath(project: string, workerId: string): string {
   return `/v1/projects/${encodeURIComponent(project)}/workers/${encodeURIComponent(workerId)}`;
@@ -40,5 +47,22 @@ export function createWorkerSessionSync(client: ServiceClient): WorkerSessionSyn
         `${workerPath(project, workerId)}/sessions/${encodeURIComponent(sessionId)}/end`,
         { method: 'POST', body: input },
       ),
+  };
+}
+
+/**
+ * usage 上报端口 → 服务 `POST .../workers/{id}/usage`（P4 T4.1）。
+ *
+ * 服务端按 `sessionId + eventSeq` 幂等，失败重试安全；插件侧缓冲与重试在
+ * `WorkerSessionManager.drainUsage` 里。
+ */
+export function createWorkerUsageSync(client: ServiceClient): WorkerUsageSync {
+  return {
+    record: (project: string, workerId: string, samples: UsageSample[]): Promise<unknown> =>
+      client.request<UsageIngestResponse>(`${workerPath(project, workerId)}/usage`, {
+        method: 'POST',
+        body: { records: samples },
+        timeoutMs: 10_000,
+      }),
   };
 }

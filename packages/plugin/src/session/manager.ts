@@ -17,6 +17,7 @@ import type {
 } from '../host.js';
 import { createUserMessage } from './messages.js';
 import { createPresetSetup, type AgentSetup } from './preset.js';
+import { attachUsageCollector, type UsageSample } from './usage.js';
 
 export const DEFAULT_TURN_TIMEOUT_MS = 5 * 60_000;
 
@@ -84,6 +85,16 @@ export interface WorkerSessionSync {
   end?(project: string, workerId: string, sessionId: string, input: WorkerSessionEndInput): Promise<unknown>;
 }
 
+/** usage 上报端口（服务侧 `usage_record` 账本，P4 T4.1）。 */
+export interface WorkerUsageSync {
+  record(project: string, workerId: string, samples: UsageSample[]): Promise<unknown>;
+}
+
+/** 单次 flush 的最大批量；服务端 schema 上限 200。 */
+const USAGE_BATCH_SIZE = 200;
+/** 内存里最多保留多少条未上报样本；超过丢最旧的并显式报错（计费有损必须可见）。 */
+const USAGE_BUFFER_LIMIT = 5_000;
+
 export interface WorkerSessionSpec {
   /** 项目 slug：状态/会话同步端点按项目收口。 */
   project: string;
@@ -131,6 +142,8 @@ export interface WorkerSessionManagerOptions {
   logger: HostLogger;
   status?: WorkerStatusSync;
   sessions?: WorkerSessionSync;
+  /** usage 账本上报端口（P4 T4.1）；缺省只采集不落库（单测/降级）。 */
+  usage?: WorkerUsageSync;
   /** 单次 turn 等待上限；默认 5 分钟。 */
   timeoutMs?: number;
 }
@@ -149,6 +162,12 @@ interface SessionEntry {
   /** 本 turn 的 `turn/end.reason.kind==='error'`（whenIdle 不会 reject）。 */
   turnError?: SessionTurnError;
   offEvent?: () => void;
+  /** usage 采集：先入内存缓冲，再异步批量上报（服务短暂不可用不阻塞 turn）。 */
+  offUsage?: () => void;
+  usageBuffer: UsageSample[];
+  usageTimer?: ReturnType<typeof setTimeout>;
+  /** 串行化 flush，避免定时器与 turn 结束同时上报同一批样本。 */
+  usageQueue: Promise<void>;
   /** 重启幂等：重复点击共享同一个 promise。 */
   restarting?: Promise<WorkerSessionInfo>;
 }
@@ -214,6 +233,49 @@ export class WorkerSessionManager {
     if (entry.waitTimer) {
       clearTimeout(entry.waitTimer);
       entry.waitTimer = undefined;
+    }
+  }
+
+  /**
+   * 把当前缓冲的 usage 立即上报（P4 T4.1）。
+   *
+   * turn 结束/重启/释放会话前调用；失败不抛出到 turn，缓冲保留待下次重试。
+   * 上报是幂等的（服务端按 sessionId+eventSeq 去重），所以失败重试安全。
+   */
+  async flushUsage(workerId: string): Promise<void> {
+    const entry = this.sessions.get(workerId);
+    if (!entry) return;
+    const task = entry.usageQueue.then(() => this.drainUsage(entry));
+    entry.usageQueue = task.catch(() => undefined);
+    await task;
+  }
+
+  private scheduleUsageFlush(entry: SessionEntry): void {
+    if (!this.options.usage) return;
+    if (entry.usageTimer) return;
+    entry.usageTimer = setTimeout(() => {
+      entry.usageTimer = undefined;
+      void this.flushUsage(entry.info.workerId).catch(() => undefined);
+    }, 0);
+    entry.usageTimer.unref?.();
+  }
+
+  private async drainUsage(entry: SessionEntry): Promise<void> {
+    const usage = this.options.usage;
+    if (!usage) return;
+    while (entry.usageBuffer.length > 0) {
+      const batch = entry.usageBuffer.slice(0, USAGE_BATCH_SIZE);
+      try {
+        await usage.record(entry.info.project, entry.info.workerId, batch);
+        entry.usageBuffer.splice(0, batch.length);
+      } catch (error) {
+        this.options.logger.warn(
+          `[iflow] usage 上报失败 worker=${entry.info.workerId} pending=${entry.usageBuffer.length}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        return;
+      }
     }
   }
 
@@ -351,6 +413,9 @@ export class WorkerSessionManager {
     const entry = this.sessions.get(workerId);
     if (!entry) return;
     this.clearWait(workerId);
+    entry.offUsage?.();
+    // 最后一次 best-effort 上报：失败只告警，不阻塞关闭。
+    await this.flushUsage(workerId).catch(() => undefined);
     this.sessions.delete(workerId);
     entry.offEvent?.();
     if (entry.agent.status === 'running') {
@@ -394,6 +459,8 @@ export class WorkerSessionManager {
       }
       throw error;
     } finally {
+      // 先结清 usage 再释放 active：runner 的 settle 在 send() 之后，账本先于请求入账。
+      await this.flushUsage(entry.info.workerId).catch(() => undefined);
       entry.active = false;
     }
   }
@@ -487,6 +554,8 @@ export class WorkerSessionManager {
       queue: Promise.resolve(),
       active: false,
       waiting: false,
+      usageBuffer: [],
+      usageQueue: Promise.resolve(),
     };
     const ctx = handle.agent.ctx;
     if (ctx) {
@@ -500,6 +569,25 @@ export class WorkerSessionManager {
         if (reason?.kind !== 'error') return;
         entry.turnError = new SessionTurnError(reason.error?.message ?? 'turn 以错误结束', reason.error?.code);
       });
+      if (this.options.usage) {
+        entry.offUsage = attachUsageCollector(handle.agent, {
+          onChange: (sample) => {
+            entry.usageBuffer.push(sample);
+            if (entry.usageBuffer.length > USAGE_BUFFER_LIMIT) {
+              const dropped = entry.usageBuffer.splice(0, entry.usageBuffer.length - USAGE_BUFFER_LIMIT);
+              this.options.logger.error(
+                `[iflow] usage 缓冲溢出 worker=${info.workerId} dropped=${dropped.length}（计费有损，请检查服务）`,
+              );
+            }
+            this.scheduleUsageFlush(entry);
+          },
+          onError: (error) => {
+            this.options.logger.warn(
+              `[iflow] usage 采集失败 worker=${info.workerId}: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          },
+        });
+      }
     }
     return entry;
   }

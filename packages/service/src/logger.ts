@@ -1,4 +1,5 @@
 import { hostname } from 'node:os';
+import { redactValue } from './http/redact.js';
 
 /** 结构化日志（JSON Lines 写 stderr；stdout 只留给 IFLOW_READY 握手行）。 */
 export interface Logger {
@@ -16,14 +17,14 @@ export interface LoggerOptions {
 export function createLogger(options: LoggerOptions = {}): Logger {
   const write = options.write ?? ((line: string) => process.stderr.write(line));
   const emit = (level: 'debug' | 'info' | 'warn' | 'error', message: string, fields?: Record<string, unknown>): void => {
-    write(
-      `${JSON.stringify({
-        ts: new Date().toISOString(),
-        level,
-        msg: message,
-        ...fields,
-      })}\n`,
-    );
+    // 统一出口脱敏（T4.7）：日志全链路不出现明文凭据/密码。
+    const record = redactValue({
+      ts: new Date().toISOString(),
+      level,
+      msg: message,
+      ...fields,
+    });
+    write(`${JSON.stringify(record)}\n`);
   };
   return {
     debug: (message, fields) => emit('debug', message, fields),

@@ -170,3 +170,21 @@ export * from './search.js';
 
 /** 频道/成员/消息契约（P3 T3.1）。 */
 export * from './channel.js';
+
+/** 时区 / 时间窗 / cron 纯函数（P4 T4.9/T4.10）。 */
+export * from './time.js';
+
+/** 金额折算与单价表（P4 T4.2）。 */
+export * from './budget.js';
+
+/** usage 账本 / 预算 / 汇总契约（P4 T4.1/T4.3）。 */
+export * from './usage.js';
+
+/** 账户契约（P4 T4.6：身份区分、可选密码文件）。 */
+export * from './account.js';
+
+/** 后台工人管理与调度可视化契约（P4 T4.5/T4.12）。 */
+export * from './admin.js';
+
+/** 定时 / 时间窗 / 谷时倍率契约（P4 T4.9–T4.11）。 */
+export * from './schedule.js';

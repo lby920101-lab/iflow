@@ -130,6 +130,41 @@ export const DispatchSettleResponseSchema = z.object({
   requests: z.array(WorkRequestSchema),
 });
 
+/**
+ * `work_request.defer_reason` 的结构（T4.10 / R11）。
+ *
+ * 契约里 `deferReason` 是字符串；为了同时表达「为什么没派工」与「下次何时放行」，
+ * 统一存 JSON：`{"code":"work_window","nextAt":"2026-12-06T01:00:00.000Z"}`。
+ * 旧值/非 JSON 文本按纯 reason 处理，不抛错（历史数据可读）。
+ */
+export interface WorkRequestDefer {
+  code: string;
+  nextAt?: string;
+}
+
+export function encodeDeferReason(reason: WorkRequestDefer): string {
+  return JSON.stringify(reason);
+}
+
+export function decodeDeferReason(raw: string | null): WorkRequestDefer | undefined {
+  if (raw === null || raw.length === 0) return undefined;
+  const text = raw.trim();
+  if (text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text) as { code?: unknown; nextAt?: unknown };
+      if (typeof parsed.code === 'string' && parsed.code.length > 0) {
+        return {
+          code: parsed.code,
+          ...(typeof parsed.nextAt === 'string' && parsed.nextAt.length > 0 ? { nextAt: parsed.nextAt } : {}),
+        };
+      }
+    } catch {
+      // 落到纯文本分支。
+    }
+  }
+  return { code: text };
+}
+
 /** `GET /dispatch/queue`：UI 展示排队与活跃租约。 */
 export const DispatchQueueSchema = z.object({
   requests: z.array(WorkRequestSchema),

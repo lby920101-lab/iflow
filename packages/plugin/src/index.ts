@@ -15,8 +15,9 @@ import {
   WorkerSessionManager,
   type WorkerSessionSync,
   type WorkerStatusSync,
+  type WorkerUsageSync,
 } from './session/manager.js';
-import { createWorkerSessionSync, createWorkerStatusSync } from './session/status-client.js';
+import { createWorkerSessionSync, createWorkerStatusSync, createWorkerUsageSync } from './session/status-client.js';
 import { createWorkerWaitTool } from './tools/worker-wait.js';
 import { createWorkerTools } from './tools/worker-tools.js';
 import { createHandoffTools } from './tools/handoff-tools.js';
@@ -185,6 +186,7 @@ export function apply(ctx: HostContext, config: Config = {}): void {
   let client: ServiceClient | undefined;
   let statusSync: WorkerStatusSync | undefined;
   let sessionSync: WorkerSessionSync | undefined;
+  let usageSync: WorkerUsageSync | undefined;
   const sessions = new WorkerSessionManager({
     agents: ctx.agents,
     logger,
@@ -194,6 +196,12 @@ export function apply(ctx: HostContext, config: Config = {}): void {
         statusSync
           ? statusSync.update(project, workerId, report)
           : Promise.reject(new Error('iflow 服务尚未就绪，无法同步工人状态')),
+    },
+    usage: {
+      record: (project, workerId, samples) =>
+        usageSync
+          ? usageSync.record(project, workerId, samples)
+          : Promise.reject(new Error('iflow 服务尚未就绪，无法上报 usage')),
     },
     sessions: {
       start: (project, workerId, input) =>
@@ -231,6 +239,7 @@ export function apply(ctx: HostContext, config: Config = {}): void {
     }
     statusSync = createWorkerStatusSync(client);
     sessionSync = createWorkerSessionSync(client);
+    usageSync = createWorkerUsageSync(client);
     if (config.dispatch?.enabled === false) return;
     const dispatch = config.dispatch ?? {};
     pluginRuntime.runner = new DispatchRunner({

@@ -36,6 +36,18 @@ describe('workbench SPA', () => {
     expect(html).toContain('LIKE 兜底');
   });
 
+  it('ships the admin workers and dispatch views (T4.5/T4.12)', () => {
+    const html = renderWorkbench(model);
+    expect(html).toContain('/admin/workers');
+    expect(html).toContain('/admin/audit');
+    expect(html).toContain('/dispatch/queue');
+    expect(html).toContain('/dispatch-now');
+    expect(html).toContain("t('interrupt')");
+    expect(html).toContain("t('restart')");
+    expect(html).toContain("t('adjustBudget')");
+    expect(html).toContain("t('deferred')");
+  });
+
   it('does not load any external resource', () => {
     const html = renderWorkbench(model);
     const withoutLocal = html.replaceAll('127.0.0.1', '');

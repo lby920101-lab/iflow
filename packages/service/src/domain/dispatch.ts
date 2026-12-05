@@ -7,6 +7,7 @@ import {
   DEFAULT_MERGE_WINDOW_MS,
   DispatchClaimSchema,
   DispatchSettleSchema,
+  encodeDeferReason,
   WorkEnqueueSchema,
   type DispatchClaimInput,
   type DispatchLease,
@@ -16,6 +17,7 @@ import {
   type DispatchHeartbeatResponse,
   type WorkEnqueueResponse,
   type WorkRequest,
+  type WorkRequestPriority,
   type Worker,
 } from '@iflow/shared';
 import { ERROR_CODES } from '@iflow/shared';
@@ -64,45 +66,89 @@ export interface DispatchGateContext {
   repo: DispatchRepository;
   /** `min(项目上限, claim 携带的 availableSlots)`。 */
   effectiveMax: number;
+  /** 本次准备派工的请求（窗口闸门按优先级判断是否只放行 interactive）。 */
+  eligible: WorkRequest[];
+  /** 预算闸门端口（T4.3）；缺省视为不限制。 */
+  budget?: DispatchBudgetPort;
+  /** 时间窗闸门端口（T4.10）；缺省视为不限制。 */
+  workWindow?: DispatchWorkWindowPort;
 }
 
-/** 闸门返回 false 表示本轮不派工（defer/skip），请求留在队列。 */
-export interface DispatchGate {
-  readonly name: string;
-  passes(context: DispatchGateContext): boolean;
+/** 预算闸门端口：由 `BudgetService` 实现，避免 domain 之间硬依赖。 */
+export interface DispatchBudgetPort {
+  check(slug: string, workerId: string): DispatchGateResult;
+}
+
+/** 时间窗闸门端口：由 `WorkWindowService` 实现。 */
+export interface DispatchWorkWindowPort {
+  check(project: Project, requests: readonly WorkRequest[]): DispatchGateResult;
 }
 
 /**
- * 默认闸门（按序求值）：项目暂停 → 工人状态 → 并发名额 → 预算（P4）→ 时间窗（P4）。
+ * 闸门结果（T4.10）：只返回 boolean 表达不了「为什么没派工、下次何时放行」，
+ * 因此统一为对象；旧闸门仍可返回 boolean（视为 `{passes}`）。
+ */
+export interface DispatchGateResult {
+  passes: boolean;
+  /** 去重原因码（写入 `work_request.defer_reason`）。 */
+  reason?: string;
+  /** 下次自动放行时刻（ISO）；有时间窗的闸门必须给。 */
+  nextAt?: string;
+  /** 放行时只允许这些优先级（窗口外只放行 interactive）；缺省全部允许。 */
+  allowPriorities?: readonly WorkRequestPriority[];
+  /** 放行时只允许这些请求 id（「立即执行一次」的 admin_release 标记）。 */
+  allowRequestIds?: readonly string[];
+}
+
+export type DispatchGateVerdict = boolean | DispatchGateResult;
+
+/** 闸门（可插拔，按序求值）。 */
+export interface DispatchGate {
+  readonly name: string;
+  passes(context: DispatchGateContext): DispatchGateVerdict;
+}
+
+function verdict(result: DispatchGateVerdict): DispatchGateResult {
+  return typeof result === 'boolean' ? { passes: result } : result;
+}
+
+/**
+ * 默认闸门（按序求值）：项目暂停 → 工人状态 → 并发名额 → 工人租约 → 预算（P4）→ 时间窗（P4）。
  * 幂等去重在入队时由 `(project_id, dedupe_key)` 唯一约束完成。
  */
 export const DEFAULT_DISPATCH_GATES: readonly DispatchGate[] = [
   {
     name: 'project-paused',
-    // P4 才引入项目暂停字段；当前归档由 enqueue/claim 前置检查拦掉。
-    passes: () => true,
+    // 归档由 enqueue/claim 前置检查拦掉；这里给 UI 一个明确原因。
+    passes: ({ project }) =>
+      project.archivedAt === null
+        ? true
+        : { passes: false, reason: 'project_archived' },
   },
   {
     name: 'worker-status',
-    passes: ({ worker }) => worker.status === 'idle',
+    passes: ({ worker }) =>
+      worker.status === 'idle' ? true : { passes: false, reason: `worker_status:${worker.status}` },
   },
   {
     name: 'project-concurrency',
-    passes: ({ repo, effectiveMax }) => repo.countActiveLeases() < effectiveMax,
+    passes: ({ repo, effectiveMax }) =>
+      repo.countActiveLeases() < effectiveMax ? true : { passes: false, reason: 'concurrency_full' },
   },
   {
     name: 'worker-lease',
-    passes: ({ repo, worker }) => repo.listActiveLeases(worker.id).length === 0,
+    passes: ({ repo, worker }) =>
+      repo.listActiveLeases(worker.id).length === 0 ? true : { passes: false, reason: 'worker_busy' },
   },
   {
     name: 'budget',
-    // P4 T4.x 接入 worker_budget；现在恒放行。
-    passes: () => true,
+    passes: ({ budget, project, worker }) =>
+      budget ? budget.check(project.slug, worker.id) : true,
   },
   {
     name: 'work-window',
-    // P4 T4.x 接入 work_window；现在恒放行。
-    passes: () => true,
+    passes: ({ workWindow, project, eligible }) =>
+      workWindow ? workWindow.check(project, eligible) : true,
   },
 ];
 
@@ -126,6 +172,10 @@ export class DispatchService {
       projects: ProjectService;
       workers: WorkerService;
       logger: Logger;
+      /** 预算闸门端口（T4.3）。 */
+      budget?: DispatchBudgetPort;
+      /** 时间窗闸门端口（T4.10）。 */
+      workWindow?: DispatchWorkWindowPort;
     },
     options: DispatchOptions = {},
   ) {
@@ -162,7 +212,9 @@ export class DispatchService {
     for (const slug of [...this.touched]) {
       try {
         const project = this.deps.projects.get(slug);
-        this.expireProject(project, this.deps.projects.projectStore(project), now);
+        const store = this.deps.projects.projectStore(project);
+        this.expireProject(project, store, now);
+        this.releaseDueDeferred(project, store, now);
       } catch (error) {
         if (error instanceof DomainError && error.status === 404) {
           this.touched.delete(slug);
@@ -242,6 +294,45 @@ export class DispatchService {
       maxConcurrentWorkers: project.maxConcurrentWorkers,
       activeLeaseCount: repo.countActiveLeases(),
     };
+  }
+
+  /**
+   * 「立即执行一次」（T4.12）：人工越过时间窗，把某工人的 deferred 请求放回队列。
+   * 只改 deferred；queued 请求本来就会被派工。事务提交后再唤醒长轮询。
+   */
+  releaseDeferredForWorker(slug: string, workerId: string, actor = 'owner'): { released: number } {
+    const project = this.writableProject(slug);
+    const store = this.deps.projects.projectStore(project);
+    const repo = createDispatchRepository(store.db, project.id);
+    const worker = createWorkerRepository(store.db, project.id).find(workerId);
+    if (!worker) throw DomainError.notFound(`工人不存在: ${workerId}`, { workerId });
+    const released = withTransaction(store.db, () => {
+      const due = repo.releaseDeferredForWorker(workerId, encodeDeferReason({ code: 'admin_release' }));
+      for (const request of due) {
+        store.appendEvent('admin/dispatch_released', {
+          requestId: request.id,
+          workerId,
+          actor,
+        });
+      }
+      return due;
+    });
+    this.touch(slug);
+    if (released.length > 0) {
+      this.notify();
+      this.deps.logger.info('deferred requests released manually', {
+        project: slug,
+        workerId,
+        count: released.length,
+        actor,
+      });
+    }
+    return { released: released.length };
+  }
+
+  /** 唤醒所有 claim 长轮询（供其它域在事务提交后调用）。 */
+  wakeWaiters(): void {
+    this.notify();
   }
 
   /**
@@ -381,19 +472,46 @@ export class DispatchService {
     return withTransaction(store.db, () => {
       const worker = createWorkerRepository(store.db, project.id).find(input.workerId);
       if (!worker) throw DomainError.notFound(`工人不存在: ${input.workerId}`, { workerId: input.workerId });
-      // 闸门骨架（D12）：按序求值；任一不过就留在队列，等 tick/notify 再试。
-      const gateContext: DispatchGateContext = { project, worker, repo, effectiveMax };
-      for (const gate of this.options.gates) {
-        if (!gate.passes(gateContext)) return undefined;
-      }
-
       const eligible = repo.listEligible(input.workerId, now, this.options.maxMergeRequests);
       if (eligible.length === 0) return undefined;
+      // 闸门骨架（D12）：按序求值；任一不过就留在队列，等 tick/notify 再试。
+      const gateContext: DispatchGateContext = {
+        project,
+        worker,
+        repo,
+        effectiveMax,
+        eligible,
+        ...(this.deps.budget === undefined ? {} : { budget: this.deps.budget }),
+        ...(this.deps.workWindow === undefined ? {} : { workWindow: this.deps.workWindow }),
+      };
+      let allowed = eligible;
+      for (const gate of this.options.gates) {
+        const result = verdict(gate.passes(gateContext));
+        if (!result.passes) {
+          this.defer(store, repo, eligible, gate.name, result);
+          return undefined;
+        }
+        if (result.allowPriorities !== undefined || result.allowRequestIds !== undefined) {
+          const allowedPriorities = result.allowPriorities;
+          const allowedIds = result.allowRequestIds;
+          const isAllowed = (request: WorkRequest): boolean => {
+            const priorityOk = allowedPriorities === undefined || allowedPriorities.includes(request.priority);
+            const idOk = allowedIds === undefined || allowedIds.includes(request.id);
+            return priorityOk && idOk;
+          };
+          const filtered = allowed.filter(isAllowed);
+          const blocked = allowed.filter((request) => !isAllowed(request));
+          if (blocked.length > 0) this.defer(store, repo, blocked, gate.name, { ...result, passes: false });
+          allowed = filtered;
+        }
+      }
+      if (allowed.length === 0) return undefined;
+
       const lease: DispatchLease = {
         id: randomUUID(),
         projectId: project.id,
         workerId: input.workerId,
-        requestIds: eligible.map((request) => request.id),
+        requestIds: allowed.map((request) => request.id),
         acquiredAt: now,
         heartbeatAt: now,
         expiresAt: new Date(nowMs + this.options.leaseTtlMs).toISOString(),
@@ -410,14 +528,70 @@ export class DispatchService {
         requestIds: lease.requestIds,
         expiresAt: lease.expiresAt,
       });
-      for (const request of eligible) {
+      for (const request of allowed) {
         store.appendEvent('work/leased', { requestId: request.id, leaseId: lease.id, attempts: request.attempts + 1 });
       }
       return {
         lease,
-        requests: eligible.map((request) => ({ ...request, status: 'leased' as const, attempts: request.attempts + 1 })),
+        requests: allowed.map((request) => ({ ...request, status: 'leased' as const, attempts: request.attempts + 1 })),
       };
     });
+  }
+
+  /**
+   * 闸门拒绝：把「为什么没派工 / 下次何时放行」回填到排队请求（T4.10/R11）。
+   * 只有状态或原因真的变化才写事件，避免插件每秒长轮询刷出事件噪声。
+   */
+  private defer(
+    store: ProjectStore,
+    repo: DispatchRepository,
+    requests: readonly WorkRequest[],
+    gateName: string,
+    result: DispatchGateResult,
+  ): void {
+    if (requests.length === 0) return;
+    const reason = encodeDeferReason({
+      code: result.reason ?? gateName,
+      ...(result.nextAt === undefined ? {} : { nextAt: result.nextAt }),
+    });
+    const status = result.nextAt === undefined ? 'queued' : 'deferred';
+    const changing = requests.filter((request) => request.status !== status || request.deferReason !== reason);
+    if (changing.length === 0) return;
+    repo.deferRequests(
+      changing.map((request) => request.id),
+      reason,
+      status,
+      result.nextAt ?? null,
+    );
+    if (status === 'deferred') {
+      for (const request of changing) {
+        store.appendEvent('work/deferred', {
+          requestId: request.id,
+          workerId: request.workerId,
+          gate: gateName,
+          reason: result.reason ?? gateName,
+          nextAt: result.nextAt ?? null,
+        });
+      }
+    }
+  }
+
+  /** 到点的 deferred 放回队列并唤醒长轮询（验收 6：不重复唤醒）。 */
+  private releaseDueDeferred(project: Project, store: ProjectStore, now: string): void {
+    const repo = createDispatchRepository(store.db, project.id);
+    const released = withTransaction(store.db, () => {
+      const due = repo.releaseDueDeferred(now);
+      for (const request of due) {
+        store.appendEvent('work/deferred_released', {
+          requestId: request.id,
+          workerId: request.workerId,
+        });
+      }
+      return due;
+    });
+    if (released.length === 0) return;
+    this.notify();
+    this.deps.logger.info('deferred requests released', { project: project.slug, count: released.length });
   }
 
   private expireProject(project: Project, store: ProjectStore, now: string): void {

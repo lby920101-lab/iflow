@@ -30,6 +30,7 @@ import {
   type WorkerStatusSync,
   type WorkerStatusSyncResult,
   type WorkerSessionSync,
+  type WorkerUsageSync,
 } from '../src/session/manager.js';
 import { attachUsageCollector, type UsageSample } from '../src/session/usage.js';
 import { SessionSetupError } from '../src/session/preset.js';
@@ -617,5 +618,82 @@ describe('usage collector (T2.10)', () => {
       data: { usage: { inputTokens: 1, outputTokens: 1 } },
     });
     expect(errors).toHaveLength(1);
+  });
+});
+
+describe('usage ledger wiring (T4.1)', () => {
+  class FakeUsageSync implements WorkerUsageSync {
+    readonly batches: Array<{ project: string; workerId: string; samples: UsageSample[] }> = [];
+    failNext = 0;
+
+    async record(project: string, workerId: string, samples: UsageSample[]): Promise<unknown> {
+      if (this.failNext > 0) {
+        this.failNext -= 1;
+        throw new Error('ledger down');
+      }
+      this.batches.push({ project, workerId, samples: [...samples] });
+      return { inserted: samples.length };
+    }
+
+    get samples(): UsageSample[] {
+      return this.batches.flatMap((batch) => batch.samples);
+    }
+  }
+
+  function usageSample(seq: number): unknown {
+    return {
+      type: 'assistant/message',
+      seq,
+      time: 1_000 + seq,
+      data: {
+        turn: 1,
+        step: seq,
+        usage: { inputTokens: 10, outputTokens: 2, cacheReadTokens: 3 },
+        message: { source: { model: 'deepseek-flash' } },
+      },
+    };
+  }
+
+  it('flushes collected samples to the usage port when the turn ends', async () => {
+    const agents = new FakeAgents();
+    const usageSync = new FakeUsageSync();
+    const sessionsManager = new WorkerSessionManager({ agents, logger: silentLogger, usage: usageSync });
+    await sessionsManager.create(spec());
+    const agent = agents.last;
+
+    const sending = sessionsManager.send('w1', 'hello');
+    await waitFor(() => agent.messages.length === 1);
+    agent.ctx.emit('session/event', { id: agent.id }, usageSample(5));
+    agent.complete();
+    await sending;
+
+    expect(usageSync.samples).toHaveLength(1);
+    expect(usageSync.samples[0]).toMatchObject({
+      sessionId: 'sess-1',
+      seq: 5,
+      model: 'deepseek-flash',
+      usage: { inputTokens: 10, outputTokens: 2, cacheReadTokens: 3 },
+    });
+    await sessionsManager.disposeAll();
+  });
+
+  it('keeps the buffer on failure and retries on the next flush (idempotent server key)', async () => {
+    const agents = new FakeAgents();
+    const usageSync = new FakeUsageSync();
+    const sessionsManager = new WorkerSessionManager({ agents, logger: silentLogger, usage: usageSync });
+    await sessionsManager.create(spec());
+    const agent = agents.last;
+
+    const sending = sessionsManager.send('w1', 'hello');
+    await waitFor(() => agent.messages.length === 1);
+    usageSync.failNext = 1;
+    agent.ctx.emit('session/event', { id: agent.id }, usageSample(6));
+    agent.complete();
+    await sending;
+    expect(usageSync.samples).toHaveLength(0);
+
+    await sessionsManager.flushUsage('w1');
+    expect(usageSync.samples.map((sample) => sample.seq)).toEqual([6]);
+    await sessionsManager.disposeAll();
   });
 });

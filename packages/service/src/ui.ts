@@ -96,6 +96,16 @@ export function renderWorkbench(model: UiModel): string {
   .member-row select { font: inherit; font-size: 12px; background: transparent; color: inherit; border: 1px solid var(--line); border-radius: 6px; }
   .sendbar { display: flex; gap: 8px; margin-top: 8px; }
   .sendbar input { flex: 1; }
+  .admin-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px dashed var(--line); }
+  .admin-meta { color: var(--muted); font-size: 12px; }
+  .admin-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .queue-row { display: grid; grid-template-columns: 90px 70px 60px minmax(0, 1fr); gap: 8px; padding: 6px 0; border-bottom: 1px dashed var(--line); font-size: 13px; align-items: baseline; }
+  .queue-row .mono { font: 12px ui-monospace, monospace; }
+  .badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); }
+  .badge.deferred { color: #a15c00; border-color: currentColor; }
+  .badge.queued { color: var(--accent); border-color: currentColor; }
+  .badge.leased, .badge.running { color: var(--ok); border-color: currentColor; }
+  .badge.dead, .badge.failed { color: var(--bad); border-color: currentColor; }
   textarea { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; min-height: 44px; }
   @media (max-width: 760px) { .channel-layout { grid-template-columns: 1fr; } .msg-stream { height: 360px; } }
   code { font: 12px ui-monospace, monospace; }
@@ -134,7 +144,13 @@ export function renderWorkbench(model: UiModel): string {
       error: '出错了', health: '服务健康', unknown: '未知', archive: '归档', restore: '取消归档',
       archived: '已归档', active: '进行中', root: '根目录', concurrency: '并发上限', created: '创建时间',
       events: '最近事件', noEvents: '暂无事件', version: '版本', port: '端口', pid: '进程', schema: 'schema',
-      home: '数据目录', upstream: '上游服务', back: '返回', detail: '项目详情', eventStream: '事件流'
+      home: '数据目录', upstream: '上游服务', back: '返回', detail: '项目详情', eventStream: '事件流',
+      workers: '工人管理', dispatch: '调度', logs: '日志', interrupt: '中止', restart: '重启',
+      adjustBudget: '调额', dispatchNow: '立即执行一次', queue: '队列', leases: '租约', deferred: '排队原因',
+      nextWindow: '下次窗口', today: '今日', total: '累计', remaining: '剩余', lastActivity: '最近活动',
+      statusLabel: '状态', refresh: '刷新', account: '账户', noWorkers: '暂无工人', noQueue: '队列为空',
+      confirmInterrupt: '确认中止该工人？当前 turn 会被中断，工人进入 paused。',
+      confirmRestart: '确认重启该工人？', budgetPrompt: '输入总额度（分，留空=不限）', audit: '审计流水'
     },
     en: {
       title: 'iflow workbench', projects: 'Projects', status: 'Status', newProject: 'New project', slug: 'Slug',
@@ -142,10 +158,16 @@ export function renderWorkbench(model: UiModel): string {
       error: 'Error', health: 'Health', unknown: 'unknown', archive: 'Archive', restore: 'Restore',
       archived: 'archived', active: 'active', root: 'Root', concurrency: 'Max concurrency', created: 'Created',
       events: 'Recent events', noEvents: 'No events', version: 'Version', port: 'Port', pid: 'PID', schema: 'schema',
-      home: 'Data home', upstream: 'Service', back: 'Back', detail: 'Project', eventStream: 'Event stream'
+      home: 'Data home', upstream: 'Service', back: 'Back', detail: 'Project', eventStream: 'Event stream',
+      workers: 'Workers', dispatch: 'Dispatch', logs: 'Logs', interrupt: 'Interrupt', restart: 'Restart',
+      adjustBudget: 'Budget', dispatchNow: 'Dispatch now', queue: 'Queue', leases: 'Leases', deferred: 'Deferred',
+      nextWindow: 'Next window', today: 'Today', total: 'Total', remaining: 'Remaining', lastActivity: 'Last activity',
+      statusLabel: 'Status', refresh: 'Refresh', account: 'Account', noWorkers: 'No workers', noQueue: 'Queue empty',
+      confirmInterrupt: 'Interrupt this worker? The current turn is cancelled and the worker becomes paused.',
+      confirmRestart: 'Restart this worker?', budgetPrompt: 'Total budget in cents (blank = unlimited)', audit: 'Audit'
     }
   };
-  var state = { locale: 'zh-CN', projects: [], current: null, eventsAbort: null, channelPoll: null, channelMessages: [], channelHasOlder: false, channelLastSeq: 0 };
+  var state = { locale: 'zh-CN', projects: [], current: null, eventsAbort: null, channelPoll: null, channelMessages: [], channelHasOlder: false, channelLastSeq: 0, adminPoll: null, queuePoll: null };
   try {
     var saved = localStorage.getItem('iflow.locale');
     if (saved && I18N[saved]) state.locale = saved;
@@ -367,6 +389,21 @@ export function renderWorkbench(model: UiModel): string {
       channelLink.textContent = '频道';
       channelLink.href = '#/projects/' + encodeURIComponent(project.slug) + '/channels';
       actions.appendChild(channelLink);
+      var workersLink = document.createElement('a');
+      workersLink.className = 'ghost';
+      workersLink.textContent = t('workers');
+      workersLink.href = '#/projects/' + encodeURIComponent(project.slug) + '/workers';
+      actions.appendChild(workersLink);
+      var dispatchLink = document.createElement('a');
+      dispatchLink.className = 'ghost';
+      dispatchLink.textContent = t('dispatch');
+      dispatchLink.href = '#/projects/' + encodeURIComponent(project.slug) + '/dispatch';
+      actions.appendChild(dispatchLink);
+      var logsLink = document.createElement('a');
+      logsLink.className = 'ghost';
+      logsLink.textContent = t('logs');
+      logsLink.href = '#/projects/' + encodeURIComponent(project.slug) + '/logs';
+      actions.appendChild(logsLink);
       section.appendChild(actions);
       view.appendChild(section);
 
@@ -931,6 +968,256 @@ export function renderWorkbench(model: UiModel): string {
     });
   }
 
+  function stopAdminPoll() {
+    if (state.adminPoll) { clearInterval(state.adminPoll); state.adminPoll = null; }
+  }
+  function stopQueuePoll() {
+    if (state.queuePoll) { clearInterval(state.queuePoll); state.queuePoll = null; }
+  }
+  function money(cents) { return '¥' + (cents / 100).toFixed(2); }
+  function decodeDefer(raw) {
+    if (!raw) return null;
+    try {
+      var parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.code === 'string') return parsed;
+    } catch (e) { /* 纯文本原因 */ }
+    return { code: raw };
+  }
+  function adminWorkerRow(slug, item, refresh) {
+    var base = '/v1/projects/' + enc(slug) + '/workers/' + enc(item.workerId);
+    var row = document.createElement('div');
+    row.className = 'admin-row';
+    var info = document.createElement('div');
+    var title = item.name + ' · ' + item.status +
+      (item.attentionReason ? ' (' + item.attentionReason + ')' : '') +
+      (item.waitReason ? ' (' + item.waitReason + ')' : '') +
+      ' · ' + (item.model || '-');
+    info.appendChild(text('div', title));
+    var meta = t('today') + ' ' + money(item.todayCostCents) +
+      ' · ' + t('total') + ' ' + money(item.totalCostCents) +
+      (item.remainingCents === null ? '' : ' · ' + t('remaining') + ' ' + money(item.remainingCents)) +
+      ' · ' + t('account') + ' ' + (item.accountName || '-') +
+      ' · ' + t('lastActivity') + ' ' + (item.lastActivityAt || '-');
+    info.appendChild(text('div', meta, 'admin-meta'));
+    if (item.queuedRequests || item.deferredRequests) {
+      info.appendChild(text('div',
+        t('queue') + ' ' + item.queuedRequests + ' · ' + t('deferred') + ' ' + item.deferredRequests +
+        (item.nextDeferredAt ? ' · ' + t('nextWindow') + ' ' + item.nextDeferredAt : ''), 'admin-meta'));
+    }
+    if (item.deferReason) info.appendChild(text('div', t('deferred') + ': ' + decodeDefer(item.deferReason).code, 'admin-meta'));
+    row.appendChild(info);
+
+    var actions = document.createElement('div');
+    actions.className = 'admin-actions';
+    actions.appendChild(button(t('interrupt'), 'ghost', function () {
+      if (!confirm(t('confirmInterrupt'))) return;
+      api(base + '/interrupt', { method: 'POST', body: JSON.stringify({}) })
+        .then(refresh).catch(function (error) { alert(error.message); });
+    }));
+    actions.appendChild(button(t('restart'), 'ghost', function () {
+      if (!confirm(t('confirmRestart'))) return;
+      api('/v1/projects/' + enc(slug) + '/admin/workers/' + enc(item.workerId) + '/restart', { method: 'POST', body: JSON.stringify({}) })
+        .then(refresh).catch(function (error) { alert(error.message); });
+    }));
+    actions.appendChild(button(t('adjustBudget'), 'ghost', function () {
+      var raw = prompt(t('budgetPrompt'), item.budgetTotalCents === null ? '' : String(item.budgetTotalCents));
+      if (raw === null) return;
+      var cents = raw.trim() === '' ? null : Number(raw);
+      if (cents !== null && (!isFinite(cents) || cents < 0 || Math.floor(cents) !== cents)) { alert('invalid cents'); return; }
+      api(base + '/budget', { method: 'PATCH', body: JSON.stringify({ totalCents: cents }) })
+        .then(refresh).catch(function (error) { alert(error.message); });
+    }));
+    var logs = document.createElement('a');
+    logs.className = 'ghost';
+    logs.textContent = t('logs');
+    logs.href = '#/projects/' + enc(slug) + '/logs';
+    actions.appendChild(logs);
+    row.appendChild(actions);
+    return row;
+  }
+  function renderAdminWorkers(slug) {
+    stopEvents();
+    stopChannelPoll();
+    stopQueuePoll();
+    stopAdminPoll();
+    state.current = slug;
+    renderProjects();
+    var view = $('view');
+    clear(view);
+    var section = card(t('workers') + ' · ' + slug);
+    var list = document.createElement('div');
+    list.id = 'admin-list';
+    list.appendChild(text('p', t('loading'), 'muted'));
+    section.appendChild(list);
+    var toolbar = document.createElement('div');
+    toolbar.className = 'toolbar';
+    var back = document.createElement('a');
+    back.className = 'ghost';
+    back.textContent = t('back');
+    back.href = '#/projects/' + enc(slug);
+    toolbar.appendChild(back);
+    var dispatchLink = document.createElement('a');
+    dispatchLink.className = 'ghost';
+    dispatchLink.textContent = t('dispatch');
+    dispatchLink.href = '#/projects/' + enc(slug) + '/dispatch';
+    toolbar.appendChild(dispatchLink);
+    toolbar.appendChild(button(t('refresh'), 'ghost', function () { load(); }));
+    section.appendChild(toolbar);
+    var auditBox = document.createElement('div');
+    auditBox.id = 'audit-box';
+    section.appendChild(auditBox);
+    view.appendChild(section);
+
+    function load() {
+      api('/v1/projects/' + enc(slug) + '/admin/workers').then(function (body) {
+        var box = $('admin-list');
+        if (!box) return;
+        clear(box);
+        if (!body.items.length) { box.appendChild(text('p', t('noWorkers'), 'empty')); }
+        body.items.forEach(function (item) { box.appendChild(adminWorkerRow(slug, item, load)); });
+      }).catch(function (error) {
+        var box = $('admin-list');
+        if (box) { clear(box); box.appendChild(text('p', t('error') + ': ' + error.message, 'error')); }
+      });
+      api('/v1/projects/' + enc(slug) + '/admin/audit?limit=20').then(function (body) {
+        var box = $('audit-box');
+        if (!box) return;
+        clear(box);
+        if (!body.items.length) return;
+        box.appendChild(text('h3', t('audit')));
+        var ul = document.createElement('ul');
+        ul.className = 'events';
+        body.items.forEach(function (entry) {
+          var li = document.createElement('li');
+          li.appendChild(text('span', '#' + entry.seq, 'seq'));
+          li.appendChild(text('span', entry.type + ' · ' + entry.at));
+          ul.appendChild(li);
+        });
+        box.appendChild(ul);
+      }).catch(function () { /* 审计拉取失败不遮挡主列表 */ });
+    }
+    load();
+    state.adminPoll = setInterval(load, 3000);
+  }
+  function dispatchRow(request) {
+    var row = document.createElement('div');
+    row.className = 'queue-row';
+    var badge = document.createElement('span');
+    badge.className = 'badge ' + request.status;
+    badge.textContent = request.status;
+    row.appendChild(badge);
+    row.appendChild(text('span', request.priority, 'mono'));
+    row.appendChild(text('span', '#' + request.attempts, 'mono'));
+    var detail = document.createElement('div');
+    detail.appendChild(text('div', request.id + ' · ' + request.source + ' · ' + request.createdAt, 'mono'));
+    var defer = decodeDefer(request.deferReason);
+    if (defer) {
+      detail.appendChild(text('div', t('deferred') + ': ' + defer.code + (defer.nextAt ? ' · ' + t('nextWindow') + ' ' + defer.nextAt : ''), 'admin-meta'));
+    }
+    row.appendChild(detail);
+    return row;
+  }
+  function renderDispatch(slug) {
+    stopEvents();
+    stopChannelPoll();
+    stopAdminPoll();
+    stopQueuePoll();
+    state.current = slug;
+    renderProjects();
+    var view = $('view');
+    clear(view);
+    var section = card(t('dispatch') + ' · ' + slug);
+    var toolbar = document.createElement('div');
+    toolbar.className = 'toolbar';
+    var back = document.createElement('a');
+    back.className = 'ghost';
+    back.textContent = t('back');
+    back.href = '#/projects/' + enc(slug);
+    toolbar.appendChild(back);
+    toolbar.appendChild(button(t('refresh'), 'ghost', function () { load(); }));
+    section.appendChild(toolbar);
+    var summary = text('p', t('loading'), 'muted');
+    section.appendChild(summary);
+    var queueBox = document.createElement('div');
+    queueBox.id = 'queue-box';
+    section.appendChild(queueBox);
+    var leaseBox = document.createElement('div');
+    leaseBox.id = 'lease-box';
+    section.appendChild(leaseBox);
+    var releaseBox = document.createElement('div');
+    releaseBox.id = 'release-box';
+    section.appendChild(releaseBox);
+    view.appendChild(section);
+
+    function load() {
+      api('/v1/projects/' + enc(slug) + '/dispatch/queue').then(function (body) {
+        var summaryEl = section.querySelector('p.muted');
+        if (summaryEl) {
+          summaryEl.textContent = t('queue') + ' ' + body.requests.length + ' · ' + t('leases') + ' ' + body.leases.length +
+            ' · ' + t('concurrency') + ' ' + body.activeLeaseCount + '/' + body.maxConcurrentWorkers;
+        }
+        var queue = $('queue-box');
+        if (queue) {
+          clear(queue);
+          if (!body.requests.length) queue.appendChild(text('p', t('noQueue'), 'empty'));
+          body.requests.forEach(function (request) { queue.appendChild(dispatchRow(request)); });
+        }
+        var leases = $('lease-box');
+        if (leases) {
+          clear(leases);
+          if (body.leases.length) {
+            leases.appendChild(text('h3', t('leases')));
+            body.leases.forEach(function (lease) {
+              leases.appendChild(text('p', lease.workerId + ' · requests ' + lease.requestIds.length + ' · expires ' + lease.expiresAt, 'admin-meta'));
+            });
+          }
+        }
+        var release = $('release-box');
+        if (release) {
+          clear(release);
+          var deferred = body.requests.filter(function (request) { return request.status === 'deferred'; });
+          var workerIds = [];
+          deferred.forEach(function (request) { if (workerIds.indexOf(request.workerId) < 0) workerIds.push(request.workerId); });
+          workerIds.forEach(function (workerId) {
+            release.appendChild(button(t('dispatchNow') + ' · ' + workerId, 'ghost', function () {
+              api('/v1/projects/' + enc(slug) + '/admin/workers/' + enc(workerId) + '/dispatch-now', { method: 'POST', body: JSON.stringify({}) })
+                .then(function (result) { alert(t('dispatchNow') + ': ' + result.released); load(); })
+                .catch(function (error) { alert(error.message); });
+            }));
+          });
+        }
+      }).catch(function (error) {
+        var queue = $('queue-box');
+        if (queue) { clear(queue); queue.appendChild(text('p', t('error') + ': ' + error.message, 'error')); }
+      });
+    }
+    load();
+    state.queuePoll = setInterval(load, 2000);
+  }
+  function renderLogs(slug) {
+    stopAdminPoll();
+    stopQueuePoll();
+    stopChannelPoll();
+    stopEvents();
+    api('/v1/projects/' + enc(slug)).then(function (project) {
+      state.current = project.slug;
+      renderProjects();
+      var view = $('view');
+      clear(view);
+      var section = card(t('logs') + ' · ' + project.name);
+      var back = document.createElement('a');
+      back.className = 'ghost';
+      back.textContent = t('back');
+      back.href = '#/projects/' + enc(project.slug);
+      section.appendChild(back);
+      view.appendChild(section);
+      renderWorkerLogs(project.slug, view);
+    }).catch(function (error) {
+      var view = $('view');
+      clear(view);
+      view.appendChild(text('p', t('error') + ': ' + error.message, 'error'));
+    });
+  }
   function renderStatus() {
     stopEvents();
     stopChannelPoll();
@@ -963,14 +1250,22 @@ export function renderWorkbench(model: UiModel): string {
     var hash = location.hash || '#/projects';
     var channelMatch = /^#\\/projects\\/([^/]+)\\/channels\\/([^/]+)$/.exec(hash);
     var channelsMatch = /^#\\/projects\\/([^/]+)\\/channels$/.exec(hash);
+    var adminMatch = /^#\\/projects\\/([^/]+)\\/workers$/.exec(hash);
+    var dispatchMatch = /^#\\/projects\\/([^/]+)\\/dispatch$/.exec(hash);
+    var logsMatch = /^#\\/projects\\/([^/]+)\\/logs$/.exec(hash);
     var match = /^#\\/projects\\/([^/]+)$/.exec(hash);
     if (channelMatch) renderChannelDetail(decodeURIComponent(channelMatch[1]), decodeURIComponent(channelMatch[2]));
     else if (channelsMatch) renderChannelList(decodeURIComponent(channelsMatch[1]));
+    else if (adminMatch) renderAdminWorkers(decodeURIComponent(adminMatch[1]));
+    else if (dispatchMatch) renderDispatch(decodeURIComponent(dispatchMatch[1]));
+    else if (logsMatch) renderLogs(decodeURIComponent(logsMatch[1]));
     else if (hash === '#/status') renderStatus();
     else if (match) renderDetail(decodeURIComponent(match[1]));
     else if (hash === '#/projects') {
       stopEvents();
       stopChannelPoll();
+      stopAdminPoll();
+      stopQueuePoll();
       state.current = null;
       renderProjects();
       var view = $('view');
