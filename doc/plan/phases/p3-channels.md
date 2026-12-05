@@ -3,7 +3,7 @@ phase: P3
 name: 频道与消息
 person_days: 15
 depends_on: [P2]
-status: pending
+status: done
 updated: 2026-12-05
 ---
 
@@ -43,7 +43,7 @@ P2 的工人、inbox 投递、中断、权限位可用；模板里的 `listen_po
 - [x] T3.6 检索：分页 + FTS5 + 高亮；归档频道可查不可写。
 - [x] T3.7 工具与权限：频道操作工具；「谁能中断/归档」在权限位校验；监听级别变更不设门槛但全量审计。
 - [x] T3.8 SPA：消息流、成员抽屉、级别切换（工人侧主导，UI 只读展示 + 管理员可覆盖）、归档态、空态。
-- [ ] T3.9 测试：并发发送压测（1k/min 不丢 seq 不乱）、超限并发、提及边界。
+- [x] T3.9 测试：并发发送压测（1k/min 不丢 seq 不乱）、超限并发、提及边界。
 
 ## 5. 本阶段 delta
 
@@ -81,7 +81,7 @@ P2 的工人、inbox 投递、中断、权限位可用；模板里的 `listen_po
 
 | 项 | 内容 |
 |---|---|
-| 实际工时 | — |
-| 偏差 | — |
-| 遗留 | — |
-| 决策变更 | — |
+| 实际工时 | 2026-12-05 单日完成（AI 辅助，未折算人日）；T3.0 独立提交 `86d068f`，T3.1–T3.8 提交 `6f6259a`。 |
+| 偏差 | ① T3.9 的 5 分钟长稳用 `IFLOW_SOAK=1` 环境变量开启（默认 CI 只跑 1k burst + 并发超限 + 提及边界）；实测 5000 条 / 300.5s，seq 1..5000 无重复无丢失，`msg_count=5000`。② SPA 追新用 2s `afterSeq` 轮询，服务端同时发 `message.created`/`channel.archived` 事件。③ 工具名按现有约定用下划线（`channel_set_listen_level`），非计划里的点号。④ 指令创建不暴露 POST，由频道超限/中断领域内部产生。 |
+| 遗留 | ① 未做真实浏览器掉帧测量（虚拟滚动窗口化 + 内联脚本语法/元素断言已覆盖）；② 富文本/附件/消息编辑删除按非目标不做；③ 跨频道聚合视图按非目标不做。 |
+| 决策变更 | ① 新增错误码 `channel_archived`、`forbidden`；② `WorkerPermissions` 增加 `archiveChannel` / `interruptChannel`（HR 默认 true，可被 `tools.permissions` 覆盖）；③ 模板未显式给 `listen_policy` 时默认 `{level:'mention'}`；④ 数据面 schema 升到 v7（`dispatch_command` + 频道/消息/FTS5 trigram）；⑤ 检索空查询走分页、1–2 码点 LIKE 兜底、≥3 码点 trigram（见 `docs/adr/ADR-2-P3频道与消息.md`）。 |
