@@ -18,6 +18,7 @@ import {
   type ErrorCode,
 } from '@iflow/shared';
 import { loadConfig } from './config.js';
+import { DispatchService, type DispatchOptions } from './domain/dispatch.js';
 import { DomainError } from './domain/errors.js';
 import { ProjectService } from './domain/projects.js';
 import { WorkerService } from './domain/workers.js';
@@ -56,6 +57,8 @@ export interface StartOptions {
   rateLimit?: { global?: RateLimiterOptions; dispatch?: RateLimiterOptions };
   /** 调度 tick 宿主；T2.3 接入调度器前默认空任务（测试可注入以验证关闭顺序）。 */
   tick?: { intervalMs?: number; run?: () => void | Promise<void> };
+  /** 调度参数（合并窗/租约 TTL/重试上限/长轮询上限；测试可调小）。 */
+  dispatch?: DispatchOptions;
 }
 
 export interface StartedService {
@@ -167,8 +170,12 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   }
   const projects = new ProjectService({ home, control, logger });
   const workers = new WorkerService({ projects, logger });
+  const dispatch = new DispatchService({ projects, logger }, options.dispatch ?? {});
   const lifecycle = createServiceLifecycle();
-  const router = createProjectsRouter(projects, workers, { ...(options.events ?? {}), signal: lifecycle.signal });
+  const router = createProjectsRouter(projects, workers, dispatch, {
+    ...(options.events ?? {}),
+    signal: lifecycle.signal,
+  });
   const limiter = createRateLimiter(options.rateLimit?.global);
   const dispatchLimiter = createRateLimiter({
     limit: DEFAULT_DISPATCH_RATE_LIMIT,
@@ -176,7 +183,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   });
   const ticker = new TickHost({
     intervalMs: options.tick?.intervalMs ?? DEFAULT_DISPATCH_TICK_MS,
-    run: options.tick?.run ?? (() => undefined),
+    run: options.tick?.run ?? (() => dispatch.tick()),
     logger,
   });
   const token = options.token ?? config.token ?? crypto.randomBytes(32).toString('hex');
@@ -192,7 +199,11 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
       // 2) 标记 closing：新请求 503；在途 claim/事件流收到 abort 后收尾。
       lifecycle.beginClosing();
       // 3) 等 HTTP 连接结束，再关库（顺序反了 tick/请求会碰已关闭连接）。
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      //    周期性关空闲 keep-alive：在途 503/事件流结束后连接不会拖到 keepAliveTimeout。
+      const httpClosed = new Promise<void>((resolve) => server.close(() => resolve()));
+      const idleSweep = setInterval(() => server.closeIdleConnections(), 50);
+      await httpClosed;
+      clearInterval(idleSweep);
       server.closeAllConnections();
       projects.close();
       control.close();
@@ -363,6 +374,9 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   const address = server.address() as AddressInfo;
   runtime.port = address.port;
   writeRuntimeFile(home, runtime);
+
+  // 启动对账：回收上次进程遗留、且已过 TTL 的孤儿租约（未到期不动）。
+  await dispatch.startupScan();
 
   const ready: ReadyLine = {
     port: runtime.port,

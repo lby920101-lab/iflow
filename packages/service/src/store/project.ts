@@ -4,8 +4,8 @@ import { openSqlite } from './connection.js';
 import { runMigrations, type Migration } from './migrate.js';
 
 /**
- * 数据面迁移：v1 = `_meta`，v2 = `event_log`，v3 = `worker` / `worker_session`
- * （overall.md §5；P2 T2.2 起工人与会话落库）。
+ * 数据面迁移：v1 = `_meta`，v2 = `event_log`，v3 = `worker` / `worker_session`，
+ * v4 = `work_request` / `dispatch_lease`（overall.md §5；P2 T2.3 调度）。
  */
 const PROJECT_MIGRATIONS: Migration[] = [
   { version: 1, statements: [] },
@@ -61,6 +61,48 @@ const PROJECT_MIGRATIONS: Migration[] = [
          FOREIGN KEY (worker_id) REFERENCES worker (id)
        )`,
       `CREATE INDEX IF NOT EXISTS idx_worker_session_worker ON worker_session (worker_id, started_at)`,
+    ],
+  },
+  {
+    version: 4,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS work_request (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         worker_id TEXT NOT NULL,
+         source TEXT NOT NULL,
+         source_ref TEXT,
+         priority TEXT NOT NULL,
+         status TEXT NOT NULL DEFAULT 'queued',
+         dedupe_key TEXT NOT NULL,
+         payload_json TEXT NOT NULL DEFAULT '{}',
+         attempts INTEGER NOT NULL DEFAULT 0,
+         next_attempt_at TEXT,
+         defer_reason TEXT,
+         created_at TEXT NOT NULL,
+         settled_at TEXT,
+         UNIQUE (project_id, dedupe_key),
+         FOREIGN KEY (worker_id) REFERENCES worker (id)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_work_request_queue
+         ON work_request (project_id, worker_id, status, priority, created_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_work_request_next
+         ON work_request (project_id, status, next_attempt_at)`,
+      `CREATE TABLE IF NOT EXISTS dispatch_lease (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         worker_id TEXT NOT NULL,
+         request_ids_json TEXT NOT NULL,
+         acquired_at TEXT NOT NULL,
+         heartbeat_at TEXT NOT NULL,
+         expires_at TEXT NOT NULL,
+         status TEXT NOT NULL DEFAULT 'active',
+         FOREIGN KEY (worker_id) REFERENCES worker (id)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_dispatch_lease_active
+         ON dispatch_lease (project_id, status, expires_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_dispatch_lease_worker
+         ON dispatch_lease (project_id, worker_id, status)`,
     ],
   },
 ];

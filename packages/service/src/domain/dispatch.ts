@@ -1,0 +1,471 @@
+import { randomUUID } from 'node:crypto';
+import {
+  DEFAULT_CLAIM_LONG_POLL_MS,
+  DEFAULT_LEASE_TTL_MS,
+  DEFAULT_MAX_ATTEMPTS,
+  DEFAULT_MAX_MERGE_REQUESTS,
+  DEFAULT_MERGE_WINDOW_MS,
+  DispatchClaimSchema,
+  DispatchSettleSchema,
+  WorkEnqueueSchema,
+  type DispatchClaimInput,
+  type DispatchLease,
+  type DispatchQueue,
+  type DispatchSettleInput,
+  type DispatchSettleResponse,
+  type WorkEnqueueResponse,
+  type WorkRequest,
+  type Worker,
+} from '@iflow/shared';
+import { ERROR_CODES } from '@iflow/shared';
+import type { Logger } from '../logger.js';
+import type { Project } from '@iflow/shared';
+import type { ProjectStore } from '../store/project.js';
+import type { DispatchRepository } from '../store/dispatch.js';
+import { createDispatchRepository } from '../store/dispatch.js';
+import { createWorkerRepository } from '../store/worker.js';
+import { withTransaction } from '../store/transaction.js';
+import { DomainError } from './errors.js';
+import type { ProjectService } from './projects.js';
+
+export interface DispatchOptions {
+  mergeWindowMs?: number;
+  maxMergeRequests?: number;
+  leaseTtlMs?: number;
+  maxAttempts?: number;
+  longPollMaxMs?: number;
+  /** 覆盖默认闸门顺序（测试/未来策略注入）。 */
+  gates?: readonly DispatchGate[];
+  /** 测试注入时钟（毫秒）；默认 Date.now。 */
+  now?: () => number;
+}
+
+interface ResolvedDispatchOptions {
+  mergeWindowMs: number;
+  maxMergeRequests: number;
+  leaseTtlMs: number;
+  maxAttempts: number;
+  longPollMaxMs: number;
+  gates: readonly DispatchGate[];
+  now: () => number;
+}
+
+export interface DispatchClaimOutcome {
+  lease: DispatchLease;
+  requests: WorkRequest[];
+}
+
+/** 闸门上下文（D12：可插拔，新增策略不改调度主干）。 */
+export interface DispatchGateContext {
+  project: Project;
+  worker: Worker;
+  repo: DispatchRepository;
+  /** `min(项目上限, claim 携带的 availableSlots)`。 */
+  effectiveMax: number;
+}
+
+/** 闸门返回 false 表示本轮不派工（defer/skip），请求留在队列。 */
+export interface DispatchGate {
+  readonly name: string;
+  passes(context: DispatchGateContext): boolean;
+}
+
+/**
+ * 默认闸门（按序求值）：项目暂停 → 工人状态 → 并发名额 → 预算（P4）→ 时间窗（P4）。
+ * 幂等去重在入队时由 `(project_id, dedupe_key)` 唯一约束完成。
+ */
+export const DEFAULT_DISPATCH_GATES: readonly DispatchGate[] = [
+  {
+    name: 'project-paused',
+    // P4 才引入项目暂停字段；当前归档由 enqueue/claim 前置检查拦掉。
+    passes: () => true,
+  },
+  {
+    name: 'worker-status',
+    passes: ({ worker }) => worker.status === 'idle',
+  },
+  {
+    name: 'project-concurrency',
+    passes: ({ repo, effectiveMax }) => repo.countActiveLeases() < effectiveMax,
+  },
+  {
+    name: 'worker-lease',
+    passes: ({ repo, worker }) => repo.listActiveLeases(worker.id).length === 0,
+  },
+  {
+    name: 'budget',
+    // P4 T4.x 接入 worker_budget；现在恒放行。
+    passes: () => true,
+  },
+  {
+    name: 'work-window',
+    // P4 T4.x 接入 work_window；现在恒放行。
+    passes: () => true,
+  },
+];
+
+/**
+ * 调度决策（P2 T2.3，D11/D12）。
+ *
+ * - 触发：`/work` 写 work_request（去重 + 合并窗）
+ * - 决策：`claim` 求值闸门（项目/工人状态/并发/可插拔占位）→ 发租约
+ * - 执行：插件跑 turn → `settle`；TTL 到期由 tick/启动扫描回收
+ *
+ * 所有「读-判-写」都包在 `withTransaction`（BEGIN IMMEDIATE）里；
+ * claim 长轮询用进程内 waiter + 定时器，不轮询数据库。
+ */
+export class DispatchService {
+  private readonly options: ResolvedDispatchOptions;
+  private readonly waiters = new Set<() => void>();
+  private readonly touched = new Set<string>();
+
+  constructor(
+    private readonly deps: {
+      projects: ProjectService;
+      logger: Logger;
+    },
+    options: DispatchOptions = {},
+  ) {
+    this.options = {
+      mergeWindowMs: options.mergeWindowMs ?? DEFAULT_MERGE_WINDOW_MS,
+      maxMergeRequests: options.maxMergeRequests ?? DEFAULT_MAX_MERGE_REQUESTS,
+      leaseTtlMs: options.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS,
+      maxAttempts: options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
+      longPollMaxMs: options.longPollMaxMs ?? DEFAULT_CLAIM_LONG_POLL_MS,
+      gates: options.gates ?? DEFAULT_DISPATCH_GATES,
+      now: options.now ?? (() => Date.now()),
+    };
+  }
+
+  /** 启动对账：回收所有项目里已过 TTL 的孤儿租约（不碰未到期租约）。 */
+  async startupScan(): Promise<void> {
+    const now = this.nowIso();
+    for (const project of this.deps.projects.list(true)) {
+      try {
+        const store = this.deps.projects.projectStore(project);
+        this.expireProject(project, store, now);
+      } catch (error) {
+        this.deps.logger.warn('dispatch startup scan failed', {
+          project: project.slug,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }
+
+  /** tick：只扫本进程触达过的项目，避免每秒打开全部项目库。 */
+  async tick(): Promise<void> {
+    const now = this.nowIso();
+    for (const slug of [...this.touched]) {
+      try {
+        const project = this.deps.projects.get(slug);
+        this.expireProject(project, this.deps.projects.projectStore(project), now);
+      } catch (error) {
+        if (error instanceof DomainError && error.status === 404) {
+          this.touched.delete(slug);
+          continue;
+        }
+        this.deps.logger.warn('dispatch tick failed', {
+          project: slug,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }
+
+  /** `POST /work`：统一触发入口；同 `(project, dedupe_key)` 幂等。 */
+  enqueue(slug: string, raw: unknown): WorkEnqueueResponse {
+    const project = this.writableProject(slug);
+    const input = parse(WorkEnqueueSchema, raw);
+    const store = this.deps.projects.projectStore(project);
+    const repo = createDispatchRepository(store.db, project.id);
+    const worker = createWorkerRepository(store.db, project.id).find(input.workerId);
+    if (!worker) throw DomainError.notFound(`工人不存在: ${input.workerId}`, { workerId: input.workerId });
+
+    const existing = repo.findRequestByDedupe(input.dedupeKey);
+    if (existing) return { request: existing, deduped: true };
+
+    const nowMs = this.options.now();
+    const now = new Date(nowMs).toISOString();
+    const priority = input.priority ?? 'batch';
+    // 合并窗按「首个待派 batch 请求」对齐：窗内后到的请求加入同一批，
+    // 否则 claim 在首个请求就绪时会只拿到一条，起不到合并效果。
+    const pendingWindow = repo.earliestReadyAt(input.workerId);
+    const pendingReadyAt = pendingWindow ? Date.parse(pendingWindow) : Number.NaN;
+    const nextAttemptAt =
+      priority === 'batch' && this.options.mergeWindowMs > 0
+        ? !Number.isNaN(pendingReadyAt) && pendingReadyAt > nowMs
+          ? new Date(pendingReadyAt).toISOString()
+          : new Date(nowMs + this.options.mergeWindowMs).toISOString()
+        : null;
+    const request = withTransaction(store.db, () => {
+      const created = repo.insertRequest({
+        id: randomUUID(),
+        workerId: input.workerId,
+        source: input.source,
+        sourceRef: input.sourceRef ?? null,
+        priority,
+        dedupeKey: input.dedupeKey,
+        payload: input.payload ?? {},
+        nextAttemptAt,
+        createdAt: now,
+      });
+      store.appendEvent('work/queued', {
+        requestId: created.id,
+        workerId: created.workerId,
+        source: created.source,
+        priority: created.priority,
+        dedupeKey: created.dedupeKey,
+      });
+      return created;
+    });
+    this.touch(slug);
+    this.notify();
+    this.deps.logger.info('work queued', { project: slug, requestId: request.id, workerId: request.workerId });
+    return { request, deduped: false };
+  }
+
+  /** 队列/租约视图（UI 与测试）；`workerId` 可选过滤。 */
+  queue(slug: string, workerId?: string): DispatchQueue {
+    const project = this.deps.projects.get(slug);
+    const store = this.deps.projects.projectStore(project);
+    const repo = createDispatchRepository(store.db, project.id);
+    return {
+      requests: repo.listOpenRequests(workerId),
+      leases: repo.listActiveLeases(workerId),
+      maxConcurrentWorkers: project.maxConcurrentWorkers,
+      activeLeaseCount: repo.countActiveLeases(),
+    };
+  }
+
+  /**
+   * `POST /dispatch/claim`：长轮询（≤25s）。
+   * 返回 undefined 表示超时/无活 → HTTP 204。
+   */
+  async claim(slug: string, raw: unknown, signal?: AbortSignal): Promise<DispatchClaimOutcome | undefined> {
+    const project = this.deps.projects.get(slug);
+    if (project.archivedAt !== null) throw DomainError.archived(`项目已归档，不能派工: ${slug}`, { slug });
+    const input: DispatchClaimInput = parse(DispatchClaimSchema, raw);
+    const store = this.deps.projects.projectStore(project);
+    this.touch(slug);
+
+    if (input.availableSlots === 0) return undefined;
+    const waitMs = Math.min(input.waitMs ?? this.options.longPollMaxMs, this.options.longPollMaxMs);
+    const deadline = this.options.now() + waitMs;
+
+    for (;;) {
+      this.assertOpen(signal);
+      const claimed = this.tryClaim(project, store, input);
+      if (claimed) return claimed;
+      const now = this.options.now();
+      if (now >= deadline) return undefined;
+      const delay = Math.min(deadline - now, this.nextWaitMs(store, project, input.workerId));
+      await this.waitForWake(Math.max(1, Math.min(delay, 1_000)), signal);
+    }
+  }
+
+  /** `POST /dispatch/{leaseId}/settle`：done/failed 终结；retry 回队列或进 dead。 */
+  settle(slug: string, leaseId: string, raw: unknown): DispatchSettleResponse {
+    const project = this.deps.projects.get(slug);
+    if (project.archivedAt !== null) throw DomainError.archived(`项目已归档，不能结算: ${slug}`, { slug });
+    const input: DispatchSettleInput = parse(DispatchSettleSchema, raw);
+    const store = this.deps.projects.projectStore(project);
+    const repo = createDispatchRepository(store.db, project.id);
+    const lease = repo.findLease(leaseId);
+    if (!lease) throw DomainError.notFound(`租约不存在: ${leaseId}`, { leaseId });
+    this.touch(slug);
+
+    if (lease.status !== 'active') {
+      return {
+        accepted: false,
+        reason: lease.status === 'expired' ? 'lease_expired' : 'lease_settled',
+        lease,
+        requests: lease.requestIds
+          .map((id) => repo.findRequest(id))
+          .filter((request): request is WorkRequest => request !== undefined),
+      };
+    }
+
+    const now = this.nowIso();
+    const result = withTransaction(store.db, () => {
+      let requests: WorkRequest[];
+      if (input.outcome === 'done') {
+        requests = repo.finishLeasedRequests(lease, 'done', now);
+      } else if (input.outcome === 'failed') {
+        requests = repo.finishLeasedRequests(lease, 'failed', now);
+      } else {
+        const nextAttemptAt = new Date(this.options.now() + (input.retryAfterMs ?? 0)).toISOString();
+        requests = repo.retryLeasedRequests(lease, now, nextAttemptAt, this.options.maxAttempts);
+      }
+      repo.updateLeaseStatus(lease.id, 'settled');
+      store.appendEvent('dispatch/lease_settled', {
+        leaseId: lease.id,
+        workerId: lease.workerId,
+        outcome: input.outcome,
+        requestIds: lease.requestIds,
+        error: input.error ?? null,
+      });
+      for (const request of requests) {
+        store.appendEvent(`work/${request.status}`, {
+          requestId: request.id,
+          leaseId: lease.id,
+          attempts: request.attempts,
+          settledAt: request.settledAt,
+        });
+      }
+      return requests;
+    });
+
+    this.notify();
+    this.deps.logger.info('lease settled', {
+      project: slug,
+      leaseId: lease.id,
+      outcome: input.outcome,
+      requests: result.map((request) => request.status),
+    });
+    return {
+      accepted: true,
+      reason: null,
+      lease: { ...lease, status: 'settled' },
+      requests: result,
+    };
+  }
+
+  private tryClaim(project: Project, store: ProjectStore, input: DispatchClaimInput): DispatchClaimOutcome | undefined {
+    const repo = createDispatchRepository(store.db, project.id);
+    const nowMs = this.options.now();
+    const now = new Date(nowMs).toISOString();
+    const effectiveMax = Math.min(project.maxConcurrentWorkers, input.availableSlots ?? project.maxConcurrentWorkers);
+
+    return withTransaction(store.db, () => {
+      const worker = createWorkerRepository(store.db, project.id).find(input.workerId);
+      if (!worker) throw DomainError.notFound(`工人不存在: ${input.workerId}`, { workerId: input.workerId });
+      // 闸门骨架（D12）：按序求值；任一不过就留在队列，等 tick/notify 再试。
+      const gateContext: DispatchGateContext = { project, worker, repo, effectiveMax };
+      for (const gate of this.options.gates) {
+        if (!gate.passes(gateContext)) return undefined;
+      }
+
+      const eligible = repo.listEligible(input.workerId, now, this.options.maxMergeRequests);
+      if (eligible.length === 0) return undefined;
+      const lease: DispatchLease = {
+        id: randomUUID(),
+        projectId: project.id,
+        workerId: input.workerId,
+        requestIds: eligible.map((request) => request.id),
+        acquiredAt: now,
+        heartbeatAt: now,
+        expiresAt: new Date(nowMs + this.options.leaseTtlMs).toISOString(),
+        status: 'active',
+      };
+      repo.insertLease(lease);
+      const changed = repo.markLeased(lease.requestIds);
+      if (changed !== lease.requestIds.length) {
+        throw new Error(`派工竞争：期望锁住 ${lease.requestIds.length} 条，实际 ${changed} 条`);
+      }
+      store.appendEvent('dispatch/lease_acquired', {
+        leaseId: lease.id,
+        workerId: lease.workerId,
+        requestIds: lease.requestIds,
+        expiresAt: lease.expiresAt,
+      });
+      for (const request of eligible) {
+        store.appendEvent('work/leased', { requestId: request.id, leaseId: lease.id, attempts: request.attempts + 1 });
+      }
+      return {
+        lease,
+        requests: eligible.map((request) => ({ ...request, status: 'leased' as const, attempts: request.attempts + 1 })),
+      };
+    });
+  }
+
+  private expireProject(project: Project, store: ProjectStore, now: string): void {
+    const repo = createDispatchRepository(store.db, project.id);
+    const expired = repo.listExpiredLeases(now);
+    if (expired.length === 0) return;
+    for (const lease of expired) {
+      withTransaction(store.db, () => {
+        repo.updateLeaseStatus(lease.id, 'expired');
+        const requests = repo.requeueLeasedRequests(lease, now, this.options.maxAttempts);
+        store.appendEvent('dispatch/lease_expired', {
+          leaseId: lease.id,
+          workerId: lease.workerId,
+          requestIds: lease.requestIds,
+        });
+        for (const request of requests) {
+          store.appendEvent(request.status === 'dead' ? 'work/dead' : 'work/requeued', {
+            requestId: request.id,
+            leaseId: lease.id,
+            attempts: request.attempts,
+          });
+        }
+      });
+    }
+    this.notify();
+    this.deps.logger.info('leases expired', { project: project.slug, count: expired.length });
+  }
+
+  /** 长轮询下一次醒来的延迟：合并窗内的请求按 next_attempt_at 定时。 */
+  private nextWaitMs(store: ProjectStore, project: Project, workerId: string): number {
+    const repo = createDispatchRepository(store.db, project.id);
+    const earliest = repo.earliestReadyAt(workerId);
+    if (!earliest) return 500;
+    const readyAt = Date.parse(earliest);
+    if (Number.isNaN(readyAt)) return 500;
+    return Math.max(1, readyAt - this.options.now());
+  }
+
+  private waitForWake(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.waiters.delete(finish);
+        signal?.removeEventListener('abort', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, ms);
+      this.waiters.add(finish);
+      signal?.addEventListener('abort', finish, { once: true });
+    });
+  }
+
+  private notify(): void {
+    for (const waiter of [...this.waiters]) waiter();
+  }
+
+  private assertOpen(signal?: AbortSignal): void {
+    if (signal?.aborted) {
+      throw new DomainError(ERROR_CODES.SHUTTING_DOWN, '服务正在退出', 503);
+    }
+  }
+
+  private touch(slug: string): void {
+    this.touched.add(slug);
+  }
+
+  private nowIso(): string {
+    return new Date(this.options.now()).toISOString();
+  }
+
+  private writableProject(slug: string): Project {
+    const project = this.deps.projects.get(slug);
+    if (project.archivedAt !== null) throw DomainError.archived(`项目已归档，不能写入请求: ${slug}`, { slug });
+    return project;
+  }
+}
+
+function parse<T>(
+  schema: { safeParse(value: unknown): { success: true; data: T } | { success: false; error: unknown } },
+  value: unknown,
+): T {
+  const result = schema.safeParse(value);
+  if (result.success) return result.data;
+  const issues = (result.error as { issues?: Array<{ path: Array<string | number>; message: string }> }).issues ?? [];
+  throw DomainError.validation(
+    '请求参数校验失败',
+    issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })),
+  );
+}

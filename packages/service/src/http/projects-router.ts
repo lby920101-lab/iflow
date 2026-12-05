@@ -6,6 +6,7 @@ import {
   type EventRecord,
 } from '@iflow/shared';
 import type { ServerResponse } from 'node:http';
+import type { DispatchService } from '../domain/dispatch.js';
 import type { ProjectService } from '../domain/projects.js';
 import type { WorkerService } from '../domain/workers.js';
 import { Router } from './router.js';
@@ -25,10 +26,11 @@ function writeLine(res: ServerResponse, line: unknown): void {
   res.write(`${JSON.stringify(line)}\n`);
 }
 
-/** 项目 CRUD 路由 + 事件流（T1.5）+ 工人/会话（T2.2）。 */
+/** 项目 CRUD 路由 + 事件流（T1.5）+ 工人/会话（T2.2）+ 调度（T2.3/T2.12）。 */
 export function createProjectsRouter(
   projects: ProjectService,
   workers: WorkerService,
+  dispatch: DispatchService,
   options: ProjectsRouterOptions = {},
 ): Router {
   const pollMs = options.pollMs ?? DEFAULT_EVENT_POLL_MS;
@@ -106,6 +108,38 @@ export function createProjectsRouter(
         200,
         workers.endSession(params.slug ?? '', params.workerId ?? '', params.sessionId ?? '', body),
       );
+    },
+  );
+
+  // 调度（T2.3 / T2.12）：统一触发入口 + 长轮询 claim + settle + 队列视图。
+  router.add('POST', '/v1/projects/:slug/work', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const result = dispatch.enqueue(params.slug ?? '', body);
+    sendJson(res, result.deduped ? 200 : 201, result);
+  });
+
+  router.add('GET', '/v1/projects/:slug/dispatch/queue', ({ res, params, url }) => {
+    const workerId = url.searchParams.get('workerId') ?? undefined;
+    sendJson(res, 200, dispatch.queue(params.slug ?? '', workerId));
+  });
+
+  router.add('POST', '/v1/projects/:slug/dispatch/claim', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const claimed = await dispatch.claim(params.slug ?? '', body, options.signal);
+    if (!claimed) {
+      res.writeHead(204, { 'x-iflow-version': IFLOW_VERSION, 'cache-control': 'no-store' });
+      res.end();
+      return;
+    }
+    sendJson(res, 200, claimed);
+  });
+
+  router.add(
+    'POST',
+    '/v1/projects/:slug/dispatch/:leaseId/settle',
+    async ({ req, res, params }) => {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, dispatch.settle(params.slug ?? '', params.leaseId ?? '', body));
     },
   );
 

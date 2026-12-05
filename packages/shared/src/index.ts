@@ -156,3 +156,6 @@ export * from './project.js';
 
 /** 工人状态模型（5 态 + 原因 + 迁移表 + status_version CAS）。 */
 export * from './worker.js';
+
+/** 调度契约（work_request / 租约 / claim / settle / 队列视图）。 */
+export * from './dispatch.js';
