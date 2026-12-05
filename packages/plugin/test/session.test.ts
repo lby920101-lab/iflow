@@ -23,6 +23,7 @@ import {
   SessionNotFoundError,
   SessionStateError,
   SessionTimeoutError,
+  SessionTurnError,
   WorkerSessionError,
   WorkerSessionManager,
   type WorkerSessionSpec,
@@ -120,6 +121,15 @@ class FakeAgent implements HostAgent {
     this.finishIdle();
   }
 
+  failTurn(message: string): void {
+    this.ctx.emit('session/event', { id: this.id }, {
+      type: 'turn/end',
+      seq: 1,
+      data: { reason: { kind: 'error', error: { message, code: 'UNKNOWN' } } },
+    });
+    this.complete();
+  }
+
   async dispose(): Promise<void> {
     this.disposed = true;
     this.finishIdle();
@@ -190,7 +200,7 @@ class FakeStatusSync implements WorkerStatusSync {
   state = createInitialWorkerStatus();
   readonly reports: WorkerStatusReport[] = [];
 
-  async update(_workerId: string, report: WorkerStatusReport): Promise<WorkerStatusSyncResult> {
+  async update(_project: string, _workerId: string, report: WorkerStatusReport): Promise<WorkerStatusSyncResult> {
     const result = applyWorkerStatusUpdate(this.state, report);
     if (!result.ok) throw new Error(result.code);
     this.reports.push(report);
@@ -200,16 +210,17 @@ class FakeStatusSync implements WorkerStatusSync {
 }
 
 class FakeSessionSync implements WorkerSessionSync {
-  readonly starts: Array<{ workerId: string; input: WorkerSessionCreateInput }> = [];
+  readonly starts: Array<{ project: string; workerId: string; input: WorkerSessionCreateInput }> = [];
 
-  async start(workerId: string, input: WorkerSessionCreateInput): Promise<unknown> {
-    this.starts.push({ workerId, input });
+  async start(project: string, workerId: string, input: WorkerSessionCreateInput): Promise<unknown> {
+    this.starts.push({ project, workerId, input });
     return input;
   }
 }
 
 function spec(overrides: Partial<WorkerSessionSpec> = {}): WorkerSessionSpec {
   return {
+    project: 'demo',
     workerId: 'w1',
     cwd: path.resolve('D:/work/w1'),
     presetId: 'standard',
@@ -255,7 +266,7 @@ describe('worker session manager', () => {
     expect(options?.meta).toEqual({ cwd: path.resolve('D:/work/w1'), agentPreset: 'standard' });
     expect(options?.agentOptions).toEqual({ provider: 'deepseek', model: 'deepseek-flash' });
     expect(sessions.starts).toEqual([
-      { workerId: 'w1', input: { sessionId: 'sess-1', cwd: path.resolve('D:/work/w1') } },
+      { project: 'demo', workerId: 'w1', input: { sessionId: 'sess-1', cwd: path.resolve('D:/work/w1') } },
     ]);
     expect(sessionsManager.info('w1')?.sessionId).toBe('sess-1');
     await sessionsManager.disposeAll();
@@ -360,6 +371,21 @@ describe('worker session manager', () => {
     await sessionsManager.disposeAll();
   });
 
+  it('surfaces turn/end errors even though whenIdle resolves', async () => {
+    const agents = new FakeAgents();
+    const status = new FakeStatusSync();
+    const sessionsManager = manager(agents, status);
+    await sessionsManager.create(spec());
+
+    const sending = sessionsManager.send('w1', 'hi');
+    await waitFor(() => agents.last.messages.length === 1);
+    agents.last.failTurn('no provider/model: set AgentOptions.provider and AgentOptions.model');
+    await expect(sending).rejects.toBeInstanceOf(SessionTurnError);
+    expect(status.state.status).toBe('attention');
+    expect(status.state.attentionReason).toBe('error');
+    await sessionsManager.disposeAll();
+  });
+
   it('keeps running when status sync is unavailable (best effort)', async () => {
     const agents = new FakeAgents();
     const warnings: string[] = [];
@@ -416,6 +442,68 @@ describe('worker session manager', () => {
     await sessionsManager.dispose('w1');
     await sessionsManager.dispose('w1');
     expect(agents.last.disposed).toBe(true);
+  });
+});
+
+describe('worker_wait 状态（T2.13）', () => {
+  function sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  it('applies waiting after the turn and turns a timeout into attention(timeout)', async () => {
+    const agents = new FakeAgents();
+    const status = new FakeStatusSync();
+    const sessionsManager = manager(agents, status);
+    await sessionsManager.create(spec());
+
+    const sending = sessionsManager.send('w1', 'wait');
+    await waitFor(() => agents.last.messages.length === 1);
+    await sessionsManager.registerWait('w1', {
+      reason: 'window',
+      timeoutMs: 30,
+      note: '等谷时',
+    });
+    agents.last.complete();
+    await sending;
+
+    expect(status.state.status).toBe('waiting');
+    expect(status.state.waitReason).toBe('window');
+    expect(status.state.waitUntil).not.toBeNull();
+    expect(status.state.statusVersion).toBe(3);
+
+    await sleep(60);
+    expect(status.state.status).toBe('attention');
+    expect(status.state.attentionReason).toBe('timeout');
+    await sessionsManager.disposeAll();
+  });
+
+  it('clearWait cancels the timeout and resetToIdle wakes the worker', async () => {
+    const agents = new FakeAgents();
+    const status = new FakeStatusSync();
+    const sessionsManager = manager(agents, status);
+    await sessionsManager.create(spec());
+
+    const sending = sessionsManager.send('w1', 'wait');
+    await waitFor(() => agents.last.messages.length === 1);
+    await sessionsManager.registerWait('w1', { reason: 'user_decision', timeoutMs: 100 });
+    agents.last.complete();
+    await sending;
+    expect(status.state.status).toBe('waiting');
+
+    sessionsManager.clearWait('w1');
+    await sessionsManager.resetToIdle('w1');
+    expect(status.state.status).toBe('idle');
+    await sleep(60);
+    expect(status.state.status).toBe('idle');
+    await sessionsManager.disposeAll();
+  });
+
+  it('refuses worker_wait outside a turn', async () => {
+    const agents = new FakeAgents();
+    const sessionsManager = manager(agents);
+    await sessionsManager.create(spec());
+    await expect(sessionsManager.registerWait('w1', { reason: 'window' })).rejects.toBeInstanceOf(SessionStateError);
+    await sessionsManager.disposeAll();
   });
 });
 

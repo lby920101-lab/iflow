@@ -8,15 +8,15 @@ import type {
 import type { ServiceClient } from '../service/client.js';
 import type { WorkerSessionSync, WorkerStatusSync, WorkerStatusSyncResult } from './manager.js';
 
-function workerPath(slug: string, workerId: string): string {
-  return `/v1/projects/${encodeURIComponent(slug)}/workers/${encodeURIComponent(workerId)}`;
+function workerPath(project: string, workerId: string): string {
+  return `/v1/projects/${encodeURIComponent(project)}/workers/${encodeURIComponent(workerId)}`;
 }
 
-/** 工人状态端口 → 服务 `POST .../workers/{id}/status`。 */
-export function createWorkerStatusSync(client: ServiceClient, slug: string): WorkerStatusSync {
+/** 工人状态端口 → 服务 `POST .../workers/{id}/status`（项目由调用方按会话带入）。 */
+export function createWorkerStatusSync(client: ServiceClient): WorkerStatusSync {
   return {
-    async update(workerId: string, report: WorkerStatusReport): Promise<WorkerStatusSyncResult> {
-      const response = await client.request<WorkerStatusResponse>(`${workerPath(slug, workerId)}/status`, {
+    async update(project: string, workerId: string, report: WorkerStatusReport): Promise<WorkerStatusSyncResult> {
+      const response = await client.request<WorkerStatusResponse>(`${workerPath(project, workerId)}/status`, {
         method: 'POST',
         body: report,
       });
@@ -26,13 +26,18 @@ export function createWorkerStatusSync(client: ServiceClient, slug: string): Wor
 }
 
 /** 会话索引端口 → 服务 `worker_session` 表。 */
-export function createWorkerSessionSync(client: ServiceClient, slug: string): WorkerSessionSync {
+export function createWorkerSessionSync(client: ServiceClient): WorkerSessionSync {
   return {
-    start: (workerId: string, input: WorkerSessionCreateInput): Promise<unknown> =>
-      client.request<WorkerSession>(`${workerPath(slug, workerId)}/sessions`, { method: 'POST', body: input }),
-    end: (workerId: string, sessionId: string, input: WorkerSessionEndInput): Promise<WorkerSession> =>
+    start: (project: string, workerId: string, input: WorkerSessionCreateInput): Promise<unknown> =>
+      client.request<WorkerSession>(`${workerPath(project, workerId)}/sessions`, { method: 'POST', body: input }),
+    end: (
+      project: string,
+      workerId: string,
+      sessionId: string,
+      input: WorkerSessionEndInput,
+    ): Promise<WorkerSession> =>
       client.request<WorkerSession>(
-        `${workerPath(slug, workerId)}/sessions/${encodeURIComponent(sessionId)}/end`,
+        `${workerPath(project, workerId)}/sessions/${encodeURIComponent(sessionId)}/end`,
         { method: 'POST', body: input },
       ),
   };

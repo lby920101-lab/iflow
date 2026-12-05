@@ -27,6 +27,7 @@ import { createWorkerRepository } from '../store/worker.js';
 import { withTransaction } from '../store/transaction.js';
 import { DomainError } from './errors.js';
 import type { ProjectService } from './projects.js';
+import type { WorkerService } from './workers.js';
 
 export interface DispatchOptions {
   mergeWindowMs?: number;
@@ -122,6 +123,7 @@ export class DispatchService {
   constructor(
     private readonly deps: {
       projects: ProjectService;
+      workers: WorkerService;
       logger: Logger;
     },
     options: DispatchOptions = {},
@@ -184,6 +186,9 @@ export class DispatchService {
 
     const existing = repo.findRequestByDedupe(input.dedupeKey);
     if (existing) return { request: existing, deduped: true };
+
+    // 信号到达：等待中的工人先回 idle，再由下面的新 request 重新排队（T2.13）。
+    this.deps.workers.wake(slug, input.workerId);
 
     const nowMs = this.options.now();
     const now = new Date(nowMs).toISOString();

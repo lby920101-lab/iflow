@@ -22,6 +22,8 @@ export interface HostLoggerService extends HostLogger {
 /** 工具调用的执行上下文（P0 未使用，保留形状以便 ABI 对齐）。 */
 export interface ToolExecution {
   signal?: AbortSignal;
+  /** 触发本次工具调用的 agent（worker_wait 用它反查 workerId）。 */
+  agent?: { id?: string };
 }
 
 export interface ContentBlock {
@@ -134,6 +136,7 @@ export interface HostToolDefinition {
     type: 'object';
     properties: Record<string, unknown>;
     required?: string[];
+    additionalProperties?: boolean;
   };
   output: {
     schema: Record<string, unknown>;

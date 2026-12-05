@@ -103,6 +103,11 @@ export class ServiceSupervisor {
     return base;
   }
 
+  /** 当前服务握手信息（已运行时）；T2.11 用来建 ServiceClient。 */
+  runtimeFile(): RuntimeFile | undefined {
+    return this.runtime;
+  }
+
   /** 幂等启动：并发调用共享同一个启动 promise。 */
   start(): Promise<void> {
     if (this.starting) return this.starting;

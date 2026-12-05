@@ -116,6 +116,16 @@ export class WorkerService {
     return updated;
   }
 
+  /** 等待信号到达：waiting → idle，让调度器重新派工（T2.13）。 */
+  wake(slug: string, workerId: string): Worker {
+    const current = this.get(slug, workerId);
+    if (current.status !== 'waiting') return current;
+    return this.reportStatus(slug, workerId, {
+      status: 'idle',
+      statusVersion: current.statusVersion,
+    }).worker;
+  }
+
   /** 插件上报状态：CAS 丢弃乱序；失败不改库（T2.1/T2.2）。 */
   reportStatus(slug: string, workerId: string, raw: unknown): WorkerStatusResult {
     const { store, repo } = this.writableContext(slug);

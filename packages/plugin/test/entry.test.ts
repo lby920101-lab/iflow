@@ -1,18 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
 import { apply, inject, name, statusText } from '../src/index.js';
-import type { HostAgentsService, HostCommandDefinition, HostContext, HostLogger } from '../src/host.js';
+import type { HostAgentsService, HostCommandDefinition, HostContext, HostLogger, HostToolDefinition } from '../src/host.js';
 import type { ServiceStatus } from '../src/service/supervisor.js';
 
 interface FakeHost {
   ctx: HostContext;
   logs: string[];
   commands: HostCommandDefinition[];
+  tools: HostToolDefinition[];
   disposers: Array<() => void>;
 }
 
 function fakeHost(): FakeHost {
   const logs: string[] = [];
   const commands: HostCommandDefinition[] = [];
+  const tools: HostToolDefinition[] = [];
   const disposers: Array<() => void> = [];
   const logger: HostLogger = {
     debug: (format) => void logs.push(String(format)),
@@ -37,7 +39,12 @@ function fakeHost(): FakeHost {
         return () => undefined;
       },
     },
-    tools: { register: () => () => undefined },
+    tools: {
+      register: (definition) => {
+        tools.push(definition);
+        return () => undefined;
+      },
+    },
     agents,
     effect: (callback) => {
       const dispose = callback();
@@ -45,7 +52,7 @@ function fakeHost(): FakeHost {
       return () => undefined;
     },
   };
-  return { ctx, logs, commands, disposers };
+  return { ctx, logs, commands, tools, disposers };
 }
 
 /** 默认关掉服务管理（避免单测拉起真实进程）。 */
@@ -61,13 +68,19 @@ function applyQuiet(host: FakeHost, config: Record<string, unknown> = {}): void 
 describe('iflow plugin entry (P1)', () => {
   it('declares its cordis identity and injected services', () => {
     expect(name).toBe('iflow');
-    expect([...inject]).toEqual(['commands', 'agents']);
+    expect([...inject]).toEqual(['commands', 'agents', 'tools']);
   });
 
   it('registers exactly one GUI entry command', () => {
     const host = fakeHost();
     applyQuiet(host);
     expect(host.commands.map((command) => command.name)).toEqual(['iflow']);
+  });
+
+  it('registers the worker_wait tool (T2.13)', () => {
+    const host = fakeHost();
+    applyQuiet(host);
+    expect(host.tools.map((tool) => tool.name)).toContain('worker_wait');
   });
 
   it('reports a disabled service through /iflow', async () => {

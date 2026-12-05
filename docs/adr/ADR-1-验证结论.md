@@ -177,3 +177,21 @@ docs/adr/         决策记录
 - `create` 没有 `preset` 参数，preset 必须在 `setup` 里 mount；resume 走同一 setup，不能只在 create 时挂。
 - agent factory 在宿主启动较晚才注册：**在插件 `apply` 里立即 `ctx.agents.create` 会报 `no agent factory registered`**；真机 spike 需 `inject: ['agents','webServer']` 把执行推迟到端口绑定后。iflow 的 T2.11 执行闭环必须在服务/命令/tick 触发后再建会话，不能放在 apply 同步段。
 - 独立 `DSH_HOME` 方案可行：复制 profile 四文件 + 凭据 + `node_modules/@iflow/plugin` junction；`cordis.patch.yml` 必须是顶层 YAML 数组（空层写 `[]`），临时插件用 `--patch` overlay 挂载。
+
+## 9. P2 T2.11 / T2.13 实测回填（2026-12-05）
+
+> 目的：验证「无人干预自动唤醒」闭环与 `worker_wait` 释放租约/信号唤醒。
+> 环境：DSH 0.2.1-rc.2 · **独立 `$DSH_HOME` + 独立 `$IFLOW_HOME`**（profile 四文件 + 凭据 + `@iflow/plugin` junction；sessions/storages/control.db 全部落在临时目录）· 真实 `@iflow/plugin`（非 spike）· `deepseek-account/deepseek-flash` · 宿主跑完即 kill，日用 GUI 未参与。
+
+| 场景 | 结果 | 实测 |
+|---|---|---|
+| A. 自动闭环 | PASS | 建项目 + 工人（preset `standard`）→ `POST /work`（manual/interactive）→ 插件 runner 自动 claim → `ctx.agents.create`（setup 挂 preset）→ followup → `settle done`。事件序列：`work/queued → dispatch/lease_acquired → work/leased → worker_session/started → worker/status(idle→running) → worker/status(running→idle) → dispatch/lease_settled → work/done`；耗时约 1.4s，租约 attempts=1 |
+| B. `worker_wait` 释放租约 | PASS | 工人在 turn 内调用 `worker_wait`（reason=external_signal、timeout=60s）；turn 结束后 `worker/status(running→waiting)`，`waitUntil` 有值，`/dispatch/queue.activeLeaseCount=0`，租约已 settle |
+| C. 信号唤醒 | PASS | 等待期间再 `POST /work`（api/interactive）→ 服务把 `waiting→idle`（v4）→ runner 重新 claim → `idle→running`（v5）→ turn 结束 `running→idle`（v6）→ 第二个 `work/done`；同一个 session 续跑 |
+
+**新增实现约束**：
+
+- DSH 0.2.1-rc.2 的 `ctx.agents.create` **必须同时给 provider 与 model**；只给 model 会得到一个 `turn/end.reason.kind='error'`（`no provider/model`），而 `whenIdle()` 仍正常 resolve。会话管理器必须订阅 `turn/end` 并把 error turn 抛成 `SessionTurnError`，否则运行器会把失败当 done 结算（本批次实际踩到并修复）。
+- 插件 `apply` 里启动的服务/runner 是异步就绪的；`DispatchRunner` 发现项目/工人后每 idle 工人一条长轮询，等待中的工人不占 claim 连接（reconcile 会停 poller，唤醒后重启）。
+- `worker_wait` 的 output schema 不能用 `type: ['string','null']`（DSH `assertSupportedJsonSchema` 只接受单 type），未指定超时返回空字符串。
+- 租约在 `waiting` 时由 runner 先 settle done 再上报 waiting；因此「等待不占名额」成立（验收 7），但长 turn 的租约心跳仍未实现（见 P2 遗留）。

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type {
+  WaitReason,
   WorkerSessionCreateInput,
   WorkerSessionEndInput,
   WorkerStatus,
@@ -11,6 +12,7 @@ import type {
   HostAgentHandle,
   HostAgentsService,
   HostLogger,
+  HostSessionEvent,
 } from '../host.js';
 import { createUserMessage } from './messages.js';
 import { createPresetSetup, type AgentSetup } from './preset.js';
@@ -52,6 +54,17 @@ export class SessionStateError extends WorkerSessionError {
   }
 }
 
+/** DSH turn 以 `turn/end.reason.kind==='error'` 结束（whenIdle 不一定 reject）。 */
+export class SessionTurnError extends WorkerSessionError {
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = 'SessionTurnError';
+  }
+}
+
 /** 状态同步结果（服务返回的权威版本）。 */
 export interface WorkerStatusSyncResult {
   status: WorkerStatus;
@@ -60,17 +73,19 @@ export interface WorkerStatusSyncResult {
 
 /** 工人状态同步端口；真实实现见 `status-client.ts`，测试用假实现。 */
 export interface WorkerStatusSync {
-  update(workerId: string, report: WorkerStatusReport): Promise<WorkerStatusSyncResult>;
+  update(project: string, workerId: string, report: WorkerStatusReport): Promise<WorkerStatusSyncResult>;
 }
 
 /** 工人会话索引端口（服务侧 `worker_session` 表）。 */
 export interface WorkerSessionSync {
-  start(workerId: string, input: WorkerSessionCreateInput): Promise<unknown>;
+  start(project: string, workerId: string, input: WorkerSessionCreateInput): Promise<unknown>;
   /** 可选：T2.6 重启流程用它写结束原因。 */
-  end?(workerId: string, sessionId: string, input: WorkerSessionEndInput): Promise<unknown>;
+  end?(project: string, workerId: string, sessionId: string, input: WorkerSessionEndInput): Promise<unknown>;
 }
 
 export interface WorkerSessionSpec {
+  /** 项目 slug：状态/会话同步端点按项目收口。 */
+  project: string;
   workerId: string;
   /** 工人工作区绝对路径（DSH `meta.cwd`）。 */
   cwd: string;
@@ -91,11 +106,19 @@ export interface AttachSessionSpec extends Omit<WorkerSessionSpec, 'sessionId'> 
 }
 
 export interface WorkerSessionInfo {
+  project: string;
   workerId: string;
   sessionId: string;
   cwd: string;
   presetId: string;
   statusVersion: number;
+}
+
+/** `worker_wait` 工具登记的等待（turn 结束后生效）。 */
+export interface WorkerWaitRegistration {
+  reason: WaitReason;
+  timeoutMs?: number;
+  note?: string;
 }
 
 export interface WorkerSessionManagerOptions {
@@ -114,6 +137,13 @@ interface SessionEntry {
   /** 串行队列：同一工人同一时刻只跑一个 turn。 */
   queue: Promise<void>;
   active: boolean;
+  /** 本 turn 内通过 worker_wait 登记、turn 结束后生效的等待。 */
+  pendingWait?: WorkerWaitRegistration;
+  waiting: boolean;
+  waitTimer?: ReturnType<typeof setTimeout>;
+  /** 本 turn 的 `turn/end.reason.kind==='error'`（whenIdle 不会 reject）。 */
+  turnError?: SessionTurnError;
+  offEvent?: () => void;
 }
 
 /**
@@ -143,12 +173,57 @@ export class WorkerSessionManager {
     return this.sessions.get(workerId)?.agent;
   }
 
+  /** agent/session id → workerId（worker_wait 工具用）。 */
+  workerIdForSession(sessionId: string): string | undefined {
+    for (const [workerId, entry] of this.sessions) {
+      if (entry.info.sessionId === sessionId) return workerId;
+    }
+    return undefined;
+  }
+
+  /** 服务侧状态被外部改变（如 enqueue 唤醒 waiting）后，把本地 CAS 版本对齐。 */
+  setStatusVersion(workerId: string, statusVersion: number): void {
+    const entry = this.sessions.get(workerId);
+    if (!entry) return;
+    if (Number.isInteger(statusVersion) && statusVersion > 0) entry.info.statusVersion = statusVersion;
+  }
+
+  /**
+   * 登记等待：只能在 turn 内调用；turn 结束后上报 waiting。
+   * 超时由本地定时器转 attention(timeout)。
+   */
+  async registerWait(workerId: string, wait: WorkerWaitRegistration): Promise<void> {
+    const entry = this.require(workerId);
+    if (!entry.active) throw new SessionStateError('worker_wait 只能在 turn 内使用');
+    entry.pendingWait = wait;
+  }
+
+  /** 信号到达/新工作唤醒：取消等待定时器，交给后续 send 重新上报 running。 */
+  clearWait(workerId: string): void {
+    const entry = this.sessions.get(workerId);
+    if (!entry) return;
+    entry.pendingWait = undefined;
+    entry.waiting = false;
+    if (entry.waitTimer) {
+      clearTimeout(entry.waitTimer);
+      entry.waitTimer = undefined;
+    }
+  }
+
+  /** 可重试失败后把工人从 attention 拉回 idle，让调度器能再派工。 */
+  async resetToIdle(workerId: string): Promise<void> {
+    const entry = this.require(workerId);
+    this.clearWait(workerId);
+    await this.report(entry, { status: 'idle' });
+  }
+
   async create(spec: WorkerSessionSpec): Promise<WorkerSessionInfo> {
     if (this.sessions.has(spec.workerId)) throw new SessionExistsError(spec.workerId);
     this.assertCwd(spec.cwd);
     const setup = createPresetSetup(spec.presetId, spec.extraSetup);
     const handle = await this.options.agents.create(this.createOptions(spec, setup));
     const info: WorkerSessionInfo = {
+      project: spec.project,
       workerId: spec.workerId,
       sessionId: handle.agent.id,
       cwd: path.resolve(spec.cwd),
@@ -179,6 +254,7 @@ export class WorkerSessionManager {
       setup,
     });
     const info: WorkerSessionInfo = {
+      project: spec.project,
       workerId: spec.workerId,
       sessionId: handle.agent.id,
       cwd: path.resolve(spec.cwd),
@@ -217,6 +293,7 @@ export class WorkerSessionManager {
   /** 中断当前 turn，保留 inbox（ADR-1 V3.4）。 */
   async interrupt(workerId: string): Promise<void> {
     const entry = this.require(workerId);
+    this.clearWait(workerId);
     entry.agent.cancel({ kind: 'user' }, { keepInbox: true });
     if (entry.active) return; // runTurn 的 whenIdle 会收敛并上报 idle
     await entry.agent.whenIdle().catch(() => undefined);
@@ -227,7 +304,9 @@ export class WorkerSessionManager {
   async dispose(workerId: string): Promise<void> {
     const entry = this.sessions.get(workerId);
     if (!entry) return;
+    this.clearWait(workerId);
     this.sessions.delete(workerId);
+    entry.offEvent?.();
     if (entry.agent.status === 'running') {
       entry.agent.cancel({ kind: 'user' }, { keepInbox: true });
     }
@@ -241,11 +320,21 @@ export class WorkerSessionManager {
 
   private async runTurn(entry: SessionEntry, message: Parameters<HostAgent['followup']>[0]): Promise<void> {
     entry.active = true;
+    entry.pendingWait = undefined;
+    entry.turnError = undefined;
     try {
       await this.report(entry, { status: 'running' });
       entry.agent.followup(message);
       await withTimeoutReject(entry.agent.whenIdle(), this.timeoutMs);
-      await this.report(entry, { status: 'idle' });
+      if (entry.turnError) {
+        const turnError = entry.turnError;
+        entry.turnError = undefined;
+        throw turnError;
+      }
+      const wait = entry.pendingWait;
+      entry.pendingWait = undefined;
+      if (wait) await this.applyWait(entry, wait);
+      else await this.report(entry, { status: 'idle' });
     } catch (error) {
       if (error instanceof SessionTimeoutError) {
         try {
@@ -263,16 +352,47 @@ export class WorkerSessionManager {
     }
   }
 
-  private async report(entry: SessionEntry, update: { status: WorkerStatus; attentionReason?: 'timeout' | 'error' }): Promise<void> {
+  private async applyWait(entry: SessionEntry, wait: WorkerWaitRegistration): Promise<void> {
+    const waitUntil = wait.timeoutMs === undefined ? null : new Date(Date.now() + wait.timeoutMs).toISOString();
+    await this.report(entry, {
+      status: 'waiting',
+      waitReason: wait.reason,
+      ...(waitUntil === null ? {} : { waitUntil }),
+    });
+    entry.waiting = true;
+    this.options.logger.info(
+      `[iflow] worker waiting worker=${entry.info.workerId} reason=${wait.reason}${wait.timeoutMs === undefined ? '' : ` timeout=${wait.timeoutMs}ms`}`,
+    );
+    if (wait.timeoutMs === undefined) return;
+    entry.waitTimer = setTimeout(() => {
+      entry.waitTimer = undefined;
+      if (!entry.waiting) return;
+      entry.waiting = false;
+      void this.report(entry, { status: 'attention', attentionReason: 'timeout' });
+    }, wait.timeoutMs);
+    entry.waitTimer.unref?.();
+  }
+
+  private async report(
+    entry: SessionEntry,
+    update: {
+      status: WorkerStatus;
+      waitReason?: WorkerWaitRegistration['reason'];
+      waitUntil?: string;
+      attentionReason?: 'timeout' | 'error';
+    },
+  ): Promise<void> {
     const status = this.options.status;
     if (!status) return;
     const report: WorkerStatusReport = {
       status: update.status,
       statusVersion: entry.info.statusVersion,
+      ...(update.waitReason ? { waitReason: update.waitReason } : {}),
+      ...(update.waitUntil ? { waitUntil: update.waitUntil } : {}),
       ...(update.attentionReason ? { attentionReason: update.attentionReason } : {}),
     };
     try {
-      const result = await status.update(entry.info.workerId, report);
+      const result = await status.update(entry.info.project, entry.info.workerId, report);
       entry.info.statusVersion = result.statusVersion;
     } catch (error) {
       this.options.logger.warn(
@@ -287,7 +407,7 @@ export class WorkerSessionManager {
     const sessions = this.options.sessions;
     if (!sessions) return;
     try {
-      await sessions.start(info.workerId, { sessionId: info.sessionId, cwd: info.cwd });
+      await sessions.start(info.project, info.workerId, { sessionId: info.sessionId, cwd: info.cwd });
     } catch (error) {
       throw new WorkerSessionError(
         `登记工人会话失败 worker=${info.workerId} session=${info.sessionId}: ${
@@ -310,7 +430,28 @@ export class WorkerSessionManager {
   }
 
   private toEntry(handle: HostAgentHandle, info: WorkerSessionInfo): SessionEntry {
-    return { handle, agent: handle.agent, info, queue: Promise.resolve(), active: false };
+    const entry: SessionEntry = {
+      handle,
+      agent: handle.agent,
+      info,
+      queue: Promise.resolve(),
+      active: false,
+      waiting: false,
+    };
+    const ctx = handle.agent.ctx;
+    if (ctx) {
+      entry.offEvent = ctx.on('session/event', (...args: unknown[]) => {
+        const event = (args[1] ?? args[0]) as HostSessionEvent | undefined;
+        if (!event || event.type !== 'turn/end') return;
+        const data = event.data as
+          | { reason?: { kind?: string; error?: { message?: string; code?: string } } }
+          | undefined;
+        const reason = data?.reason;
+        if (reason?.kind !== 'error') return;
+        entry.turnError = new SessionTurnError(reason.error?.message ?? 'turn 以错误结束', reason.error?.code);
+      });
+    }
+    return entry;
   }
 
   private require(workerId: string): SessionEntry {

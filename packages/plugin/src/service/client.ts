@@ -14,7 +14,7 @@ import {
 
 export class ServiceClientError extends Error {
   constructor(
-    readonly code: ErrorCode | 'network_error' | 'timeout',
+    readonly code: ErrorCode | 'network_error' | 'timeout' | 'aborted',
     message: string,
     readonly status?: number,
     readonly details?: unknown,
@@ -43,6 +43,8 @@ export interface RequestOptions {
   body?: unknown;
   retries?: number;
   timeoutMs?: number;
+  /** 外部取消（如插件停止/服务关闭）；触发时抛 `aborted`，不按超时重试。 */
+  signal?: AbortSignal;
 }
 
 export interface ServiceClient {
@@ -86,6 +88,13 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 
   async function once<T>(path: string, request: RequestOptions): Promise<T> {
     const controller = new AbortController();
+    let abortedByCaller = false;
+    const onAbort = (): void => {
+      abortedByCaller = true;
+      controller.abort();
+    };
+    if (request.signal?.aborted) onAbort();
+    else request.signal?.addEventListener('abort', onAbort, { once: true });
     const timer = setTimeout(() => controller.abort(), request.timeoutMs ?? timeoutMs);
     try {
       const response = await fetchImpl(`${baseUrl}${path}`, {
@@ -111,11 +120,13 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
     } catch (error) {
       if (error instanceof ServiceClientError) throw error;
       if (error instanceof Error && error.name === 'AbortError') {
+        if (abortedByCaller) throw new ServiceClientError('aborted', `请求已取消: ${path}`);
         throw new ServiceClientError('timeout', `请求超时: ${path}`, undefined, { timeoutMs: request.timeoutMs ?? timeoutMs });
       }
       throw new ServiceClientError('network_error', error instanceof Error ? error.message : String(error));
     } finally {
       clearTimeout(timer);
+      request.signal?.removeEventListener('abort', onAbort);
     }
   }
 
@@ -133,7 +144,11 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
         const shouldRetry =
           attempt < retries &&
           (status === undefined || retryable(status)) &&
-          (error instanceof ServiceClientError ? error.code !== ERROR_CODES.UNAUTHORIZED && error.code !== ERROR_CODES.VALIDATION_FAILED : true);
+          (error instanceof ServiceClientError
+            ? error.code !== 'aborted' &&
+              error.code !== ERROR_CODES.UNAUTHORIZED &&
+              error.code !== ERROR_CODES.VALIDATION_FAILED
+            : true);
         if (!shouldRetry) throw error;
         await sleep(retryBaseMs * 2 ** attempt);
       }

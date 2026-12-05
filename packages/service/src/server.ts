@@ -170,7 +170,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   }
   const projects = new ProjectService({ home, control, logger });
   const workers = new WorkerService({ projects, logger });
-  const dispatch = new DispatchService({ projects, logger }, options.dispatch ?? {});
+  const dispatch = new DispatchService({ projects, workers, logger }, options.dispatch ?? {});
   const lifecycle = createServiceLifecycle();
   const router = createProjectsRouter(projects, workers, dispatch, {
     ...(options.events ?? {}),

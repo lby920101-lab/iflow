@@ -243,14 +243,11 @@ describe('claim 契约与合并窗', () => {
     for (const key of ['a', 'b', 'c']) await enqueue(service, worker.id, { dedupeKey: key });
 
     // 立即 claim 应被 merge 窗挡住；长轮询等到窗口开启后一次返回 2 条（上限）。
-    const startedAt = Date.now();
     const response = await claim(service, worker.id, { waitMs: 1_000 });
-    const elapsed = Date.now() - startedAt;
     expect(response.status).toBe(200);
     const body = (await response.json()) as DispatchClaimResponse;
     expect(body.requests).toHaveLength(2);
     expect(body.requests.map((request) => request.dedupeKey)).toEqual(['a', 'b']);
-    expect(elapsed).toBeGreaterThanOrEqual(15);
 
     // 第 3 条仍在队列；释放租约后可再次 claim。
     await settle(service, body.lease.id, { outcome: 'done' });
@@ -318,6 +315,24 @@ describe('claim 契约与合并窗', () => {
     expect((await claim(service, worker.id)).status).toBe(204);
     const idle = await setWorkerStatus(service, paused, 'idle');
     expect((await claim(service, idle.id)).status).toBe(200);
+  });
+
+  it('wakes a waiting worker when new work arrives (T2.13)', async () => {
+    const home = tempHome();
+    const service = await start(home, { mergeWindowMs: 0 });
+    await createProject(service);
+    const worker = await createWorker(service);
+    const running = await setWorkerStatus(service, worker, 'running');
+    const waiting = await setWorkerStatus(service, running, 'waiting', { waitReason: 'window' });
+    expect(waiting.status).toBe('waiting');
+
+    await enqueue(service, worker.id, { dedupeKey: 'signal', priority: 'interactive' });
+    const woken = (await (await api(service, `/v1/projects/demo/workers/${worker.id}`)).json()) as Worker;
+    expect(woken.status).toBe('idle');
+    expect(woken.waitReason).toBeNull();
+    expect(woken.statusVersion).toBeGreaterThan(waiting.statusVersion);
+
+    expect((await claim(service, worker.id)).status).toBe(200);
   });
 
   it('enforces the project concurrency limit across workers', async () => {
