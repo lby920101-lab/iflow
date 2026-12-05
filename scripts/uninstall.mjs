@@ -14,7 +14,7 @@ import { parseArgs, printTable } from './lib/p7/util.mjs';
 
 const { options, flags } = parseArgs(process.argv.slice(2), {
   valueOptions: ['profile', 'dsh-home', 'iflow-home'],
-  flags: ['purge', 'yes', 'dry-run', 'json'],
+  flags: ['purge', 'yes', 'dry-run', 'json', 'allow-desktop'],
 });
 
 try {
@@ -25,6 +25,7 @@ try {
     purge: flags.has('purge'),
     yes: flags.has('yes'),
     dryRun: flags.has('dry-run'),
+    allowDesktop: flags.has('allow-desktop'),
   });
   if (flags.has('json')) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

@@ -152,6 +152,20 @@ export async function runPortableDrill({ evidenceFile } = {}) {
     const installMs = Date.now() - installStartedAt;
     check('首次安装通过', first.ok, { checks: first.checks.filter((item) => !item.ok) });
     check('重复安装通过（幂等）', second.ok, { checks: second.checks.filter((item) => !item.ok) });
+    // 3b) desktop 守卫：默认拒绝（避免先改 desktop、再被自己的哈希检查判失败）
+    const desktopHashBefore = hashDesktopProfile(dshHome);
+    const desktopAttempt = await installPortable({ root: portableRoot, profile: 'desktop', dshHome, iflowHome });
+    const desktopHashAfter = hashDesktopProfile(dshHome);
+    check(
+      'desktop profile 默认拒绝安装',
+      desktopAttempt.ok === false && desktopAttempt.checks.some((item) => item.ok === false && /desktop/.test(item.name)),
+      { checks: desktopAttempt.checks.filter((item) => !item.ok) },
+    );
+    check(
+      '被拒绝时未写入 desktop',
+      JSON.stringify(desktopHashBefore) === JSON.stringify(desktopHashAfter),
+      { changed: Object.keys(desktopHashBefore).filter((key) => desktopHashBefore[key] !== desktopHashAfter[key]) },
+    );
     const patchFile = path.join(profileDir(PROFILE, dshHome), 'cordis.patch.yml');
     const entries = countIflowEntries(patchFile);
     check('cordis.patch.yml 只有一条 iflow 行', entries === 1, { entries });

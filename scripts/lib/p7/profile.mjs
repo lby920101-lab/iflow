@@ -17,6 +17,14 @@ const require = createRequire(import.meta.url);
 
 const PROFILE_FILES = ['package.json', 'cordis.yml', 'cordis.patch.yml', 'pnpm-workspace.yaml'];
 
+/** 日用 / Electron 专用 profile：默认禁止作为安装目标（安装会改动它的 patch）。 */
+export const DESKTOP_PROFILE = 'desktop';
+
+/** profile 名是否为 desktop（不区分大小写、忽略首尾空白）。 */
+export function isDesktopProfile(profile) {
+  return String(profile ?? '').trim().toLowerCase() === DESKTOP_PROFILE;
+}
+
 /** 生成 cordis.patch.yml 的 iflow 块；`iflowHome` 为空时不写 service.home（沿用环境变量/默认值）。 */
 export function patchBlock(iflowHome) {
   const lines = [

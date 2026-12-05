@@ -23,6 +23,8 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 - 默认注册到 profile `iflow-dev`；要换：`.\install.ps1 -Profile iflow -IflowHome "D:\iflow data"`。
+- **不能装到 `desktop`**：安装脚本默认拒绝（`-Profile desktop` 会直接报错）。`desktop` 是日用/Electron 专用 profile，
+  装它必须先显式加 `--allow-desktop`，并建议先备份其 `cordis.patch.yml`；日常使用请固定用 `--profile iflow-dev` 启动。
 - 只想看会发生什么：`.\install.ps1 -DryRun`。
 - **幂等**：重复执行不会叠加 `cordis.patch.yml` 行，也不会重建链接（第二次显示 `unchanged`）。
 - 安装做了什么：自检运行时/构建产物 → 需要时用 desktop 四文件创建 profile → 在 `profiles/<profile>/node_modules/@iflow/plugin` 建 junction → 写 `cordis.patch.yml` 的 iflow 行 → `--dump-config` 复核包含 `@iflow/plugin` → 复核 desktop 四文件哈希未变。

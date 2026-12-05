@@ -16,6 +16,7 @@ import {
   ensureProfile,
   hashDesktopProfile,
   hasPatchEntry,
+  isDesktopProfile,
   linkPlugin,
   patchBlock,
   portableCheck,
@@ -54,6 +55,21 @@ export async function installPortable(options = {}) {
     result.checks.push({ name, ok, ...detail });
     return ok;
   };
+
+  // 0) desktop 守卫：默认拒绝，避免“改了它再被自己的哈希检查判失败”。
+  const desktopTarget = isDesktopProfile(profile);
+  result.desktopTarget = desktopTarget;
+  if (desktopTarget && options.allowDesktop !== true) {
+    check('目标 profile 不是 desktop（默认拒绝）', false, {
+      profile,
+      hint: 'desktop 是日用/Electron 专用 profile，安装会改动它的 cordis.patch.yml。请改用 -Profile iflow-dev 另开实例；确实要装进 desktop 时显式加 --allow-desktop。',
+    });
+    result.error = '拒绝安装到 desktop：请用 -Profile iflow-dev 另开实例，或显式加 --allow-desktop';
+    return result;
+  }
+  if (desktopTarget) {
+    result.warnings = ['--allow-desktop：本次会改动 desktop 的 cordis.patch.yml，建议先备份该文件'];
+  }
 
   // 1) 运行时与包完整性
   const runtime = runtimeCheck();
@@ -135,10 +151,15 @@ export async function installPortable(options = {}) {
   });
   result.steps.push({ step: 'dump-config', ok: dump.ok, code: dump.code });
 
-  // 7) desktop 未被改动
+  // 7) desktop 未被改动（--allow-desktop 时只允许 cordis.patch.yml 变化）
   const desktopAfter = hashDesktopProfile(home);
   const changed = Object.keys(desktopBefore).filter((key) => desktopBefore[key] !== desktopAfter[key]);
-  check('desktop profile 四文件哈希未变', changed.length === 0, { changed });
+  if (desktopTarget) {
+    const unexpected = changed.filter((key) => key !== 'cordis.patch.yml');
+    check('desktop 仅 cordis.patch.yml 变化（--allow-desktop）', unexpected.length === 0, { changed, unexpected });
+  } else {
+    check('desktop profile 四文件哈希未变', changed.length === 0, { changed });
+  }
   result.desktopAfter = desktopAfter;
 
   // 8) 安装清单（卸载用；dry-run 不落盘）
@@ -196,6 +217,7 @@ export async function uninstallPortable(options = {}) {
     result.checks.push({ name, ok, ...detail });
     return ok;
   };
+
   const profilePath = profileDir(profile, home);
   const manifestFile = path.join(profilePath, INSTALL_MANIFEST);
   const manifest = fs.existsSync(manifestFile) ? JSON.parse(fs.readFileSync(manifestFile, 'utf8')) : null;
@@ -203,6 +225,18 @@ export async function uninstallPortable(options = {}) {
   result.iflowHome = iflowHome ?? null;
   const dataHome = iflowHome ?? path.join(process.env.USERPROFILE ?? process.env.HOME ?? '', '.iflow');
   result.dataHome = dataHome;
+
+  // 0) desktop 守卫（与安装对称）：卸载同样会改它的 patch，默认拒绝。
+  const desktopTarget = isDesktopProfile(profile);
+  result.desktopTarget = desktopTarget;
+  if (desktopTarget && options.allowDesktop !== true) {
+    check('目标 profile 不是 desktop（默认拒绝）', false, {
+      profile,
+      hint: 'desktop 是日用/Electron 专用 profile。请改用 -Profile iflow-dev；确实要从 desktop 卸载时显式加 --allow-desktop。',
+    });
+    result.error = '拒绝从 desktop 卸载：请用 -Profile iflow-dev，或显式加 --allow-desktop';
+    return result;
+  }
 
   const desktopBefore = hashDesktopProfile(home);
 
@@ -256,10 +290,15 @@ export async function uninstallPortable(options = {}) {
     result.steps.push({ step: 'purge', skipped: true, dataHome, note: '默认保留数据；显式 -Purge（并 -Yes）才删除' });
   }
 
-  // 6) desktop 未被改动
+  // 6) desktop 未被改动（--allow-desktop 时只允许 cordis.patch.yml 变化）
   const desktopAfter = hashDesktopProfile(home);
   const changed = Object.keys(desktopBefore).filter((key) => desktopBefore[key] !== desktopAfter[key]);
-  check('desktop profile 四文件哈希未变', changed.length === 0, { changed });
+  if (desktopTarget) {
+    const unexpected = changed.filter((key) => key !== 'cordis.patch.yml');
+    check('desktop 仅 cordis.patch.yml 变化（--allow-desktop）', unexpected.length === 0, { changed, unexpected });
+  } else {
+    check('desktop profile 四文件哈希未变', changed.length === 0, { changed });
+  }
 
   result.ok = result.checks.every((item) => item.ok);
   return result;

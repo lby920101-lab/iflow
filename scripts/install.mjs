@@ -16,7 +16,7 @@ import { parseArgs, printTable, repoRoot } from './lib/p7/util.mjs';
 
 const { options, flags } = parseArgs(process.argv.slice(2), {
   valueOptions: ['profile', 'dsh-home', 'iflow-home', 'root', 'evidence'],
-  flags: ['dry-run', 'json', 'drill'],
+  flags: ['dry-run', 'json', 'drill', 'allow-desktop'],
 });
 
 if (flags.has('drill')) {
@@ -39,6 +39,7 @@ try {
     ...(options['dsh-home'] ? { dshHome: path.resolve(options['dsh-home']) } : {}),
     ...(options['iflow-home'] ? { iflowHome: path.resolve(options['iflow-home']) } : {}),
     dryRun: flags.has('dry-run'),
+    allowDesktop: flags.has('allow-desktop'),
   });
   if (flags.has('json')) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

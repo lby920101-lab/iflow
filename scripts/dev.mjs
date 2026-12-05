@@ -21,6 +21,12 @@ const option = (name, fallback) => {
   return index >= 0 && args[index + 1] ? args[index + 1] : fallback;
 };
 const profile = option('--profile', 'iflow-dev');
+if (profile.trim().toLowerCase() === 'desktop') {
+  process.stderr.write(
+    '✗ 拒绝在 desktop profile 上做开发装配：desktop 是日用/Electron 专用 profile。\n  请用 --profile iflow-dev（或你自建的其他开发 profile）。\n',
+  );
+  process.exit(1);
+}
 const home = path.resolve(option('--home', dshHome()));
 const build = !args.includes('--no-build');
 const link = !args.includes('--no-link');
