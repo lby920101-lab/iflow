@@ -46,6 +46,24 @@ P1 的项目隔离、事件流、插件生命周期可用；ADR-1 已确认会�
 - [ ] T2.12 触发入口：`POST /work` 统一入口（channel / board / schedule / api / manual 先留空实现），手动「运行一次」走同一路径。
 - [ ] T2.13 `worker.wait` 工具：登记等待原因（`worker_message / user_decision / external_signal / window`）与超时，turn 结束后生效；信号到达唤醒为新 request（interactive 优先）；超时 → `attention(timeout)`。
 
+## 4.1 推进顺序（批次，非编号顺序）
+
+| 批次 | 任务 | 产出（可验证） | 依赖 |
+|---|---|---|---|
+| 1 | **T2.0 → T2.1** | 事务助手 + 时区 v3 + tick 生命周期与关闭顺序；shared 状态枚举、状态机纯函数、迁移表 | — |
+| 2 | **T2.2 + T2.10** | 插件内 create 带 preset 的工人会话，发一条消息拿到回复，状态 `idle→running→idle` | 批次 1 |
+| 3 | **T2.3 + T2.12** | 服务侧队列/租约/claim/settle（用**假 claimer** 测试，不依赖插件）+ `POST /work` | 批次 1 |
+| 4 | **T2.11 + T2.13** | 自动唤醒闭环：入队 → claim → `resume`/`followup` → `settle`；`wait` 生效 | 批次 2、3（claim/settle 契约先冻结） |
+| 5 | **T2.4 / T2.5 / T2.6 / T2.7 / T2.8** | 工具策略与权限、日志、重启、交接、模板（彼此独立，可并行） | 批次 2 |
+| 6 | **T2.9** | 端到端：验收 9 条逐条过 | 全部 |
+
+两条编号陷阱：
+
+- **T2.10 编号在最后，但必须放进批次 2**。`create` 没有 preset 参数，必须在 `setup` 里 `agentPresets.mount`（ADR-1 §7.3）。不先做，批次 2 之后测的都是没有身份/工具的空壳。
+- **T2.4–T2.8 不必串行**。它们是独立的策略与 CRUD，串着做会拉长主链路验证时间。
+
+**批次 4 结束必须做一次「无人干预自动唤醒」的 demo**——这是 P2 的核心风险（调度闭环 + 冷恢复），不能留到 T2.9 才第一次跑。
+
 ## 5. 本阶段 delta
 
 | 类型 | 内容 |
