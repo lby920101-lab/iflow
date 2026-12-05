@@ -23,7 +23,7 @@ P2 的工人状态机、会话日志、重启接口可用；P3 的中断接口�
 ## 3. 交付物
 
 - 账本：`usage_record` 幂等写入（**`session + event_seq`**，`turn/step/attempt` 作属性；`turn+step` 在 LLM 重试时会重复，见 ADR-1 §4），按 DeepSeek 单价表折算 `cost_cents`；按工人/项目/日聚合；调账入口（带审计）。
-- 预算：总额 / 单任务 / 周期；软阈值（默认 80%，只提示）；硬阈值（100%，自动中止当前 turn + 状态 `budget_exhausted`）。
+- 预算：总额 / 单任务 / 周期；软阈值（默认 80%，只提示）；硬阈值（100%，自动中止当前 turn + 状态 `attention`，原因 `budget_exhausted`）。
 - 计价：`model_price` 三列（input / output / cache-read 命中价）；`usage.totalTokens` 含 cache，不能当 input+output 用；取消的 turn 无 usage，按「有 usage 才记账」处理（ADR-1 §4）。
 - 时间窗：`work_window`（周几 + 时段 + 时区，`enforce=batch|all`）；窗口外 → `deferred`，记录原因与下次开启时间，到点由调度 tick 自动放行。
 - 定时：`schedule`（once / cron、项目时区、`catchup = skip|once|all`）+ 服务侧 30s tick；错过的触发按策略补跑。
@@ -56,7 +56,7 @@ P2 的工人状态机、会话日志、重启接口可用；P3 的中断接口�
 | 数据表 | `usage_record`、`model_price`、`account`、**`schedule`、`work_window`、`price_window`** |
 | 端点 | `/workers/{id}/budget`（查/调）；`/workers/{id}/usage`；`/usage/summary`；`/accounts`；`/admin/workers`；**`/schedules`（CRUD）、`/windows`（CRUD）、`/dispatch/queue`（含 deferred 原因）** |
 | 工具 | `budget.get/check`；`account.bind`；**`schedule.create/list/cancel`（工人侧排期）** |
-| 契约 | 金额单位 `cost_cents`；阈值判定顺序；`budget_exhausted` 迁移；**时区一律取 `project.timezone`（跨天窗口边界）、`deferred` 语义、catchup 三态** |
+| 契约 | 金额单位 `cost_cents`；阈值判定顺序；`attention(budget_exhausted)` 迁移；**时区一律取 `project.timezone`（跨天窗口边界）、`deferred` 语义、catchup 三态** |
 
 ## 6. 验收
 

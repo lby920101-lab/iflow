@@ -158,6 +158,20 @@
 
 **投递 ≠ 唤醒**：频道消息先落库进队列，开不开 turn 由闸门决定——`followup` 一调用就产生费用，必须放在闸门之后。同一工人的多条待办在派工时**合并成一个 turn**（默认 2s 合并窗、最多 20 条），降低空转与 token 成本。
 
+**等待必须释放名额**：工人进入 `waiting`（等工人消息 / 用户决策 / 外部信号 / 时间窗）时**立即释放租约**。否则 4 个名额被「A 等 B、B 等 C、C 等 D、D 等 A」占满，项目永久卡死。信号到达后按 `interactive` 优先重新 claim，避免被后来者插队饿死。
+
+**工人状态（5 态 + 原因，唯一真相在服务）**：
+
+| 状态 | 含义 | 占名额 | 进入 / 退出 |
+|---|---|---|---|
+| `idle` | 待命，无进行中的 turn | 否 | 启动、turn 结束、人工恢复 → 获租约转 `running` |
+| `running` | 工作中：等模型 / 工具 / 命令行 / API 返回 | **是** | 租约 + `followup` → turn 结束按结果收敛 |
+| `waiting` | 等外部信号：工人消息 / 用户决策 / 外部事件 / 时间窗 | 否 | `worker.wait` 登记、turn 结束后生效 → 信号到达转 `idle` 并重新排队；超时转 `attention` |
+| `attention` | 需人工介入：超时、异常、预算耗尽、会话损坏、租约丢失 | 否 | 失败分类进入 → 人工「重试 / 重启 / 调额」转 `idle` |
+| `paused` | 人工暂停 | 否 | 后台暂停（先 cancel 当前 turn）→ 人工恢复 |
+
+三条约束：① `queued` 是**请求**状态（`work_request.status`），不是工人状态，UI 由两者聚合出「排队中」；② 「等模型 / 等工具 / 等命令」是 `running` 的子活动，靠事件流展示，不单独立状态；③ 插件上报带 `status_version`，服务用 CAS 丢弃乱序（settle 晚到不回退状态）。
+
 **闸门（可插拔，按序求值：allow / defer / deny）**：
 `项目暂停 → 工人状态 → 并发名额 → 预算余额（P4）→ 时间窗（P4）→ 幂等去重`。
 新增策略 = 新增一个 gate，不改调度器主干——这是「未来拓展」的落点。
@@ -191,13 +205,14 @@
 | D11 | **调度三权分离**：触发（多源写 `work_request`）/ 决策（服务）/ 执行（插件唤醒） | 插件离线仍可排队与恢复；DSH 调用只出现在插件；执行方崩溃不影响队列 | 工人自循环（每工人常驻 loop 自己 sleep）：费用不可预期、无法按项目限并发 |
 | D12 | **闸门可插拔**，时间窗只是普通闸门 | 未来加策略（谷时、额度、审批）不改调度主干 | 把窗口写进调度循环：每加一个策略都要改核心 |
 | D13 | 定时用**服务侧 `schedule` 表**，不复用 `dsh-tool-schedule` | 后者是会话内提醒、随会话生命周期，无法与项目级窗口/计价联动 | 让工人自己 sleep 定时：宿主重启即丢 |
+| D14 | 工人状态 = **5 态 + 原因字段**：`idle / running / waiting / attention / paused`，配 `wait_reason`、`attention_reason`、`status_version` | 「等模型/等工具」是 `running` 的子活动，不是状态；`queued` 属于请求不属于工人；等待释放名额防互等死锁 | 单一枚举（queued/failed/budget_exhausted…）：状态爆炸、调度与展示两套真相 |
 
 ## 5. 数据模型（核心表，字段从简）
 
 | 表 | 关键字段 | 说明 |
 |---|---|---|
 | `project` | id, slug, name, root_path, max_concurrent_workers, timezone, created_at, archived_at | 控制面；并发上限与**项目时区**（默认 `Asia/Shanghai`） |
-| `worker` | id, project_id, name, kind(normal\|hr), persona, preset_id, model, params_json, tools_json, listen_policy_json, status, workspace_path, account_id, created_at | 工具集：skill/MCP/bash 各自启停与策略；`listen_policy` 由 skill 维护 |
+| `worker` | id, project_id, name, kind(normal\|hr), persona, preset_id, model, params_json, tools_json, listen_policy_json, status(idle\|running\|waiting\|attention\|paused), wait_reason, wait_until, attention_reason, status_version, last_activity_at, workspace_path, account_id, created_at | 工具集：skill/MCP/bash 各自启停与策略；`listen_policy` 由 skill 维护；**`status_version` 用于丢弃乱序上报** |
 | `worker_budget` | worker_id, currency, total_cents, spent_cents, per_task_cents, period, warn_ratio | 金额预算；修改权受权限约束 |
 | `worker_template` | id, project_id, name, persona, preset_id, model, tools_json, listen_policy_json, default_budget_json | HR 维护的工人模板库（含监听级别策略） |
 | `worker_session` | worker_id, session_id, cwd, started_at, ended_at, exit_reason, last_log_ref | 一会话一行，支持重启与冷恢复 |
@@ -220,13 +235,13 @@
 
 ## 6. 里程碑与节奏
 
-合计 **82 人日**；单人约 **17 周**（含 10% 缓冲），双人 **10–11 周**（P4 与 P5 并行）。
+合计 **83 人日**；单人约 **17 周**（含 10% 缓冲），双人 **10–11 周**（P4 与 P5 并行）。
 
 | 里程碑 | 目标 | 主要交付 | 退出标准 | 预估 |
 |---|---|---|---|---|
 | **M0 技术验证** | 把「不可能」变成「已确认」 | 插件骨架；服务子进程握手；`node:sqlite` 落库；工人会话 steer + usage 采集；SPA 挂载与入口；ADR-1 | 6 项验证全部在真机跑通；风险项有结论 | 1.5 周 |
 | **M1 服务骨架** | 双进程协作 + 项目隔离成立 | 控制面/数据面 schema；迁移；REST 骨架；本地 token；事件流；插件生命周期（退避重启）；SPA 壳 | 杀服务进程后插件 3 次内自愈；两项目互不可见（含 API 交叉访问） | 1.5 周 |
-| **M2 AI 工人与调度** | 能建、能跑、能停、能查、能自动唤醒 | 工人 CRUD；身份/预设/模型/工具集；会话生命周期；**调度器（work_request / 租约 / claim / settle / 重试）**；会话日志；重启；交接记录；模板库 | 3 工人并发、第 4 个排队；插件被杀后租约 TTL 回收重排；同一 request 重复派工只跑一次 | 3 周 |
+| **M2 AI 工人与调度** | 能建、能跑、能停、能查、能自动唤醒 | 工人 CRUD；身份/预设/模型/工具集；会话生命周期；**调度器（work_request / 租约 / claim / settle / 重试）**；会话日志；重启；交接记录；模板库 | 3 工人并发、第 4 个排队；插件被杀后租约 TTL 回收重排；同一 request 重复派工只跑一次 | 3.5 周 |
 | **M3 频道与消息** | 协作主通道可用 | 频道 CRUD/归档/强制中断；三档监听（skill 决策 + 工具 + 审计）；条数上限 + 写死警告 + 归档；检索；事件推送 | 超限瞬间：中断全部 turn、只写 1 条警告（仅频道号）、频道归档、历史可查 | 2.5 周 |
 | **M4 预算、定时与工人管理** | 钱看得见、时间管得住、人能管住 | DeepSeek 计价账本；软/硬阈值；**时间窗 / cron / catchup / 谷时倍率**；后台管理页（日志/中止/重启/调额/排队原因）；账户；脱敏 | 窗口外请求保持 `deferred`、窗口开启自动执行；金额与账单抽样一致；日志零明文 | 2 周 |
 | **M5 看板与百科** | 第二类协作积木 | 看板列/卡/依赖/CAS；百科版本/标签/全文搜索/归档 | 两 worker 并发改卡不丢更新；1k 页搜索 P95 < 300ms | 2 周 |
