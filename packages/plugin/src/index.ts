@@ -49,6 +49,10 @@ export interface DispatchConfig {
   refreshMs?: number;
   /** claim 长轮询；默认 25s（服务上限）。 */
   claimWaitMs?: number;
+  /** 指令长轮询；默认同 claimWaitMs。 */
+  commandWaitMs?: number;
+  /** 租约心跳间隔；默认 60s。 */
+  heartbeatMs?: number;
   /** 单 turn 等待上限；默认 5 分钟。 */
   turnTimeoutMs?: number;
   /** 可重试失败的退避。 */
@@ -234,6 +238,8 @@ export function apply(ctx: HostContext, config: Config = {}): void {
       ...(dispatch.projects ? { projects: dispatch.projects } : {}),
       ...(dispatch.refreshMs === undefined ? {} : { refreshMs: dispatch.refreshMs }),
       ...(dispatch.claimWaitMs === undefined ? {} : { claimWaitMs: dispatch.claimWaitMs }),
+      ...(dispatch.commandWaitMs === undefined ? {} : { commandWaitMs: dispatch.commandWaitMs }),
+      ...(dispatch.heartbeatMs === undefined ? {} : { heartbeatMs: dispatch.heartbeatMs }),
       ...(dispatch.retryDelaysMs === undefined ? {} : { retryDelaysMs: dispatch.retryDelaysMs }),
       ...(dispatch.defaultPresetId === undefined ? {} : { defaultPresetId: dispatch.defaultPresetId }),
       ...(dispatch.defaultModel === undefined ? {} : { defaultModel: dispatch.defaultModel }),

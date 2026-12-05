@@ -18,6 +18,7 @@ import {
   type ErrorCode,
 } from '@iflow/shared';
 import { loadConfig } from './config.js';
+import { CommandService, type CommandServiceOptions } from './domain/commands.js';
 import { DispatchService, type DispatchOptions } from './domain/dispatch.js';
 import { HandoffService, TemplateService } from './domain/collaboration.js';
 import { SessionLogService } from './domain/session-logs.js';
@@ -61,6 +62,8 @@ export interface StartOptions {
   tick?: { intervalMs?: number; run?: () => void | Promise<void> };
   /** 调度参数（合并窗/租约 TTL/重试上限/长轮询上限；测试可调小）。 */
   dispatch?: DispatchOptions;
+  /** 指令通道参数（长轮询/重投间隔；测试可调小）。 */
+  commands?: CommandServiceOptions;
   /** DSH_HOME（会话日志索引/读取；默认环境变量或 ~/.dsh）。 */
   dshHome?: string;
 }
@@ -175,6 +178,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   const projects = new ProjectService({ home, control, logger });
   const workers = new WorkerService({ projects, logger });
   const dispatch = new DispatchService({ projects, workers, logger }, options.dispatch ?? {});
+  const commands = new CommandService({ projects, workers, logger }, options.commands ?? {});
   const templates = new TemplateService({ projects, logger });
   const handoffs = new HandoffService({ projects, logger });
   const logs = new SessionLogService({
@@ -183,7 +187,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
     ...(options.dshHome === undefined ? {} : { dshHome: options.dshHome }),
   });
   const lifecycle = createServiceLifecycle();
-  const router = createProjectsRouter(projects, workers, dispatch, templates, handoffs, logs, {
+  const router = createProjectsRouter(projects, workers, dispatch, commands, templates, handoffs, logs, {
     ...(options.events ?? {}),
     signal: lifecycle.signal,
   });

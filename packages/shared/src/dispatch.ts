@@ -33,6 +33,13 @@ export const DEFAULT_MAX_ATTEMPTS = 3;
 /** claim 长轮询上限（overall.md §3.3：无活挂起 ≤25s）。 */
 export const DEFAULT_CLAIM_LONG_POLL_MS = 25_000;
 
+/** 服务→插件指令长轮询上限（D15：专用通道，不复用事件流）。 */
+export const DEFAULT_COMMAND_LONG_POLL_MS = 25_000;
+/** 指令投递后未 ack 的重投间隔；插件按 id 幂等，重复投递不重复执行。 */
+export const DEFAULT_COMMAND_REDELIVERY_MS = 10_000;
+/** 租约心跳间隔；长 turn 靠它续期，避免 TTL 回收后重复派工（T3.0）。 */
+export const DEFAULT_LEASE_HEARTBEAT_MS = 60_000;
+
 const IsoDateSchema = z.string().datetime({ offset: true });
 
 export const WorkRequestSchema = z
@@ -140,3 +147,59 @@ export type DispatchClaimResponse = z.infer<typeof DispatchClaimResponseSchema>;
 export type DispatchSettleInput = z.infer<typeof DispatchSettleSchema>;
 export type DispatchSettleResponse = z.infer<typeof DispatchSettleResponseSchema>;
 export type DispatchQueue = z.infer<typeof DispatchQueueSchema>;
+
+/* ------------------------------------------------------------------ */
+/* 服务 → 插件指令通道（T3.0 / D15）                                     */
+/* ------------------------------------------------------------------ */
+
+export const DISPATCH_COMMAND_KINDS = ['interrupt', 'pause'] as const;
+export type DispatchCommandKind = (typeof DISPATCH_COMMAND_KINDS)[number];
+export const DispatchCommandKindSchema = z.enum(DISPATCH_COMMAND_KINDS);
+
+export const DISPATCH_COMMAND_STATUSES = ['queued', 'delivered', 'acked'] as const;
+export type DispatchCommandStatus = (typeof DISPATCH_COMMAND_STATUSES)[number];
+export const DispatchCommandStatusSchema = z.enum(DISPATCH_COMMAND_STATUSES);
+
+/**
+ * 一条定向指令（总体 §5 `dispatch_command`）。
+ *
+ * 生命周期：`queued` →（长轮询取走）`delivered` →（插件执行后）`acked`。
+ * 未 ack 的 `delivered` 指令超过重投间隔会再次投递；插件按 `id` 幂等，
+ * 重复投递只补 ack，不重复执行（D15）。
+ */
+export const DispatchCommandSchema = z
+  .object({
+    id: z.string().min(1),
+    projectId: z.string().min(1),
+    workerId: z.string().min(1),
+    kind: DispatchCommandKindSchema,
+    reason: z.string().nullable(),
+    status: DispatchCommandStatusSchema,
+    createdAt: IsoDateSchema,
+    deliveredAt: IsoDateSchema.nullable(),
+    ackedAt: IsoDateSchema.nullable(),
+  })
+  .strict();
+
+/** `GET /v1/projects/{slug}/commands?workerId=...` 的响应；无指令时 204。 */
+export const DispatchCommandListSchema = z.object({
+  items: z.array(DispatchCommandSchema),
+});
+
+/** `POST /v1/projects/{slug}/commands/{id}/ack`：重复 ack 幂等（changed=false）。 */
+export const DispatchCommandAckResponseSchema = z.object({
+  command: DispatchCommandSchema,
+  changed: z.boolean(),
+});
+
+/** `POST /dispatch/{leaseId}/heartbeat`：续期结果；过期/已结算不复活租约。 */
+export const DispatchHeartbeatResponseSchema = z.object({
+  accepted: z.boolean(),
+  reason: z.enum(DISPATCH_SETTLE_REASONS).nullable(),
+  lease: DispatchLeaseSchema,
+});
+
+export type DispatchCommand = z.infer<typeof DispatchCommandSchema>;
+export type DispatchCommandList = z.infer<typeof DispatchCommandListSchema>;
+export type DispatchCommandAckResponse = z.infer<typeof DispatchCommandAckResponseSchema>;
+export type DispatchHeartbeatResponse = z.infer<typeof DispatchHeartbeatResponseSchema>;

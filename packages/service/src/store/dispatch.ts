@@ -110,6 +110,8 @@ export interface DispatchRepository {
   findLease(id: string): DispatchLease | undefined;
   insertLease(lease: DispatchLease): void;
   updateLeaseStatus(id: string, status: DispatchLeaseStatus): void;
+  /** 续期：只改心跳与到期时间；是否允许续期由领域层判定。 */
+  heartbeatLease(id: string, heartbeatAt: string, expiresAt: string): void;
   listExpiredLeases(nowIso: string): DispatchLease[];
   requeueLeasedRequests(lease: DispatchLease, nowIso: string, maxAttempts: number): WorkRequest[];
   failLeasedRequests(lease: DispatchLease, nowIso: string): WorkRequest[];
@@ -249,6 +251,12 @@ export function createDispatchRepository(db: DatabaseSync, projectId: string): D
     },
     updateLeaseStatus: (id, status) => {
       db.prepare(`UPDATE dispatch_lease SET status = ? WHERE id = ? AND project_id = ?`).run(status, id, projectId);
+    },
+    heartbeatLease: (id, heartbeatAt, expiresAt) => {
+      db.prepare(
+        `UPDATE dispatch_lease SET heartbeat_at = ?, expires_at = ?
+          WHERE id = ? AND project_id = ? AND status = 'active'`,
+      ).run(heartbeatAt, expiresAt, id, projectId);
     },
     listExpiredLeases: (nowIso) => {
       const rows = db

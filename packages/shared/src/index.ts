@@ -162,3 +162,6 @@ export * from './dispatch.js';
 
 /** 交接记录 + 工人模板（T2.7/T2.8）。 */
 export * from './collaboration.js';
+
+/** 消息检索策略（T3.0：trigram + <3 字 LIKE 兜底）。 */
+export * from './search.js';

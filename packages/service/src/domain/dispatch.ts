@@ -13,6 +13,7 @@ import {
   type DispatchQueue,
   type DispatchSettleInput,
   type DispatchSettleResponse,
+  type DispatchHeartbeatResponse,
   type WorkEnqueueResponse,
   type WorkRequest,
   type Worker,
@@ -334,6 +335,41 @@ export class DispatchService {
       lease: { ...lease, status: 'settled' },
       requests: result,
     };
+  }
+
+  /**
+   * `POST /dispatch/{leaseId}/heartbeat`（T3.0）：长 turn 续期，避免 TTL 回收后重复派工。
+   * 已结算/已过期/已过 TTL 的租约不续期、不复活；插件收到 `accepted=false` 应取消当前 turn。
+   */
+  heartbeat(slug: string, leaseId: string): DispatchHeartbeatResponse {
+    const project = this.deps.projects.get(slug);
+    if (project.archivedAt !== null) throw DomainError.archived(`项目已归档，不能续期: ${slug}`, { slug });
+    const store = this.deps.projects.projectStore(project);
+    const repo = createDispatchRepository(store.db, project.id);
+    const lease = repo.findLease(leaseId);
+    if (!lease) throw DomainError.notFound(`租约不存在: ${leaseId}`, { leaseId });
+    this.touch(slug);
+
+    const nowMs = this.options.now();
+    if (lease.status !== 'active') {
+      return {
+        accepted: false,
+        reason: lease.status === 'expired' ? 'lease_expired' : 'lease_settled',
+        lease,
+      };
+    }
+    if (Date.parse(lease.expiresAt) <= nowMs) {
+      // TTL 已过：交给 tick 回收，不在这里复活（否则可能和重派工重叠）。
+      return { accepted: false, reason: 'lease_expired', lease };
+    }
+
+    const heartbeatAt = new Date(nowMs).toISOString();
+    const expiresAt = new Date(nowMs + this.options.leaseTtlMs).toISOString();
+    withTransaction(store.db, () => {
+      repo.heartbeatLease(lease.id, heartbeatAt, expiresAt);
+    });
+    const updated = repo.findLease(lease.id);
+    return { accepted: true, reason: null, lease: updated ?? { ...lease, heartbeatAt, expiresAt } };
   }
 
   private tryClaim(project: Project, store: ProjectStore, input: DispatchClaimInput): DispatchClaimOutcome | undefined {

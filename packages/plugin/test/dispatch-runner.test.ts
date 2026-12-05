@@ -4,6 +4,7 @@ import {
   applyWorkerStatusUpdate,
   createInitialWorkerStatus,
   type DispatchClaimResponse,
+  type DispatchCommand,
   type HealthResponse,
   type Project,
   type RuntimeFile,
@@ -23,7 +24,7 @@ import type {
   HostLogger,
   HostUserMessage,
 } from '../src/host.js';
-import { DispatchRunner, isRetryable, mergeWorkRequests } from '../src/dispatch/runner.js';
+import { DispatchRunner, isRetryable, mergeWorkRequests, type DispatchRunnerOptions } from '../src/dispatch/runner.js';
 import {
   SessionTurnError,
   WorkerSessionManager,
@@ -77,6 +78,7 @@ class RunnerAgent implements HostAgent {
   status = 'idle';
   messages: HostUserMessage[] = [];
   disposed = false;
+  cancels = 0;
   private idleResolve: (() => void) | undefined;
   private idlePromise: Promise<void> | undefined;
 
@@ -111,6 +113,7 @@ class RunnerAgent implements HostAgent {
   steer(): void {}
   inject(): void {}
   cancel(_cause: HostCancelCause): void {
+    this.cancels += 1;
     this.complete();
   }
   whenIdle(): Promise<void> {
@@ -263,11 +266,44 @@ class FakeClient implements ServiceClient {
   };
   readonly calls: RecordedCall[] = [];
   readonly settleBodies: Array<Record<string, unknown>> = [];
+  readonly acks: string[] = [];
+  heartbeats = 0;
+  heartbeatAccepted = true;
   private claims = 0;
+  private pendingCommands: DispatchCommand[] = [];
+  private commandWaiters: Array<(items: DispatchCommand[]) => void> = [];
   private readonly worker: Worker;
 
-  constructor(workerOverrides: Partial<Worker> = {}) {
+  constructor(
+    workerOverrides: Partial<Worker> = {},
+    readonly commandOverrides: Partial<DispatchCommand> = {},
+  ) {
     this.worker = worker(workerOverrides);
+  }
+
+  pushCommand(overrides: Partial<DispatchCommand> = {}): DispatchCommand {
+    const command: DispatchCommand = {
+      id: `cmd-${this.pendingCommands.length}-${Math.random().toString(36).slice(2)}`,
+      projectId: 'p1',
+      workerId: 'w1',
+      kind: 'interrupt',
+      reason: null,
+      status: 'delivered',
+      createdAt: '2026-12-05T00:00:00.000Z',
+      deliveredAt: null,
+      ackedAt: null,
+      ...this.commandOverrides,
+      ...overrides,
+    };
+    this.pendingCommands.push(command);
+    this.flushCommands();
+    return command;
+  }
+
+  private flushCommands(): void {
+    if (this.pendingCommands.length === 0 || this.commandWaiters.length === 0) return;
+    const items = this.pendingCommands.splice(0);
+    for (const waiter of this.commandWaiters.splice(0)) waiter(items);
   }
 
   async health(): Promise<HealthResponse> {
@@ -279,7 +315,35 @@ class FakeClient implements ServiceClient {
     if (path === '/v1/projects') return { items: [project] } as T;
     if (path === '/v1/projects/demo/workers') return { items: [this.worker] } as T;
     if (path === '/v1/projects/demo/workers/w1') return this.worker as T;
+    if (path === '/v1/projects/demo/workers/w1/status') {
+      const body = (options.body ?? {}) as Record<string, unknown>;
+      return { worker: { ...this.worker, status: body.status }, changed: true } as T;
+    }
     if (path === '/v1/projects/demo/workers/w1/sessions') return { items: [] as WorkerSession[] } as T;
+    if (path.startsWith('/v1/projects/demo/commands?')) {
+      if (this.pendingCommands.length > 0) return { items: this.pendingCommands.splice(0) } as T;
+      return new Promise<T>((_resolve, reject) => {
+        const abort = (): void => reject(new ServiceClientError('aborted', 'stopped'));
+        if (options.signal?.aborted) abort();
+        else {
+          this.commandWaiters.push((items) => _resolve({ items } as T));
+          options.signal?.addEventListener('abort', abort, { once: true });
+        }
+      });
+    }
+    if (path.includes('/commands/') && path.endsWith('/ack')) {
+      this.acks.push(path);
+      const id = path.split('/').at(-2) ?? '';
+      return { command: { ...this.pushCommandSnapshot(id) }, changed: true } as T;
+    }
+    if (path.endsWith('/heartbeat')) {
+      this.heartbeats += 1;
+      return {
+        accepted: this.heartbeatAccepted,
+        reason: this.heartbeatAccepted ? null : 'lease_expired',
+        lease: claimResponse().lease,
+      } as T;
+    }
     if (path === '/v1/projects/demo/dispatch/claim') {
       this.claims += 1;
       if (this.claims === 1) return claimResponse() as T;
@@ -296,6 +360,20 @@ class FakeClient implements ServiceClient {
     }
     throw new ServiceClientError('not_found', `unexpected path ${path}`, 404);
   }
+
+  private pushCommandSnapshot(id: string): DispatchCommand {
+    return {
+      id,
+      projectId: 'p1',
+      workerId: 'w1',
+      kind: 'interrupt',
+      reason: null,
+      status: 'acked',
+      createdAt: '2026-12-05T00:00:00.000Z',
+      deliveredAt: '2026-12-05T00:00:00.000Z',
+      ackedAt: '2026-12-05T00:00:01.000Z',
+    };
+  }
 }
 
 function buildRunner(
@@ -304,6 +382,7 @@ function buildRunner(
   status: RunnerStatus,
   sessions: RunnerSessions,
   events: string[],
+  overrides: Partial<DispatchRunnerOptions> = {},
 ): { runner: DispatchRunner; manager: WorkerSessionManager } {
   const manager = new WorkerSessionManager({
     agents,
@@ -317,8 +396,11 @@ function buildRunner(
     logger: silentLogger,
     refreshMs: 10,
     claimWaitMs: 100,
+    commandWaitMs: 100,
+    heartbeatMs: 60_000,
     retryDelaysMs: [5, 10, 15],
     onEvent: (event) => events.push(event.type),
+    ...overrides,
   });
   return { runner, manager };
 }
@@ -399,6 +481,91 @@ describe('dispatch runner (T2.11)', () => {
 
     expect(client.settleBodies[0]?.outcome).toBe('failed');
     expect(status.state.status).toBe('attention');
+    await manager.disposeAll();
+  });
+});
+
+describe('指令通道与租约心跳（T3.0）', () => {
+  it('renews the lease while a long turn runs', async () => {
+    const client = new FakeClient();
+    const agents = new RunnerAgents({ autoComplete: false });
+    const status = new RunnerStatus();
+    const sessions = new RunnerSessions();
+    const events: string[] = [];
+    const { runner, manager } = buildRunner(client, agents, status, sessions, events, { heartbeatMs: 10 });
+
+    runner.start();
+    await waitFor(() => events.includes('turn'));
+    await waitFor(() => client.heartbeats >= 1);
+    expect(client.calls.some((call) => call.path.endsWith('/heartbeat'))).toBe(true);
+
+    agents.last.complete();
+    await waitFor(() => events.includes('settled'));
+    await runner.stop();
+    expect(client.settleBodies[0]?.outcome).toBe('done');
+    await manager.disposeAll();
+  });
+
+  it('cancels the turn and emits lease-lost when the service refuses renewal', async () => {
+    const client = new FakeClient();
+    client.heartbeatAccepted = false;
+    const agents = new RunnerAgents({ autoComplete: false });
+    const status = new RunnerStatus();
+    const sessions = new RunnerSessions();
+    const events: string[] = [];
+    const { runner, manager } = buildRunner(client, agents, status, sessions, events, { heartbeatMs: 10 });
+
+    runner.start();
+    await waitFor(() => events.includes('turn'));
+    await waitFor(() => events.includes('lease-lost'));
+    await waitFor(() => events.includes('settled'));
+    await runner.stop();
+
+    expect(status.state.status).toBe('idle');
+    expect(client.settleBodies[0]?.outcome).toBe('done');
+    await manager.disposeAll();
+  });
+
+  it('executes an interrupt command, acks it, and only executes the same id once', async () => {
+    const client = new FakeClient();
+    const agents = new RunnerAgents({ autoComplete: false });
+    const status = new RunnerStatus();
+    const sessions = new RunnerSessions();
+    const events: string[] = [];
+    const { runner, manager } = buildRunner(client, agents, status, sessions, events, { commandWaitMs: 50 });
+
+    runner.start();
+    await waitFor(() => events.includes('turn'));
+    const command = client.pushCommand({ id: 'cmd-same', kind: 'interrupt' });
+    client.pushCommand({ id: 'cmd-same', kind: 'interrupt' });
+    await waitFor(() => events.includes('command'));
+    await waitFor(() => client.acks.length >= 2);
+    await waitFor(() => events.includes('settled'));
+
+    expect(client.acks.every((path) => path.includes(command.id))).toBe(true);
+    expect(agents.last.cancels).toBe(1);
+    expect(status.state.status).toBe('idle');
+    await runner.stop();
+    await manager.disposeAll();
+  });
+
+  it('applies a pause command by reporting paused status', async () => {
+    const client = new FakeClient();
+    const agents = new RunnerAgents({ autoComplete: false });
+    const status = new RunnerStatus();
+    const sessions = new RunnerSessions();
+    const events: string[] = [];
+    const { runner, manager } = buildRunner(client, agents, status, sessions, events, { commandWaitMs: 50 });
+
+    runner.start();
+    await waitFor(() => events.includes('turn'));
+    client.pushCommand({ kind: 'pause' });
+    await waitFor(() => events.includes('command'));
+
+    const statusCall = client.calls.find((call) => call.path.endsWith('/status'));
+    expect(statusCall?.options.body).toMatchObject({ status: 'paused' });
+    expect(client.acks).toHaveLength(1);
+    await runner.stop();
     await manager.disposeAll();
   });
 });

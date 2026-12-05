@@ -1,6 +1,11 @@
 import {
+  DEFAULT_LEASE_HEARTBEAT_MS,
   DispatchClaimResponseSchema,
+  DispatchCommandListSchema,
   type DispatchClaimResponse,
+  type DispatchCommand,
+  type DispatchCommandAckResponse,
+  type DispatchHeartbeatResponse,
   type DispatchSettleOutcome,
   type Project,
   type Worker,
@@ -24,6 +29,12 @@ export interface DispatchRunnerOptions {
   refreshMs?: number;
   /** 单次 claim 长轮询；默认 25s（服务上限）。 */
   claimWaitMs?: number;
+  /** 单次指令长轮询；默认同 claimWaitMs（服务上限 25s）。 */
+  commandWaitMs?: number;
+  /** 租约心跳间隔；默认 60s。 */
+  heartbeatMs?: number;
+  /** 是否长轮询服务指令（interrupt/pause）；默认 true。 */
+  commands?: boolean;
   /** 可重试失败的退避；默认 5s/30s/2m。 */
   retryDelaysMs?: number[];
   /** 工人没配 preset 时的兜底；默认 standard。 */
@@ -42,6 +53,8 @@ export type DispatchRunnerEvent =
   | { type: 'claimed'; project: string; workerId: string; leaseId: string; requestIds: string[] }
   | { type: 'turn'; project: string; workerId: string; sessionId: string }
   | { type: 'settled'; project: string; workerId: string; leaseId: string; outcome: DispatchSettleOutcome; accepted: boolean }
+  | { type: 'command'; project: string; workerId: string; commandId: string; kind: DispatchCommand['kind'] }
+  | { type: 'lease-lost'; project: string; workerId: string; leaseId: string }
   | { type: 'error'; project: string; workerId: string; message: string };
 
 interface Poller {
@@ -59,12 +72,18 @@ const DEFAULT_RETRY_DELAYS = [5_000, 30_000, 120_000];
  * 失败分类：网络/超时/429/5xx 可重试（服务回队列），preset/参数/鉴权类不可重试。
  */
 export class DispatchRunner {
-  private readonly options: Required<Omit<DispatchRunnerOptions, 'projects' | 'onEvent' | 'now'>> & {
+  private readonly options: Required<
+    Omit<DispatchRunnerOptions, 'projects' | 'onEvent' | 'now' | 'commandWaitMs'>
+  > & {
     projects?: string[];
     onEvent?: (event: DispatchRunnerEvent) => void;
     now: () => number;
+    commandWaitMs: number;
   };
   private readonly pollers = new Map<string, Poller>();
+  private readonly commandPollers = new Map<string, Poller>();
+  /** 已执行的指令 id：重复投递只补 ack，不重复执行（D15 幂等）。 */
+  private readonly handledCommands = new Set<string>();
   private reconcileAbort = new AbortController();
   private stopped = true;
   private reconcilePromise: Promise<void> | undefined;
@@ -76,6 +95,9 @@ export class DispatchRunner {
       logger: options.logger,
       refreshMs: options.refreshMs ?? 5_000,
       claimWaitMs: options.claimWaitMs ?? 25_000,
+      commandWaitMs: options.commandWaitMs ?? options.claimWaitMs ?? 25_000,
+      heartbeatMs: options.heartbeatMs ?? DEFAULT_LEASE_HEARTBEAT_MS,
+      commands: options.commands ?? true,
       retryDelaysMs: options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS,
       defaultPresetId: options.defaultPresetId ?? 'standard',
       defaultModel: options.defaultModel ?? 'deepseek-flash',
@@ -98,9 +120,11 @@ export class DispatchRunner {
     this.stopped = true;
     this.reconcileAbort.abort();
     for (const poller of this.pollers.values()) poller.controller.abort();
-    const pending = [...this.pollers.values()].map((poller) => poller.promise);
+    for (const poller of this.commandPollers.values()) poller.controller.abort();
+    const pending = [...this.pollers.values(), ...this.commandPollers.values()].map((poller) => poller.promise);
     await Promise.all(pending.map((promise) => promise.catch(() => undefined)));
     this.pollers.clear();
+    this.commandPollers.clear();
     await this.reconcilePromise?.catch(() => undefined);
     this.reconcilePromise = undefined;
   }
@@ -121,6 +145,8 @@ export class DispatchRunner {
           for (const worker of workers.items) {
             const key = `${project.slug}:${worker.id}`;
             seen.add(key);
+            // 指令通道与工人状态无关：运行中的 turn 也要能收到 interrupt/pause（D15）。
+            if (this.options.commands) this.startCommandPoller(project, worker.id);
             if (worker.status === 'idle' && !this.pollers.has(key)) {
               this.startPoller(project, worker.id);
             } else if (worker.status !== 'idle') {
@@ -130,6 +156,9 @@ export class DispatchRunner {
         }
         for (const key of [...this.pollers.keys()]) {
           if (!seen.has(key)) this.stopPoller(key);
+        }
+        for (const key of [...this.commandPollers.keys()]) {
+          if (!seen.has(key)) this.stopCommandPoller(key);
         }
       } catch (error) {
         if (!this.stopped) this.options.logger.warn(`[iflow] 调度发现失败: ${messageOf(error)}`);
@@ -157,6 +186,130 @@ export class DispatchRunner {
     if (!poller) return;
     poller.controller.abort();
     this.pollers.delete(key);
+  }
+
+  private startCommandPoller(project: Project, workerId: string): void {
+    const key = `${project.slug}:${workerId}`;
+    if (this.commandPollers.has(key)) return;
+    const controller = new AbortController();
+    const promise = this.runCommandPoller(project, workerId, controller.signal)
+      .catch((error) => {
+        if (!controller.signal.aborted) this.emitError(project.slug, workerId, error);
+      })
+      .finally(() => {
+        controller.abort();
+        if (this.commandPollers.get(key)?.controller === controller) this.commandPollers.delete(key);
+      });
+    this.commandPollers.set(key, { controller, promise });
+  }
+
+  private stopCommandPoller(key: string): void {
+    const poller = this.commandPollers.get(key);
+    if (!poller) return;
+    poller.controller.abort();
+    this.commandPollers.delete(key);
+  }
+
+  private async runCommandPoller(project: Project, workerId: string, signal: AbortSignal): Promise<void> {
+    let backoff = 0;
+    while (!this.stopped && !signal.aborted) {
+      try {
+        const response = await this.pollCommands(project, workerId, signal);
+        if (!response || response.items.length === 0) {
+          backoff = 0;
+          continue;
+        }
+        for (const command of response.items) {
+          if (this.stopped || signal.aborted) return;
+          await this.executeCommand(project, command, signal);
+        }
+        backoff = 0;
+      } catch (error) {
+        if (this.stopped || signal.aborted || isAborted(error)) return;
+        if (error instanceof ServiceClientError && (error.status === 404 || error.status === 401)) return;
+        backoff = backoff === 0 ? 500 : Math.min(backoff * 2, 10_000);
+        this.emitError(project.slug, workerId, error);
+        await this.sleep(backoff, signal);
+      }
+    }
+  }
+
+  private async pollCommands(
+    project: Project,
+    workerId: string,
+    signal: AbortSignal,
+  ): Promise<{ items: DispatchCommand[] } | undefined> {
+    const waitMs = this.options.commandWaitMs;
+    const query = new URLSearchParams({ workerId, waitMs: String(waitMs) });
+    const response = await this.options.client.request<unknown>(
+      `/v1/projects/${encodeURIComponent(project.slug)}/commands?${query.toString()}`,
+      { timeoutMs: waitMs + 5_000, signal },
+    );
+    if (response === undefined) return undefined; // 204：长轮询无指令
+    return DispatchCommandListSchema.parse(response);
+  }
+
+  private async executeCommand(project: Project, command: DispatchCommand, signal: AbortSignal): Promise<void> {
+    if (!this.handledCommands.has(command.id)) {
+      if (this.options.sessions.info(command.workerId)) {
+        await this.options.sessions.interrupt(command.workerId);
+      }
+      if (command.kind === 'pause') {
+        await this.pauseWorker(project, command.workerId, signal);
+      }
+      this.rememberCommand(command.id);
+    }
+    await this.ackCommand(project, command.id, signal);
+    this.options.logger.info(
+      `[iflow] dispatch command handled worker=${command.workerId} id=${command.id} kind=${command.kind}`,
+    );
+    this.options.onEvent?.({
+      type: 'command',
+      project: project.slug,
+      workerId: command.workerId,
+      commandId: command.id,
+      kind: command.kind,
+    });
+  }
+
+  private async pauseWorker(project: Project, workerId: string, signal: AbortSignal): Promise<void> {
+    const path = `/v1/projects/${encodeURIComponent(project.slug)}/workers/${encodeURIComponent(workerId)}`;
+    const worker = await this.options.client.request<Worker>(path, { signal });
+    if (worker.status === 'paused') return;
+    await this.options.client.request(`${path}/status`, {
+      method: 'POST',
+      body: { status: 'paused', statusVersion: worker.statusVersion },
+      signal,
+    });
+  }
+
+  private async ackCommand(project: Project, commandId: string, signal: AbortSignal): Promise<void> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const response = await this.options.client.request<DispatchCommandAckResponse>(
+          `/v1/projects/${encodeURIComponent(project.slug)}/commands/${encodeURIComponent(commandId)}/ack`,
+          { method: 'POST', body: {}, timeoutMs: 5_000, signal },
+        );
+        void response;
+        return;
+      } catch (error_) {
+        lastError = error_;
+        if (signal.aborted) return;
+        if (attempt < 2) await this.options.sleep(250 * (attempt + 1));
+      }
+    }
+    this.options.logger.warn(`[iflow] 指令 ack 失败 id=${commandId}: ${messageOf(lastError)}`);
+  }
+
+  private rememberCommand(commandId: string): void {
+    this.handledCommands.add(commandId);
+    // 有界去重：只保留最近 512 条，进程长跑不会无限增长。
+    while (this.handledCommands.size > 512) {
+      const oldest = this.handledCommands.values().next().value;
+      if (oldest === undefined) break;
+      this.handledCommands.delete(oldest);
+    }
   }
 
   private async runPoller(project: Project, workerId: string, signal: AbortSignal): Promise<void> {
@@ -208,6 +361,7 @@ export class DispatchRunner {
       leaseId: lease.id,
       requestIds: lease.requestIds,
     });
+    const stopHeartbeat = this.startHeartbeat(project, lease, signal);
     try {
       const worker = await this.options.client.request<Worker>(
         `/v1/projects/${encodeURIComponent(project.slug)}/workers/${encodeURIComponent(lease.workerId)}`,
@@ -237,7 +391,54 @@ export class DispatchRunner {
       } else {
         await this.settle(project, lease.workerId, lease.id, 'failed', undefined, error);
       }
+    } finally {
+      stopHeartbeat();
     }
+  }
+
+  /**
+   * 租约心跳（T3.0）：turn 运行期间每 `heartbeatMs` 续期一次。
+   * 服务返回 `accepted=false`（租约已被回收/过期）时取消当前 turn，
+   * 避免服务把请求重派给别的工人后出现重复执行。
+   */
+  private startHeartbeat(project: Project, lease: DispatchClaimResponse['lease'], signal: AbortSignal): () => void {
+    const controller = new AbortController();
+    const onAbort = (): void => controller.abort();
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+    const run = async (): Promise<void> => {
+      while (!controller.signal.aborted) {
+        await this.sleep(this.options.heartbeatMs, controller.signal);
+        if (controller.signal.aborted) return;
+        try {
+          const response = await this.options.client.request<DispatchHeartbeatResponse>(
+            `/v1/projects/${encodeURIComponent(project.slug)}/dispatch/${encodeURIComponent(lease.id)}/heartbeat`,
+            { method: 'POST', body: {}, timeoutMs: 5_000, signal: controller.signal },
+          );
+          if (!response?.accepted) {
+            this.options.logger.warn(
+              `[iflow] 租约已失效 lease=${lease.id} reason=${response?.reason ?? 'unknown'}，取消当前 turn`,
+            );
+            this.options.onEvent?.({
+              type: 'lease-lost',
+              project: project.slug,
+              workerId: lease.workerId,
+              leaseId: lease.id,
+            });
+            await this.options.sessions.interrupt(lease.workerId).catch(() => undefined);
+            return;
+          }
+        } catch (error) {
+          if (controller.signal.aborted || isAborted(error)) return;
+          this.options.logger.warn(`[iflow] 租约心跳失败 lease=${lease.id}: ${messageOf(error)}`);
+        }
+      }
+    };
+    void run();
+    return () => {
+      controller.abort();
+      signal.removeEventListener('abort', onAbort);
+    };
   }
 
   private async ensureSession(project: Project, worker: Worker) {

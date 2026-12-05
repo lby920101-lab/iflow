@@ -6,6 +6,7 @@ import {
   type EventRecord,
 } from '@iflow/shared';
 import type { ServerResponse } from 'node:http';
+import type { CommandService } from '../domain/commands.js';
 import type { DispatchService } from '../domain/dispatch.js';
 import type { ProjectService } from '../domain/projects.js';
 import type { WorkerService } from '../domain/workers.js';
@@ -33,6 +34,7 @@ export function createProjectsRouter(
   projects: ProjectService,
   workers: WorkerService,
   dispatch: DispatchService,
+  commands: CommandService,
   templates: TemplateService,
   handoffs: HandoffService,
   logs: SessionLogService,
@@ -239,6 +241,46 @@ export function createProjectsRouter(
     async ({ req, res, params }) => {
       const body = await readJsonBody(req);
       sendJson(res, 200, dispatch.settle(params.slug ?? '', params.leaseId ?? '', body));
+    },
+  );
+
+  // 服务 → 插件指令通道（T3.0 / D15）：长轮询 + ack；不混入事件流。
+  router.add('GET', '/v1/projects/:slug/commands', async ({ res, url, params }) => {
+    const workerId = url.searchParams.get('workerId');
+    if (!workerId) {
+      sendError(res, 400, ERROR_CODES.BAD_REQUEST, 'workerId 必填');
+      return;
+    }
+    const waitRaw = url.searchParams.get('waitMs');
+    const waitMs = waitRaw === null ? undefined : Number(waitRaw);
+    if (waitMs !== undefined && (!Number.isInteger(waitMs) || waitMs < 0)) {
+      sendError(res, 400, ERROR_CODES.BAD_REQUEST, 'waitMs 必须是非负整数');
+      return;
+    }
+    const items = await commands.poll(params.slug ?? '', workerId, waitMs, options.signal);
+    if (items.length === 0) {
+      res.writeHead(204, { 'x-iflow-version': IFLOW_VERSION, 'cache-control': 'no-store' });
+      res.end();
+      return;
+    }
+    sendJson(res, 200, { items });
+  });
+
+  router.add(
+    'POST',
+    '/v1/projects/:slug/commands/:commandId/ack',
+    async ({ req, res, params }) => {
+      await readJsonBody(req);
+      sendJson(res, 200, commands.ack(params.slug ?? '', params.commandId ?? ''));
+    },
+  );
+
+  // 租约心跳（T3.0）：长 turn 每 60s 续期，避免 TTL 回收造成重复 turn。
+  router.add(
+    'POST',
+    '/v1/projects/:slug/dispatch/:leaseId/heartbeat',
+    async ({ res, params }) => {
+      sendJson(res, 200, dispatch.heartbeat(params.slug ?? '', params.leaseId ?? ''));
     },
   );
 

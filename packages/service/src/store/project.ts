@@ -5,7 +5,8 @@ import { runMigrations, type Migration } from './migrate.js';
 
 /**
  * 数据面迁移：v1 = `_meta`，v2 = `event_log`，v3 = `worker` / `worker_session`，
- * v4 = `work_request` / `dispatch_lease`（overall.md §5；P2 T2.3 调度）。
+ * v4 = `work_request` / `dispatch_lease`（overall.md §5；P2 T2.3 调度），
+ * v5 = `worker_template` / `handoff`，v6 = `dispatch_command`（P3 T3.0）。
  */
 const PROJECT_MIGRATIONS: Migration[] = [
   { version: 1, statements: [] },
@@ -138,6 +139,28 @@ const PROJECT_MIGRATIONS: Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_handoff_from ON handoff (project_id, from_worker_id, created_at)`,
       `CREATE INDEX IF NOT EXISTS idx_handoff_to ON handoff (project_id, to_worker_id, created_at)`,
       `CREATE INDEX IF NOT EXISTS idx_handoff_time ON handoff (project_id, created_at)`,
+    ],
+  },
+  {
+    // T3.0：服务 → 插件指令通道（D15）。ack 前可重投，按 id 幂等。
+    version: 6,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS dispatch_command (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         worker_id TEXT NOT NULL,
+         kind TEXT NOT NULL,
+         reason TEXT,
+         status TEXT NOT NULL DEFAULT 'queued',
+         created_at TEXT NOT NULL,
+         delivered_at TEXT,
+         acked_at TEXT,
+         FOREIGN KEY (worker_id) REFERENCES worker (id)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_dispatch_command_pending
+         ON dispatch_command (project_id, worker_id, status, created_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_dispatch_command_status
+         ON dispatch_command (project_id, status, created_at)`,
     ],
   },
 ];

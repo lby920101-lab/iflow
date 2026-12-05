@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type {
   DispatchClaimResponse,
+  DispatchHeartbeatResponse,
   DispatchQueue,
   DispatchSettleResponse,
   WorkRequest,
@@ -22,12 +23,17 @@ function tempHome(): string {
   return home;
 }
 
-async function start(home: string, dispatch: NonNullable<StartOptions['dispatch']> = {}): Promise<StartedService> {
+async function start(
+  home: string,
+  dispatch: NonNullable<StartOptions['dispatch']> = {},
+  extra: Partial<StartOptions> = {},
+): Promise<StartedService> {
   const service = await startService({
     home,
     token: 'test-token',
     printReady: false,
     logger: silentLogger,
+    ...extra,
     dispatch: {
       mergeWindowMs: 0,
       leaseTtlMs: 60_000,
@@ -94,6 +100,13 @@ function settle(service: StartedService, leaseId: string, body: Record<string, u
   return api(service, `/v1/projects/demo/dispatch/${leaseId}/settle`, {
     method: 'POST',
     body: JSON.stringify(body),
+  });
+}
+
+function heartbeat(service: StartedService, leaseId: string): Promise<Response> {
+  return api(service, `/v1/projects/demo/dispatch/${leaseId}/heartbeat`, {
+    method: 'POST',
+    body: JSON.stringify({}),
   });
 }
 
@@ -445,6 +458,76 @@ describe('settle 契约', () => {
     await enqueue(service, worker.id, { dedupeKey: 'x' });
     const claimed = (await (await claim(service, worker.id)).json()) as DispatchClaimResponse;
     expect((await settle(service, claimed.lease.id, { outcome: 'later' })).status).toBe(400);
+  });
+});
+
+describe('租约心跳（T3.0）', () => {
+  it('extends heartbeat_at and expires_at without touching the request', async () => {
+    const home = tempHome();
+    const service = await start(home, { mergeWindowMs: 0, leaseTtlMs: 200, tick: { intervalMs: 10 } });
+    await createProject(service);
+    const worker = await createWorker(service);
+    await enqueue(service, worker.id, { dedupeKey: 'hb' });
+    const claimed = (await (await claim(service, worker.id)).json()) as DispatchClaimResponse;
+
+    await sleep(50);
+    const response = await heartbeat(service, claimed.lease.id);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as DispatchHeartbeatResponse;
+    expect(Object.keys(body).sort()).toEqual(['accepted', 'lease', 'reason']);
+    expect(body.accepted).toBe(true);
+    expect(body.reason).toBeNull();
+    expect(Date.parse(body.lease.heartbeatAt)).toBeGreaterThan(Date.parse(claimed.lease.heartbeatAt));
+    expect(Date.parse(body.lease.expiresAt)).toBeGreaterThan(Date.parse(claimed.lease.expiresAt));
+    expect(body.lease.requestIds).toEqual(claimed.lease.requestIds);
+
+    // 原 TTL 已过、续期后的 TTL 未过：仍持有租约，不会被 tick 回收。
+    await sleep(180);
+    const view = await queue(service);
+    expect(view.activeLeaseCount).toBe(1);
+    expect(view.requests[0]?.status).toBe('leased');
+
+    await settle(service, claimed.lease.id, { outcome: 'done' });
+  });
+
+  it('refuses to revive a lease whose TTL has already elapsed', async () => {
+    const home = tempHome();
+    const service = await start(
+      home,
+      { mergeWindowMs: 0, leaseTtlMs: 30 },
+      { tick: { intervalMs: 5 } },
+    );
+    await createProject(service);
+    const worker = await createWorker(service);
+    await enqueue(service, worker.id, { dedupeKey: 'expired' });
+    const claimed = (await (await claim(service, worker.id)).json()) as DispatchClaimResponse;
+    await sleep(80);
+
+    const response = await heartbeat(service, claimed.lease.id);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as DispatchHeartbeatResponse;
+    expect(body.accepted).toBe(false);
+    expect(body.reason).toBe('lease_expired');
+
+    const view = await queue(service);
+    expect(view.activeLeaseCount).toBe(0);
+    expect(view.requests[0]?.status).toBe('queued');
+  });
+
+  it('refuses to revive a settled lease and returns 404 for an unknown lease', async () => {
+    const home = tempHome();
+    const service = await start(home, { mergeWindowMs: 0 });
+    await createProject(service);
+    const worker = await createWorker(service);
+    expect((await heartbeat(service, 'missing')).status).toBe(404);
+
+    await enqueue(service, worker.id, { dedupeKey: 'settled' });
+    const claimed = (await (await claim(service, worker.id)).json()) as DispatchClaimResponse;
+    await settle(service, claimed.lease.id, { outcome: 'done' });
+
+    const body = (await (await heartbeat(service, claimed.lease.id)).json()) as DispatchHeartbeatResponse;
+    expect(body.accepted).toBe(false);
+    expect(body.reason).toBe('lease_settled');
   });
 });
 
