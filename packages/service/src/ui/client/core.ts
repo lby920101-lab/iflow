@@ -1,0 +1,237 @@
+/**
+ * SPA 核心：i18n / 状态 / 通用 DOM 与 API 助手 / 项目列表 / 新建项目 / 事件流
+ *
+ * 由 P5 T5.7 从单文件 ui.ts 拆出；内容是内联客户端脚本的一个片段，
+ * 由 ui/index.ts 按序拼接进同一个 IIFE（函数声明在同一作用域内提升）。
+ */
+export const CLIENT_CORE = `
+  var I18N = {
+    'zh-CN': {
+      title: 'iflow 工作台', projects: '项目', status: '状态', newProject: '新建项目', slug: '标识（slug）',
+      name: '名称', create: '创建', cancel: '取消', loading: '加载中…', empty: '还没有项目，先建一个。',
+      error: '出错了', health: '服务健康', unknown: '未知', archive: '归档', restore: '取消归档',
+      archived: '已归档', active: '进行中', root: '根目录', concurrency: '并发上限', created: '创建时间',
+      events: '最近事件', noEvents: '暂无事件', version: '版本', port: '端口', pid: '进程', schema: 'schema',
+      home: '数据目录', upstream: '上游服务', back: '返回', detail: '项目详情', eventStream: '事件流',
+      workers: '工人管理', dispatch: '调度', logs: '日志', interrupt: '中止', restart: '重启',
+      adjustBudget: '调额', dispatchNow: '立即执行一次', queue: '队列', leases: '租约', deferred: '排队原因',
+      nextWindow: '下次窗口', today: '今日', total: '累计', remaining: '剩余', lastActivity: '最近活动',
+      statusLabel: '状态', refresh: '刷新', account: '账户', noWorkers: '暂无工人', noQueue: '队列为空',
+      confirmInterrupt: '确认中止该工人？当前 turn 会被中断，工人进入 paused。',
+      confirmRestart: '确认重启该工人？', budgetPrompt: '输入总额度（分，留空=不限）', audit: '审计流水'
+    },
+    en: {
+      title: 'iflow workbench', projects: 'Projects', status: 'Status', newProject: 'New project', slug: 'Slug',
+      name: 'Name', create: 'Create', cancel: 'Cancel', loading: 'Loading…', empty: 'No projects yet.',
+      error: 'Error', health: 'Health', unknown: 'unknown', archive: 'Archive', restore: 'Restore',
+      archived: 'archived', active: 'active', root: 'Root', concurrency: 'Max concurrency', created: 'Created',
+      events: 'Recent events', noEvents: 'No events', version: 'Version', port: 'Port', pid: 'PID', schema: 'schema',
+      home: 'Data home', upstream: 'Service', back: 'Back', detail: 'Project', eventStream: 'Event stream',
+      workers: 'Workers', dispatch: 'Dispatch', logs: 'Logs', interrupt: 'Interrupt', restart: 'Restart',
+      adjustBudget: 'Budget', dispatchNow: 'Dispatch now', queue: 'Queue', leases: 'Leases', deferred: 'Deferred',
+      nextWindow: 'Next window', today: 'Today', total: 'Total', remaining: 'Remaining', lastActivity: 'Last activity',
+      statusLabel: 'Status', refresh: 'Refresh', account: 'Account', noWorkers: 'No workers', noQueue: 'Queue empty',
+      confirmInterrupt: 'Interrupt this worker? The current turn is cancelled and the worker becomes paused.',
+      confirmRestart: 'Restart this worker?', budgetPrompt: 'Total budget in cents (blank = unlimited)', audit: 'Audit'
+    }
+  };
+  var state = { locale: 'zh-CN', projects: [], current: null, eventsAbort: null, channelPoll: null, channelMessages: [], channelHasOlder: false, channelLastSeq: 0, adminPoll: null, queuePoll: null };
+  try {
+    var saved = localStorage.getItem('iflow.locale');
+    if (saved && I18N[saved]) state.locale = saved;
+    else if ((navigator.language || '').toLowerCase().indexOf('zh') !== 0) state.locale = 'en';
+  } catch (e) { /* localStorage 不可用时用默认 */ }
+
+  function t(key) { return (I18N[state.locale] || I18N['zh-CN'])[key] || key; }
+  function $(id) { return document.getElementById(id); }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  function text(tag, value, className) {
+    var el = document.createElement(tag);
+    if (value !== undefined) el.textContent = value;
+    if (className) el.className = className;
+    return el;
+  }
+  function button(label, className, onClick) {
+    var el = document.createElement('button');
+    el.type = 'button';
+    el.textContent = label;
+    el.className = className;
+    el.addEventListener('click', onClick);
+    return el;
+  }
+  function applyLabels() {
+    $('new-project').textContent = '＋ ' + t('newProject');
+    $('nav-projects').textContent = t('projects');
+    $('nav-status').textContent = t('status');
+    document.title = t('title');
+    $('locale').value = state.locale;
+  }
+  function api(path, options) {
+    options = options || {};
+    options.credentials = 'same-origin';
+    options.headers = Object.assign({ 'content-type': 'application/json' }, options.headers || {});
+    return fetch(path, options).then(function (res) {
+      return res.text().then(function (body) {
+        var parsed = null;
+        try { parsed = body ? JSON.parse(body) : null; } catch (e) { parsed = null; }
+        if (!res.ok) {
+          var message = parsed && parsed.error ? parsed.error.message : ('HTTP ' + res.status);
+          var error = new Error(message);
+          error.payload = parsed;
+          throw error;
+        }
+        return parsed;
+      });
+    });
+  }
+  function setHealth() {
+    var chip = $('health-chip');
+    chip.className = 'chip';
+    chip.textContent = '…';
+    api('/v1/health').then(function (health) {
+      chip.textContent = t('health') + ' · ok';
+      chip.className = 'chip ok';
+      chip.title = 'v' + health.version + ' · ' + health.schemaVersion;
+    }).catch(function (error) {
+      chip.textContent = t('error') + ': ' + error.message;
+      chip.className = 'chip bad';
+    });
+  }
+  function stopEvents() {
+    if (state.eventsAbort) { state.eventsAbort.abort(); state.eventsAbort = null; }
+  }
+  /** 页面切换时统一清掉所有轮询/事件流与卡片抽屉（P5 T5.7）。 */
+  function stopAllPolls() {
+    stopEvents();
+    stopChannelPoll();
+    stopAdminPoll();
+    stopQueuePoll();
+  }
+  function renderProjects() {
+    var list = $('project-list');
+    clear(list);
+    var stateEl = $('list-state');
+    stateEl.textContent = state.projects.length === 0 ? t('empty') : '';
+    state.projects.forEach(function (project) {
+      var item = document.createElement('li');
+      var link = document.createElement('a');
+      link.href = '#/projects/' + encodeURIComponent(project.slug);
+      link.textContent = project.name + ' (' + project.slug + ')';
+      if (project.archivedAt) link.className = 'archived';
+      if (state.current === project.slug) link.className = (link.className ? link.className + ' ' : '') + 'active';
+      item.appendChild(link);
+      list.appendChild(item);
+    });
+  }
+  function loadProjects() {
+    return api('/v1/projects?includeArchived=1').then(function (body) {
+      state.projects = body.items || [];
+      renderProjects();
+    }).catch(function (error) {
+      $('list-state').textContent = t('error') + ': ' + error.message;
+    });
+  }
+  function card(title) {
+    var section = document.createElement('section');
+    section.className = 'card';
+    section.appendChild(text('h2', title));
+    return section;
+  }
+  function dl(entries) {
+    var list = document.createElement('dl');
+    entries.forEach(function (entry) {
+      list.appendChild(text('dt', entry[0]));
+      list.appendChild(text('dd', String(entry[1])));
+    });
+    return list;
+  }
+  function renderNewProject() {
+    stopEvents();
+    stopChannelPoll();
+    state.current = null;
+    renderProjects();
+    var view = $('view');
+    clear(view);
+    var section = card(t('newProject'));
+    var form = document.createElement('form');
+    form.className = 'stack';
+    var slugLabel = document.createElement('label');
+    slugLabel.appendChild(text('span', t('slug')));
+    var slug = document.createElement('input');
+    slug.name = 'slug';
+    slug.pattern = '[a-z0-9][a-z0-9-]{1,62}';
+    slug.required = true;
+    slugLabel.appendChild(slug);
+    var nameLabel = document.createElement('label');
+    nameLabel.appendChild(text('span', t('name')));
+    var name = document.createElement('input');
+    name.name = 'name';
+    name.required = true;
+    nameLabel.appendChild(name);
+    var row = document.createElement('div');
+    row.className = 'row';
+    var submit = document.createElement('button');
+    submit.type = 'submit';
+    submit.className = 'primary';
+    submit.textContent = t('create');
+    var cancel = button(t('cancel'), 'ghost', function () { location.hash = '#/projects'; });
+    row.appendChild(submit);
+    row.appendChild(cancel);
+    var errorEl = text('p', '', 'error');
+    form.appendChild(slugLabel);
+    form.appendChild(nameLabel);
+    form.appendChild(row);
+    form.appendChild(errorEl);
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      errorEl.textContent = '';
+      api('/v1/projects', { method: 'POST', body: JSON.stringify({ slug: slug.value.trim(), name: name.value.trim() }) })
+        .then(function (project) { location.hash = '#/projects/' + encodeURIComponent(project.slug); loadProjects(); })
+        .catch(function (error) { errorEl.textContent = error.message; });
+    });
+    section.appendChild(form);
+    view.appendChild(section);
+  }
+  function appendEvent(line) {
+    var list = $('event-list');
+    if (!list) return;
+    var li = document.createElement('li');
+    li.appendChild(text('span', '#' + line.seq, 'seq'));
+    li.appendChild(text('span', line.type));
+    list.appendChild(li);
+    while (list.children.length > 50) list.removeChild(list.firstChild);
+    list.scrollTop = list.scrollHeight;
+  }
+  function subscribeEvents(slug) {
+    stopEvents();
+    var controller = new AbortController();
+    state.eventsAbort = controller;
+    fetch('/v1/projects/' + encodeURIComponent(slug) + '/events?since=0', { signal: controller.signal, credentials: 'same-origin' })
+      .then(function (response) {
+        var reader = response.body.getReader();
+        var decoder = new TextDecoder();
+        var buffer = '';
+        function pump() {
+          return reader.read().then(function (chunk) {
+            if (chunk.done) return;
+            buffer += decoder.decode(chunk.value, { stream: true });
+            var index = buffer.indexOf('\\n');
+            while (index >= 0) {
+              var raw = buffer.slice(0, index).trim();
+              buffer = buffer.slice(index + 1);
+              if (raw) {
+                try {
+                  var line = JSON.parse(raw);
+                  if (!line.heartbeat) appendEvent(line);
+                } catch (e) { /* 忽略坏行 */ }
+              }
+              index = buffer.indexOf('\\n');
+            }
+            return pump();
+          });
+        }
+        return pump();
+      })
+      .catch(function () { /* 导航或断线：静默 */ });
+  }
+`;

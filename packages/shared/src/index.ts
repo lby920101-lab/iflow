@@ -188,3 +188,12 @@ export * from './admin.js';
 
 /** 定时 / 时间窗 / 谷时倍率契约（P4 T4.9–T4.11）。 */
 export * from './schedule.js';
+
+/** 看板契约（P5 T5.1/T5.2：稀疏 order、卡片 CAS、依赖环检测）。 */
+export * from './board.js';
+
+/** 百科契约（P5 T5.4：版本化 / 回滚 / 检索命中形状）。 */
+export * from './wiki.js';
+
+/** Markdown 白名单渲染（P5 T5.4：禁 raw HTML、链接协议白名单）。 */
+export * from './markdown.js';

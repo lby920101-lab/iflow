@@ -1,0 +1,276 @@
+import type { Board, BoardColumn, BoardDetail, Card } from '@iflow/shared';
+import { ServiceClientError } from '../service/client.js';
+import type { HostToolDefinition } from '../host.js';
+import {
+  allowed,
+  failure,
+  idArg,
+  loadCaller,
+  projectPath,
+  result,
+  stringArg,
+  textTool,
+  toMessage,
+  type CallerContext,
+  type ToolRuntime,
+  type ToolTextResult,
+} from './common.js';
+
+function boardPath(suffix: string): string {
+  return `/boards${suffix}`;
+}
+
+function boardCardPath(caller: CallerContext, boardId: string, cardId: string, suffix = ''): string {
+  return projectPath(
+    caller,
+    `/boards/${encodeURIComponent(boardId)}/cards/${encodeURIComponent(cardId)}${suffix}`,
+  );
+}
+
+function stringListArg(args: Record<string, unknown>, key: string): string[] | undefined {
+  const value = args[key];
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : undefined;
+}
+
+function cardSummary(card: Card): Record<string, unknown> {
+  return {
+    id: card.id,
+    boardId: card.boardId,
+    columnId: card.columnId,
+    title: card.title,
+    status: card.status,
+    rev: card.rev,
+    order: card.order,
+    assignee: card.assignee,
+    deps: card.deps,
+    archivedAt: card.archivedAt,
+    updatedAt: card.updatedAt,
+  };
+}
+
+function columnSummary(column: BoardColumn): Record<string, unknown> {
+  return { id: column.id, name: column.name, order: column.order };
+}
+
+function boardSummary(board: Board): Record<string, unknown> {
+  return {
+    id: board.id,
+    name: board.name,
+    description: board.description,
+    status: board.status,
+    archivedAt: board.archivedAt,
+  };
+}
+
+/** 409 时把「当前 rev」带进错误文案，模型才知道下一步该读最新值而不是盲重试。 */
+function conflictHint(error: unknown): string {
+  if (!(error instanceof ServiceClientError) || error.status !== 409) return '';
+  const details = error.details as
+    | { code?: string; expectedRev?: number; current?: { rev?: number; page?: { currentRev?: number } } }
+    | undefined;
+  if (details?.expectedRev === undefined) return '';
+  return `（冲突 ${details.code ?? 'conflict'}：当前 rev=${details.expectedRev}，请先用 board_list 读取最新卡片再重试）`;
+}
+
+/**
+ * 看板工具（P5 T5.6）：`board_create / board_list / board_add_card / board_move_card`。
+ *
+ * 与 SPA 共用同一套 REST/领域层（验收 4）；写操作都带 actor=调用工人，
+ * 卡片修改必须带 `rev`（CAS），冲突会把当前 rev 返回给模型。
+ */
+export function createBoardTools(runtime: ToolRuntime): HostToolDefinition[] {
+  return [
+    textTool(
+      'board_create',
+      'Create a kanban board in the current project (default columns: 待办/进行中/已完成). Returns the board and its column ids.',
+      {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          description: { type: 'string' },
+          columns: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['name'],
+        additionalProperties: false,
+      },
+      async (args, exec): Promise<ToolTextResult> => {
+        const caller = await loadCaller(runtime, exec);
+        if (!('client' in caller)) return caller;
+        const denied = allowed(caller, 'board_create');
+        if (denied) return denied;
+        const name = stringArg(args, 'name')?.trim();
+        if (!name) return failure('name 必填');
+        try {
+          const board = await caller.client.request<Board>(projectPath(caller, boardPath('')), {
+            method: 'POST',
+            body: {
+              name,
+              ...(stringArg(args, 'description') ? { description: stringArg(args, 'description') } : {}),
+              ...(stringListArg(args, 'columns') ? { columns: stringListArg(args, 'columns') } : {}),
+              createdBy: caller.workerId,
+              actor: caller.workerId,
+            },
+          });
+          const detail = await caller.client.request<BoardDetail>(
+            projectPath(caller, boardPath(`/${encodeURIComponent(board.id)}`)),
+          );
+          return result(true, `已创建看板 ${board.name}（${board.id}），共 ${detail.columns.length} 列。`, {
+            board: boardSummary(board),
+            columns: detail.columns.map(columnSummary),
+          });
+        } catch (error) {
+          return failure(toMessage(error));
+        }
+      },
+    ),
+
+    textTool(
+      'board_list',
+      'List boards in the current project. Pass boardId to get one board snapshot (columns + cards + recent activity).',
+      {
+        type: 'object',
+        properties: {
+          boardId: { type: 'string' },
+          includeArchived: { type: 'boolean' },
+        },
+        additionalProperties: false,
+      },
+      async (args, exec): Promise<ToolTextResult> => {
+        const caller = await loadCaller(runtime, exec);
+        if (!('client' in caller)) return caller;
+        const denied = allowed(caller, 'board_list');
+        if (denied) return denied;
+        const boardId = idArg(args, 'boardId');
+        try {
+          if (boardId) {
+            const detail = await caller.client.request<BoardDetail>(
+              projectPath(caller, boardPath(`/${encodeURIComponent(boardId)}`)),
+            );
+            return result(
+              true,
+              `看板 ${detail.board.name}：${detail.columns.length} 列 / ${detail.cards.length} 张卡。`,
+              {
+                board: boardSummary(detail.board),
+                columns: detail.columns.map(columnSummary),
+                cards: detail.cards.map(cardSummary),
+                activity: detail.activity.slice(0, 20),
+              },
+            );
+          }
+          const includeArchived = args.includeArchived === true;
+          const response = await caller.client.request<{ items: Board[] }>(
+            projectPath(caller, boardPath(`?includeArchived=${includeArchived ? '1' : '0'}`)),
+          );
+          return result(true, `共 ${response.items.length} 个看板。`, response.items.map(boardSummary));
+        } catch (error) {
+          return failure(toMessage(error));
+        }
+      },
+    ),
+
+    textTool(
+      'board_add_card',
+      'Add a card to a board column (default: first column). Optionally assign a workerId — assignment enqueues an interactive work_request so they get woken. Dependencies must reference existing cards in the same board.',
+      {
+        type: 'object',
+        properties: {
+          boardId: { type: 'string' },
+          title: { type: 'string' },
+          detail: { type: 'string' },
+          columnId: { type: 'string' },
+          assignee: { type: 'string' },
+          deps: { type: 'array', items: { type: 'string' } },
+          status: { type: 'string', enum: ['open', 'done'] },
+          beforeCardId: { type: 'string' },
+          afterCardId: { type: 'string' },
+        },
+        required: ['boardId', 'title'],
+        additionalProperties: false,
+      },
+      async (args, exec): Promise<ToolTextResult> => {
+        const caller = await loadCaller(runtime, exec);
+        if (!('client' in caller)) return caller;
+        const denied = allowed(caller, 'board_add_card');
+        if (denied) return denied;
+        const boardId = idArg(args, 'boardId');
+        const title = stringArg(args, 'title')?.trim();
+        if (!boardId) return failure('boardId 必填');
+        if (!title) return failure('title 必填');
+        const status = stringArg(args, 'status');
+        try {
+          const card = await caller.client.request<Card>(
+            projectPath(caller, `/boards/${encodeURIComponent(boardId)}/cards`),
+            {
+              method: 'POST',
+              body: {
+                title,
+                ...(stringArg(args, 'detail') === undefined ? {} : { detail: stringArg(args, 'detail') }),
+                ...(idArg(args, 'columnId') === undefined ? {} : { columnId: idArg(args, 'columnId') }),
+                ...(idArg(args, 'assignee') === undefined ? {} : { assignee: idArg(args, 'assignee') }),
+                ...(stringListArg(args, 'deps') === undefined ? {} : { deps: stringListArg(args, 'deps') }),
+                ...(status === 'open' || status === 'done' ? { status } : {}),
+                ...(idArg(args, 'beforeCardId') === undefined ? {} : { beforeCardId: idArg(args, 'beforeCardId') }),
+                ...(idArg(args, 'afterCardId') === undefined ? {} : { afterCardId: idArg(args, 'afterCardId') }),
+                actor: caller.workerId,
+              },
+            },
+          );
+          return result(
+            true,
+            `已加卡「${card.title}」（${card.id}，rev=${card.rev}）${card.assignee ? `，指派给 ${card.assignee} 并已派工` : ''}。`,
+            cardSummary(card),
+          );
+        } catch (error) {
+          return failure(`${toMessage(error)}${conflictHint(error)}`);
+        }
+      },
+    ),
+
+    textTool(
+      'board_move_card',
+      'Move a card to a column (optionally before/after another card). Requires the current card rev; a stale rev returns 409 with the latest rev instead of overwriting.',
+      {
+        type: 'object',
+        properties: {
+          boardId: { type: 'string' },
+          cardId: { type: 'string' },
+          rev: { type: 'number' },
+          columnId: { type: 'string' },
+          beforeCardId: { type: 'string' },
+          afterCardId: { type: 'string' },
+        },
+        required: ['boardId', 'cardId', 'rev', 'columnId'],
+        additionalProperties: false,
+      },
+      async (args, exec): Promise<ToolTextResult> => {
+        const caller = await loadCaller(runtime, exec);
+        if (!('client' in caller)) return caller;
+        const denied = allowed(caller, 'board_move_card');
+        if (denied) return denied;
+        const boardId = idArg(args, 'boardId');
+        const cardId = idArg(args, 'cardId');
+        const columnId = idArg(args, 'columnId');
+        const rev = typeof args.rev === 'number' ? args.rev : Number(args.rev);
+        if (!boardId) return failure('boardId 必填');
+        if (!cardId) return failure('cardId 必填');
+        if (!columnId) return failure('columnId 必填');
+        if (!Number.isInteger(rev) || rev < 1) return failure('rev 必须是正整数');
+        try {
+          const card = await caller.client.request<Card>(boardCardPath(caller, boardId, cardId, '/move'), {
+            method: 'POST',
+            body: {
+              rev,
+              columnId,
+              ...(idArg(args, 'beforeCardId') === undefined ? {} : { beforeCardId: idArg(args, 'beforeCardId') }),
+              ...(idArg(args, 'afterCardId') === undefined ? {} : { afterCardId: idArg(args, 'afterCardId') }),
+              actor: caller.workerId,
+            },
+          });
+          return result(true, `已移动「${card.title}」到列 ${card.columnId}（rev=${card.rev}）。`, cardSummary(card));
+        } catch (error) {
+          return failure(`${toMessage(error)}${conflictHint(error)}`);
+        }
+      },
+    ),
+  ];
+}

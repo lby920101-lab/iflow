@@ -9,6 +9,8 @@ import type { ServerResponse } from 'node:http';
 import type { ChannelService, MessageListQuery } from '../domain/channels.js';
 import type { CommandService } from '../domain/commands.js';
 import type { DispatchService } from '../domain/dispatch.js';
+import type { BoardService } from '../domain/board.js';
+import type { WikiService } from '../domain/wiki.js';
 import { DomainError } from '../domain/errors.js';
 import type { ProjectService } from '../domain/projects.js';
 import type { WorkerService } from '../domain/workers.js';
@@ -81,6 +83,8 @@ export function createProjectsRouter(
   templates: TemplateService,
   handoffs: HandoffService,
   logs: SessionLogService,
+  boards: BoardService,
+  wiki: WikiService,
   options: ProjectsRouterOptions = {},
 ): Router {
   const pollMs = options.pollMs ?? DEFAULT_EVENT_POLL_MS;
@@ -611,6 +615,175 @@ export function createProjectsRouter(
         params.channelId ?? '',
       )}/messages/${result.message.id}`,
     });
+  });
+
+  // 看板（P5 T5.1/T5.2）：板 / 列 / 卡 / 活动流水；卡片写操作走 rev CAS。
+  router.add('GET', '/v1/projects/:slug/boards', ({ res, params, url }) => {
+    const includeArchived = url.searchParams.get('includeArchived') === '1' || url.searchParams.get('includeArchived') === 'true';
+    sendJson(res, 200, { items: boards.list(params.slug ?? '', includeArchived), nextCursor: null });
+  });
+
+  router.add('POST', '/v1/projects/:slug/boards', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const board = boards.create(params.slug ?? '', body);
+    sendJson(res, 201, board, {
+      location: `/v1/projects/${encodeURIComponent(params.slug ?? '')}/boards/${board.id}`,
+    });
+  });
+
+  // 单板快照（board + columns + cards + 最近活动）：SPA 一次拉齐，工具也复用它。
+  router.add('GET', '/v1/projects/:slug/boards/:boardId', ({ res, params }) => {
+    sendJson(res, 200, boards.get(params.slug ?? '', params.boardId ?? ''));
+  });
+
+  router.add('PATCH', '/v1/projects/:slug/boards/:boardId', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, boards.patch(params.slug ?? '', params.boardId ?? '', body));
+  });
+
+  router.add('POST', '/v1/projects/:slug/boards/:boardId/archive', async ({ req, res, params }) => {
+    const body = (await readJsonBody(req)) as { actor?: unknown };
+    const actor = typeof body?.actor === 'string' ? body.actor : 'user';
+    sendJson(res, 200, boards.archive(params.slug ?? '', params.boardId ?? '', actor));
+  });
+
+  router.add('GET', '/v1/projects/:slug/boards/:boardId/columns', ({ res, params }) => {
+    sendJson(res, 200, { items: boards.columns(params.slug ?? '', params.boardId ?? ''), nextCursor: null });
+  });
+
+  router.add('POST', '/v1/projects/:slug/boards/:boardId/columns', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 201, boards.addColumn(params.slug ?? '', params.boardId ?? '', body));
+  });
+
+  router.add('PATCH', '/v1/projects/:slug/boards/:boardId/columns/:columnId', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, boards.patchColumn(params.slug ?? '', params.boardId ?? '', params.columnId ?? '', body));
+  });
+
+  router.add('DELETE', '/v1/projects/:slug/boards/:boardId/columns/:columnId', ({ res, params }) => {
+    boards.deleteColumn(params.slug ?? '', params.boardId ?? '', params.columnId ?? '');
+    sendJson(res, 200, { ok: true });
+  });
+
+  router.add('GET', '/v1/projects/:slug/boards/:boardId/cards', ({ res, params, url }) => {
+    const columnId = url.searchParams.get('columnId');
+    const includeArchived =
+      url.searchParams.get('includeArchived') === '1' || url.searchParams.get('includeArchived') === 'true';
+    const items = boards.listCards(params.slug ?? '', params.boardId ?? '', {
+      ...(columnId === null || columnId.length === 0 ? {} : { columnId }),
+      includeArchived,
+    });
+    sendJson(res, 200, { items, nextCursor: null });
+  });
+
+  router.add('POST', '/v1/projects/:slug/boards/:boardId/cards', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const card = boards.createCard(params.slug ?? '', params.boardId ?? '', body);
+    sendJson(res, 201, card, {
+      location: `/v1/projects/${encodeURIComponent(params.slug ?? '')}/boards/${encodeURIComponent(
+        params.boardId ?? '',
+      )}/cards/${card.id}`,
+    });
+  });
+
+  router.add('GET', '/v1/projects/:slug/boards/:boardId/cards/:cardId', ({ res, params }) => {
+    sendJson(res, 200, boards.getCard(params.slug ?? '', params.boardId ?? '', params.cardId ?? ''));
+  });
+
+  router.add('PATCH', '/v1/projects/:slug/boards/:boardId/cards/:cardId', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, boards.updateCard(params.slug ?? '', params.boardId ?? '', params.cardId ?? '', body));
+  });
+
+  router.add('POST', '/v1/projects/:slug/boards/:boardId/cards/:cardId/move', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, boards.moveCard(params.slug ?? '', params.boardId ?? '', params.cardId ?? '', body));
+  });
+
+  router.add('POST', '/v1/projects/:slug/boards/:boardId/cards/:cardId/archive', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, boards.archiveCard(params.slug ?? '', params.boardId ?? '', params.cardId ?? '', body));
+  });
+
+  router.add('GET', '/v1/projects/:slug/boards/:boardId/activity', ({ res, params, url }) => {
+    const limit = queryInt(url, 'limit') ?? 50;
+    const cardId = url.searchParams.get('cardId');
+    sendJson(res, 200, {
+      items: boards.activity(params.slug ?? '', params.boardId ?? '', limit, cardId ?? undefined),
+      nextCursor: null,
+    });
+  });
+
+  // 百科（P5 T5.4/T5.5）：页面 / 版本 / 回滚 / 检索。保存即新增 revision，回滚也是新增。
+  router.add('GET', '/v1/projects/:slug/wiki/pages', ({ res, params, url }) => {
+    const includeArchived = url.searchParams.get('includeArchived') === '1' || url.searchParams.get('includeArchived') === 'true';
+    sendJson(res, 200, { items: wiki.list(params.slug ?? '', includeArchived), nextCursor: null });
+  });
+
+  router.add('POST', '/v1/projects/:slug/wiki/pages', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const detail = wiki.create(params.slug ?? '', body);
+    sendJson(res, 201, detail, {
+      location: `/v1/projects/${encodeURIComponent(params.slug ?? '')}/wiki/pages/${detail.page.id}`,
+    });
+  });
+
+  router.add('GET', '/v1/projects/:slug/wiki/search', ({ res, params, url }) => {
+    const q = url.searchParams.get('q') ?? '';
+    const limit = queryInt(url, 'limit');
+    const includeArchived =
+      url.searchParams.get('includeArchived') === '1' || url.searchParams.get('includeArchived') === 'true';
+    sendJson(
+      res,
+      200,
+      wiki.search(params.slug ?? '', {
+        q,
+        ...(limit === undefined ? {} : { limit }),
+        includeArchived,
+      }),
+    );
+  });
+
+  router.add('GET', '/v1/projects/:slug/wiki/pages/:pageId', ({ res, params }) => {
+    sendJson(res, 200, wiki.get(params.slug ?? '', params.pageId ?? ''));
+  });
+
+  // 按 slug 读（工具/`[[双链]]` 用；slug 在项目内唯一）。
+  router.add('GET', '/v1/projects/:slug/wiki/pages/by-slug/:pageSlug', ({ res, params }) => {
+    sendJson(res, 200, wiki.getBySlug(params.slug ?? '', params.pageSlug ?? ''));
+  });
+
+  router.add('PATCH', '/v1/projects/:slug/wiki/pages/:pageId', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, wiki.update(params.slug ?? '', params.pageId ?? '', body));
+  });
+
+  router.add('POST', '/v1/projects/:slug/wiki/pages/:pageId/archive', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, wiki.archive(params.slug ?? '', params.pageId ?? '', body));
+  });
+
+  router.add('POST', '/v1/projects/:slug/wiki/pages/:pageId/rollback', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, wiki.rollback(params.slug ?? '', params.pageId ?? '', body));
+  });
+
+  router.add('GET', '/v1/projects/:slug/wiki/pages/:pageId/revisions', ({ res, params, url }) => {
+    const limit = queryInt(url, 'limit');
+    sendJson(res, 200, {
+      items: wiki.history(params.slug ?? '', params.pageId ?? '', limit),
+      nextCursor: null,
+    });
+  });
+
+  router.add('GET', '/v1/projects/:slug/wiki/pages/:pageId/revisions/:rev', ({ res, params }) => {
+    const rev = Number(params.rev);
+    if (!Number.isInteger(rev) || rev < 1) {
+      sendError(res, 400, ERROR_CODES.BAD_REQUEST, 'rev 必须是正整数');
+      return;
+    }
+    sendJson(res, 200, wiki.readRevision(params.slug ?? '', params.pageId ?? '', rev));
   });
 
   /**

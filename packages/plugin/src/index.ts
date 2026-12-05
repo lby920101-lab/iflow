@@ -22,6 +22,8 @@ import { createWorkerWaitTool } from './tools/worker-wait.js';
 import { createWorkerTools } from './tools/worker-tools.js';
 import { createHandoffTools } from './tools/handoff-tools.js';
 import { createChannelTools } from './tools/channel-tools.js';
+import { createBoardTools } from './tools/board-tools.js';
+import { createWikiTools } from './tools/wiki-tools.js';
 import { createTemplateTools } from './tools/template-tools.js';
 
 /** cordis 插件名（出现在加载日志与 fiber 名称里）。 */
@@ -222,6 +224,8 @@ export function apply(ctx: HostContext, config: Config = {}): void {
     ...createHandoffTools(toolRuntime),
     ...createTemplateTools(toolRuntime),
     ...createChannelTools(toolRuntime),
+    ...createBoardTools(toolRuntime),
+    ...createWikiTools(toolRuntime),
   ];
   for (const tool of collaborationTools) {
     ctx.tools.register(tool);

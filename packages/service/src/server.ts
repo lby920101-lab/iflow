@@ -22,6 +22,8 @@ import { ChannelService } from './domain/channels.js';
 import { CommandService, type CommandServiceOptions } from './domain/commands.js';
 import { BudgetService } from './domain/budget.js';
 import { AccountService } from './domain/account.js';
+import { BoardService } from './domain/board.js';
+import { WikiService } from './domain/wiki.js';
 import { DispatchService, type DispatchOptions } from './domain/dispatch.js';
 import { AdminService } from './domain/admin.js';
 import { ScheduleService } from './domain/schedule.js';
@@ -41,7 +43,7 @@ import { createServiceLifecycle } from './lifecycle.js';
 import { createLogger, type Logger } from './logger.js';
 import { isProcessAlive, makeRuntimeFile, readRuntimeFile, removeRuntimeFile, writeRuntimeFile } from './runtime.js';
 import { openControlStore, type ControlStore } from './store/control.js';
-import { renderWorkbench } from './ui.js';
+import { renderWorkbench } from './ui/index.js';
 
 const COOKIE_NAME = 'iflow_token';
 
@@ -200,6 +202,8 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
     },
   });
   const channels = new ChannelService({ projects, workers, dispatch, commands, logger });
+  const boards = new BoardService({ projects, dispatch, logger });
+  const wiki = new WikiService({ projects, logger });
   const templates = new TemplateService({ projects, logger });
   const handoffs = new HandoffService({ projects, logger });
   const logs = new SessionLogService({
@@ -234,6 +238,8 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
     templates,
     handoffs,
     logs,
+    boards,
+    wiki,
     {
       ...(options.events ?? {}),
       signal: lifecycle.signal,

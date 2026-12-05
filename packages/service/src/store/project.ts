@@ -10,7 +10,9 @@ import { runMigrations, type Migration } from './migrate.js';
  * v7 = `channel` / `channel_member` / `message` / `message_fts`（P3 T3.1），
  * v8 = `model_price` / `usage_record`（P4 T4.1/T4.2 账本与计价），
  * v9 = `worker_budget`（T4.3），v10 = `account`（T4.6），
- * v11 = `schedule` / `work_window` / `price_window`（T4.9–T4.11）。
+ * v11 = `schedule` / `work_window` / `price_window`（T4.9–T4.11），
+ * v12 = `board` / `board_column` / `card` / `card_activity`（P5 T5.1/T5.2），
+ * v13 = `wiki_page` / `wiki_revision` / `wiki_fts`（P5 T5.4/T5.5）。
  */
 const PROJECT_MIGRATIONS: Migration[] = [
   { version: 1, statements: [] },
@@ -362,6 +364,109 @@ const PROJECT_MIGRATIONS: Migration[] = [
          created_at TEXT NOT NULL
        )`,
       `CREATE INDEX IF NOT EXISTS idx_price_window_project ON price_window (project_id, enabled, model)`,
+    ],
+  },
+  {
+    // P5 T5.1/T5.2：看板 + 列 + 卡 + 活动流水。
+    // `order_key` 是稀疏序（列内/板内升序），刻意不叫 order（SQLite 关键字）。
+    version: 12,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS board (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         name TEXT NOT NULL,
+         description TEXT,
+         status TEXT NOT NULL DEFAULT 'active',
+         archived_at TEXT,
+         created_by TEXT NOT NULL,
+         created_at TEXT NOT NULL,
+         updated_at TEXT NOT NULL,
+         UNIQUE (project_id, name)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_board_project ON board (project_id, status, created_at)`,
+      `CREATE TABLE IF NOT EXISTS board_column (
+         id TEXT PRIMARY KEY,
+         board_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         name TEXT NOT NULL,
+         order_key INTEGER NOT NULL,
+         created_at TEXT NOT NULL,
+         updated_at TEXT NOT NULL,
+         FOREIGN KEY (board_id) REFERENCES board (id)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_board_column_board ON board_column (board_id, order_key)`,
+      `CREATE TABLE IF NOT EXISTS card (
+         id TEXT PRIMARY KEY,
+         board_id TEXT NOT NULL,
+         column_id TEXT NOT NULL,
+         project_id TEXT NOT NULL,
+         title TEXT NOT NULL,
+         detail TEXT NOT NULL DEFAULT '',
+         assignee TEXT,
+         deps_json TEXT NOT NULL DEFAULT '[]',
+         status TEXT NOT NULL DEFAULT 'open',
+         order_key INTEGER NOT NULL,
+         rev INTEGER NOT NULL DEFAULT 1,
+         archived_at TEXT,
+         created_at TEXT NOT NULL,
+         updated_at TEXT NOT NULL,
+         FOREIGN KEY (board_id) REFERENCES board (id),
+         FOREIGN KEY (column_id) REFERENCES board_column (id)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_card_column_order ON card (column_id, order_key, id)`,
+      `CREATE INDEX IF NOT EXISTS idx_card_board ON card (board_id, status, created_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_card_assignee ON card (project_id, assignee, status)`,
+      `CREATE TABLE IF NOT EXISTS card_activity (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         board_id TEXT NOT NULL,
+         card_id TEXT NOT NULL,
+         rev INTEGER NOT NULL,
+         action TEXT NOT NULL,
+         actor TEXT NOT NULL,
+         detail_json TEXT NOT NULL DEFAULT '{}',
+         at TEXT NOT NULL
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_card_activity_board ON card_activity (board_id, at)`,
+      `CREATE INDEX IF NOT EXISTS idx_card_activity_card ON card_activity (card_id, at)`,
+    ],
+  },
+  {
+    // P5 T5.4/T5.5：百科页面 + 版本（每次保存新增一行，绝不改历史）+ FTS5 trigram。
+    // wiki_fts 的 rowid 与 wiki_page 的隐式 rowid 对齐，检索时 JOIN p.rowid = wiki_fts.rowid。
+    version: 13,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS wiki_page (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         title TEXT NOT NULL,
+         slug TEXT NOT NULL,
+         current_rev INTEGER NOT NULL DEFAULT 1,
+         tags_json TEXT NOT NULL DEFAULT '[]',
+         status TEXT NOT NULL DEFAULT 'active',
+         archived_at TEXT,
+         created_by TEXT NOT NULL,
+         created_at TEXT NOT NULL,
+         updated_at TEXT NOT NULL,
+         UNIQUE (project_id, slug)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_wiki_page_project ON wiki_page (project_id, status, updated_at)`,
+      `CREATE TABLE IF NOT EXISTS wiki_revision (
+         id TEXT PRIMARY KEY,
+         project_id TEXT NOT NULL,
+         page_id TEXT NOT NULL,
+         rev INTEGER NOT NULL,
+         title TEXT NOT NULL,
+         body_md TEXT NOT NULL,
+         tags_json TEXT NOT NULL DEFAULT '[]',
+         author TEXT NOT NULL,
+         note TEXT,
+         created_at TEXT NOT NULL,
+         UNIQUE (page_id, rev),
+         FOREIGN KEY (page_id) REFERENCES wiki_page (id)
+       )`,
+      `CREATE INDEX IF NOT EXISTS idx_wiki_revision_page ON wiki_revision (page_id, rev)`,
+      `CREATE VIRTUAL TABLE IF NOT EXISTS wiki_fts USING fts5(title, body, tokenize='trigram')`,
     ],
   },
 ];
