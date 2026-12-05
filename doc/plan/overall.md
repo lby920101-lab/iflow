@@ -173,7 +173,7 @@
 | `board` / `column` / `card` | board: id,name; column: id,board_id,name,order; card: id,column_id,title,detail,assignee,deps_json,status,rev | 看板：列可配、卡片可依赖、变更 CAS |
 | `wiki_page` / `wiki_revision` | page: id,title,slug,current_rev,tags; revision: id,page_id,rev,body_md,author,created_at | 版本化 + 全文索引 |
 | `usage_record` | id(幂等键 = `session_id + event_seq`), worker_id, session_id, event_seq, turn_id, step_id, attempt_id, model, prompt_tokens, completion_tokens, cost_cents, at | 账本；聚合出 `worker_budget.spent_cents`；`event_seq` 来自会话事件信封 |
-| `model_price` | model, input_per_mtok_cents, output_per_mtok_cents, effective_from | DeepSeek 单价表，可配置 |
+| `model_price` | model, input_per_mtok_cents, output_per_mtok_cents, cache_read_per_mtok_cents, effective_from | DeepSeek 单价表（cache 命中价单独一列，见 ADR-1 §4），可配置 |
 | `api_token` | id, project_id, name, scopes_json, hash, last_used_at, revoked_at | 对外 API |
 | `event_log` | seq, project_id, type, payload_json, at | 事件流与审计，归档按天分表 |
 

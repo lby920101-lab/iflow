@@ -1,0 +1,641 @@
+{
+  "phase": "V4",
+  "startedAt": "2026-12-05T04:04:19.220Z",
+  "command": "node spike/v4/run.mjs",
+  "hostCommand": "node scripts/dsh.mjs --profile iflow-dev --patch D:\\coding-is-fun\\iflow\\spike\\v4\\.iflow-data\\patch-v4.yml --port 6114 --no-open",
+  "pluginEntry": "D:\\coding-is-fun\\iflow\\spike\\v3\\plugin\\index.js",
+  "sessionId": "344ce9f9-4417-4098-a9f9-c7abbd5704a7",
+  "checks": [
+    {
+      "id": "V4.0-port-free-at-start",
+      "ok": true,
+      "detail": "127.0.0.1:6114 空闲"
+    },
+    {
+      "id": "V4.0-host-and-plugin",
+      "ok": true,
+      "detail": "宿主就绪 2642ms，插件跑完 totalMs=2459"
+    },
+    {
+      "id": "V4.1-create-and-usage",
+      "ok": true,
+      "detail": "assistant/message 带 usage=2 条；usage=[{\"inputTokens\":211,\"outputTokens\":2,\"cacheReadTokens\":640,\"cacheWriteTokens\":0,\"totalTokens\":853},{\"inputTokens\":136,\"outputTokens\":2,\"cacheReadTokens\":1280,\"cacheWriteTokens\":0,\"totalTokens\":1418}]"
+    },
+    {
+      "id": "V4.2-per-step-model",
+      "ok": true,
+      "detail": "turn1/step1=deepseek-account/deepseek-flash (assistant/message.data.message.source.model); turn2/step1=deepseek-account/deepseek-flash (assistant/message.data.message.source.model)"
+    },
+    {
+      "id": "V4.3-per-step-timing",
+      "ok": true,
+      "detail": "turn1/step1 duration=861ms llm=859ms; turn2/step1 duration=337ms llm=336ms"
+    },
+    {
+      "id": "V4.4-idempotency-keys",
+      "ok": true,
+      "detail": "seq 唯一 26/26；turn+step 键 2 个对应 2 条 assistant/message；同 step 最大行数=1；llm/retry=0（未诱导重试）"
+    },
+    {
+      "id": "V4.5-live-session-events",
+      "ok": true,
+      "detail": "ctx.on=2 条，agent.ctx.on=2 条，distinct seq=2（与持久事件交叉校验）"
+    },
+    {
+      "id": "V4.6-plugin-no-error",
+      "ok": true,
+      "detail": "无 error 步骤"
+    },
+    {
+      "id": "V4.7-host-killed-port-released",
+      "ok": true,
+      "detail": "portReleased=true hostExit={\"code\":null,\"signal\":\"SIGTERM\",\"at\":1796443464196}"
+    }
+  ],
+  "steps": [
+    {
+      "step": "begin",
+      "scenario": "v4",
+      "sessionId": "344ce9f9-4417-4098-a9f9-c7abbd5704a7",
+      "cwd": "D:/coding-is-fun/iflow/spike/v4/.iflow-data/v4-work",
+      "provider": "deepseek-account",
+      "model": "deepseek-flash"
+    },
+    {
+      "step": "create",
+      "ok": true,
+      "sessionId": "344ce9f9-4417-4098-a9f9-c7abbd5704a7",
+      "agentId": "344ce9f9-4417-4098-a9f9-c7abbd5704a7",
+      "headerCwd": "D:/coding-is-fun/iflow/spike/v4/.iflow-data/v4-work",
+      "ms": 104
+    },
+    {
+      "step": "turn",
+      "ok": true,
+      "index": 1,
+      "prompt": "请只回复一个字：好。",
+      "ms": 1667
+    },
+    {
+      "step": "turn",
+      "ok": true,
+      "index": 2,
+      "prompt": "请只回复两个字：收到。",
+      "ms": 681
+    },
+    {
+      "step": "v4-summary",
+      "sessionId": "344ce9f9-4417-4098-a9f9-c7abbd5704a7",
+      "totalEvents": 26,
+      "eventTypeCounts": {
+        "permission/preset": 1,
+        "sandbox/mode": 1,
+        "approval/policy": 1,
+        "agent/inbox/spliced": 4,
+        "turn/start": 2,
+        "step/start": 2,
+        "system/message": 2,
+        "user/message": 3,
+        "request/header": 1,
+        "request/context": 1,
+        "session-log-deepseek/delivery-accepted": 2,
+        "assistant/message": 2,
+        "step/end": 2,
+        "turn/end": 2
+      },
+      "assistantMessages": 2,
+      "assistantMessagesWithUsage": 2,
+      "steps": [
+        {
+          "turn": 1,
+          "step": 1,
+          "startSeq": 6,
+          "endSeq": 14,
+          "startTime": 1796443461842,
+          "endTime": 1796443462703,
+          "durationMs": 861,
+          "llmMs": 859,
+          "assistantSeq": 13,
+          "text": "好",
+          "model": "deepseek-flash",
+          "provider": "deepseek-account",
+          "modelSource": "assistant/message.data.message.source.model",
+          "usage": {
+            "inputTokens": 211,
+            "outputTokens": 2,
+            "cacheReadTokens": 640,
+            "cacheWriteTokens": 0,
+            "totalTokens": 853
+          },
+          "usageSource": "assistant/message.data.usage",
+          "requestHeader": {
+            "seq": 10,
+            "turn": 1,
+            "provider": "deepseek-account",
+            "model": "deepseek-flash",
+            "reason": "initial"
+          }
+        },
+        {
+          "turn": 2,
+          "step": 1,
+          "startSeq": 19,
+          "endSeq": 24,
+          "startTime": 1796443463510,
+          "endTime": 1796443463847,
+          "durationMs": 337,
+          "llmMs": 336,
+          "assistantSeq": 23,
+          "text": "收到",
+          "model": "deepseek-flash",
+          "provider": "deepseek-account",
+          "modelSource": "assistant/message.data.message.source.model",
+          "usage": {
+            "inputTokens": 136,
+            "outputTokens": 2,
+            "cacheReadTokens": 1280,
+            "cacheWriteTokens": 0,
+            "totalTokens": 1418
+          },
+          "usageSource": "assistant/message.data.usage",
+          "requestHeader": null
+        }
+      ],
+      "turns": [
+        {
+          "turn": 1,
+          "startSeq": 4,
+          "end": {
+            "seq": 15,
+            "time": 1796443463473,
+            "reason": {
+              "kind": "completed"
+            },
+            "durationMs": 1663
+          },
+          "steps": 1,
+          "assistants": 1,
+          "users": 2,
+          "assistantsDetail": [
+            {
+              "seq": 13,
+              "step": 1,
+              "model": "deepseek-flash",
+              "usage": {
+                "inputTokens": 211,
+                "outputTokens": 2,
+                "cacheReadTokens": 640,
+                "cacheWriteTokens": 0,
+                "totalTokens": 853
+              },
+              "text": "好"
+            }
+          ]
+        },
+        {
+          "turn": 2,
+          "startSeq": 17,
+          "end": {
+            "seq": 25,
+            "time": 1796443464156,
+            "reason": {
+              "kind": "completed"
+            },
+            "durationMs": 679
+          },
+          "steps": 1,
+          "assistants": 1,
+          "users": 1,
+          "assistantsDetail": [
+            {
+              "seq": 23,
+              "step": 1,
+              "model": "deepseek-flash",
+              "usage": {
+                "inputTokens": 136,
+                "outputTokens": 2,
+                "cacheReadTokens": 1280,
+                "cacheWriteTokens": 0,
+                "totalTokens": 1418
+              },
+              "text": "收到"
+            }
+          ]
+        }
+      ],
+      "live": {
+        "globalRecords": 2,
+        "agentRecords": 2,
+        "distinctSeqs": 2,
+        "records": [
+          {
+            "source": "global",
+            "seq": 13,
+            "time": 1796443462701,
+            "turn": 1,
+            "step": 1,
+            "usage": {
+              "inputTokens": 211,
+              "outputTokens": 2,
+              "cacheReadTokens": 640,
+              "cacheWriteTokens": 0,
+              "totalTokens": 853
+            },
+            "model": "deepseek-flash",
+            "provider": "deepseek-account"
+          },
+          {
+            "source": "agent",
+            "seq": 13,
+            "time": 1796443462701,
+            "turn": 1,
+            "step": 1,
+            "usage": {
+              "inputTokens": 211,
+              "outputTokens": 2,
+              "cacheReadTokens": 640,
+              "cacheWriteTokens": 0,
+              "totalTokens": 853
+            },
+            "model": "deepseek-flash",
+            "provider": "deepseek-account"
+          },
+          {
+            "source": "global",
+            "seq": 23,
+            "time": 1796443463846,
+            "turn": 2,
+            "step": 1,
+            "usage": {
+              "inputTokens": 136,
+              "outputTokens": 2,
+              "cacheReadTokens": 1280,
+              "cacheWriteTokens": 0,
+              "totalTokens": 1418
+            },
+            "model": "deepseek-flash",
+            "provider": "deepseek-account"
+          },
+          {
+            "source": "agent",
+            "seq": 23,
+            "time": 1796443463846,
+            "turn": 2,
+            "step": 1,
+            "usage": {
+              "inputTokens": 136,
+              "outputTokens": 2,
+              "cacheReadTokens": 1280,
+              "cacheWriteTokens": 0,
+              "totalTokens": 1418
+            },
+            "model": "deepseek-flash",
+            "provider": "deepseek-account"
+          }
+        ]
+      },
+      "idempotency": {
+        "key": "sessionId + turn + step",
+        "rows": [
+          {
+            "key": "344ce9f9-4417-4098-a9f9-c7abbd5704a7:1:1",
+            "count": 1
+          },
+          {
+            "key": "344ce9f9-4417-4098-a9f9-c7abbd5704a7:2:1",
+            "count": 1
+          }
+        ],
+        "maxRowsPerTurnStep": 1,
+        "uniqueTurnStepKeys": 2,
+        "stepRows": 2,
+        "seqKey": "sessionId + seq",
+        "seqRows": 26,
+        "maxRowsPerSeq": 1,
+        "llmRetryEvents": 0,
+        "llmRetryStartedEvents": 0,
+        "retryInduced": false,
+        "note": "本次未制造可重试失败（未诱导重试）；源码结论：同 step 重试会追加 assistant/attempt 或 assistant/message，因此 (sessionId,turn,step) 不唯一，sessionId+seq 恒唯一。"
+      },
+      "dataSources": {
+        "usage": "assistant/message.data.usage（持久事件；实时 session/event 同源）",
+        "model": "assistant/message.data.message.source.model",
+        "timing": "step/start.time → step/end.time（durationMs）与 step/start.time → assistant/message.time（llmMs）",
+        "live": "ctx.on(\"session/event\") 与 agent.ctx.on(\"session/event\") 双订阅"
+      },
+      "projection": {
+        "asOfSeq": 25,
+        "tokenUsage": {
+          "uncachedInputTokens": 347,
+          "outputTokens": 4,
+          "cacheReadTokens": 1920,
+          "cacheWriteTokens": 0
+        },
+        "sessionStats": {
+          "turns": 2,
+          "steps": 2,
+          "llmMs": 1195,
+          "toolMs": 0,
+          "ttftMs": 1151,
+          "ttftSteps": 2,
+          "decodeMs": 44,
+          "decodeTokens": 4
+        }
+      },
+      "usageSum": {
+        "inputTokens": 347,
+        "outputTokens": 4
+      },
+      "elapsedMs": 2458
+    },
+    {
+      "step": "done",
+      "scenario": "v4",
+      "ok": true,
+      "totalMs": 2459
+    }
+  ],
+  "eventTypeCounts": {
+    "permission/preset": 1,
+    "sandbox/mode": 1,
+    "approval/policy": 1,
+    "agent/inbox/spliced": 4,
+    "turn/start": 2,
+    "step/start": 2,
+    "system/message": 2,
+    "user/message": 3,
+    "request/header": 1,
+    "request/context": 1,
+    "session-log-deepseek/delivery-accepted": 2,
+    "assistant/message": 2,
+    "step/end": 2,
+    "turn/end": 2
+  },
+  "usage": null,
+  "timing": null,
+  "idempotency": {
+    "key": "sessionId + turn + step",
+    "rows": [
+      {
+        "key": "344ce9f9-4417-4098-a9f9-c7abbd5704a7:1:1",
+        "count": 1
+      },
+      {
+        "key": "344ce9f9-4417-4098-a9f9-c7abbd5704a7:2:1",
+        "count": 1
+      }
+    ],
+    "maxRowsPerTurnStep": 1,
+    "uniqueTurnStepKeys": 2,
+    "stepRows": 2,
+    "seqKey": "sessionId + seq",
+    "seqRows": 26,
+    "maxRowsPerSeq": 1,
+    "llmRetryEvents": 0,
+    "llmRetryStartedEvents": 0,
+    "retryInduced": false,
+    "note": "本次未制造可重试失败（未诱导重试）；源码结论：同 step 重试会追加 assistant/attempt 或 assistant/message，因此 (sessionId,turn,step) 不唯一，sessionId+seq 恒唯一。"
+  },
+  "dataSources": {
+    "usage": "assistant/message.data.usage（持久事件；实时 session/event 同源）",
+    "model": "assistant/message.data.message.source.model",
+    "timing": "step/start.time → step/end.time（durationMs）与 step/start.time → assistant/message.time（llmMs）",
+    "live": "ctx.on(\"session/event\") 与 agent.ctx.on(\"session/event\") 双订阅"
+  },
+  "projection": {
+    "asOfSeq": 25,
+    "tokenUsage": {
+      "uncachedInputTokens": 347,
+      "outputTokens": 4,
+      "cacheReadTokens": 1920,
+      "cacheWriteTokens": 0
+    },
+    "sessionStats": {
+      "turns": 2,
+      "steps": 2,
+      "llmMs": 1195,
+      "toolMs": 0,
+      "ttftMs": 1151,
+      "ttftSteps": 2,
+      "decodeMs": 44,
+      "decodeTokens": 4
+    }
+  },
+  "pluginUrl": "file:///D:/coding-is-fun/iflow/spike/v3/plugin/index.js",
+  "workDir": "D:\\coding-is-fun\\iflow\\spike\\v4\\.iflow-data\\v4-work",
+  "portReleased": true,
+  "hostExit": {
+    "code": null,
+    "signal": "SIGTERM",
+    "at": 1796443464196
+  },
+  "hostStderrTail": [
+    "[iflow] plugin loaded name=iflow version=0.1.0 pid=157828 registrations=command:iflow,tool:iflow_ping",
+    "[iflow-v4] {\"step\":\"begin\",\"scenario\":\"v4\",\"sessionId\":\"344ce9f9-4417-4098-a9f9-c7abbd5704a7\",\"cwd\":\"D:/coding-is-fun/iflow/spike/v4/.iflow-data/v4-work\",\"provider\":\"deepseek-account\",\"model\":\"deepseek-flash\"}",
+    "[iflow-v4] {\"step\":\"create\",\"ok\":true,\"sessionId\":\"344ce9f9-4417-4098-a9f9-c7abbd5704a7\",\"agentId\":\"344ce9f9-4417-4098-a9f9-c7abbd5704a7\",\"headerCwd\":\"D:/coding-is-fun/iflow/spike/v4/.iflow-data/v4-work\",\"ms\":104}",
+    "[iflow-v4] {\"step\":\"turn\",\"ok\":true,\"index\":1,\"prompt\":\"请只回复一个字：好。\",\"ms\":1667}",
+    "[iflow-v4] {\"step\":\"turn\",\"ok\":true,\"index\":2,\"prompt\":\"请只回复两个字：收到。\",\"ms\":681}",
+    "[iflow-v4] {\"step\":\"v4-summary\",\"sessionId\":\"344ce9f9-4417-4098-a9f9-c7abbd5704a7\",\"totalEvents\":26,\"eventTypeCounts\":{\"permission/preset\":1,\"sandbox/mode\":1,\"approval/policy\":1,\"agent/inbox/spliced\":4,\"turn/start\":2,\"step/start\":2,\"system/message\":2,\"user/message\":3,\"request/header\":1,\"request/context\":1,\"session-log-deepseek/delivery-accepted\":2,\"assistant/message\":2,\"step/end\":2,\"turn/end\":2},\"assistantMessages\":2,\"assistantMessagesWithUsage\":2,\"steps\":[{\"turn\":1,\"step\":1,\"startSeq\":6,\"endSeq\":14,\"startTime\":1796443461842,\"endTime\":1796443462703,\"durationMs\":861,\"llmMs\":859,\"assistantSeq\":13,\"text\":\"好\",\"model\":\"deepseek-flash\",\"provider\":\"deepseek-account\",\"modelSource\":\"assistant/message.data.message.source.model\",\"usage\":{\"inputTokens\":211,\"outputTokens\":2,\"cacheReadTokens\":640,\"cacheWriteTokens\":0,\"totalTokens\":853},\"usageSource\":\"assistant/message.data.usage\",\"requestHeader\":{\"seq\":10,\"turn\":1,\"provider\":\"deepseek-account\",\"model\":\"deepseek-flash\",\"reason\":\"initial\"}},{\"turn\":2,\"step\":1,\"startSeq\":19,\"endSeq\":24,\"startTime\":1796443463510,\"endTime\":1796443463847,\"durationMs\":337,\"llmMs\":336,\"assistantSeq\":23,\"text\":\"收到\",\"model\":\"deepseek-flash\",\"provider\":\"deepseek-account\",\"modelSource\":\"assistant/message.data.message.source.model\",\"usage\":{\"inputTokens\":136,\"outputTokens\":2,\"cacheReadTokens\":1280,\"cacheWriteTokens\":0,\"totalTokens\":1418},\"usageSource\":\"assistant/message.data.usage\",\"requestHeader\":null}],\"turns\":[{\"turn\":1,\"startSeq\":4,\"end\":{\"seq\":15,\"time\":1796443463473,\"reason\":{\"kind\":\"completed\"},\"durationMs\":1663},\"steps\":1,\"assistants\":1,\"users\":2,\"assistantsDetail\":[{\"seq\":13,\"step\":1,\"model\":\"deepseek-flash\",\"usage\":{\"inputTokens\":211,\"outputTokens\":2,\"cacheReadTokens\":640,\"cacheWriteTokens\":0,\"totalTokens\":853},\"text\":\"好\"}]},{\"turn\":2,\"startSeq\":17,\"end\":{\"seq\":25,\"time\":1796443464156,\"reason\":{\"kind\":\"completed\"},\"durationMs\":679},\"steps\":1,\"assistants\":1,\"users\":1,\"assistantsDetail\":[{\"seq\":23,\"step\":1,\"model\":\"deepseek-flash\",\"usage\":{\"inputTokens\":136,\"outputTokens\":2,\"cacheReadTokens\":1280,\"cacheWriteTokens\":0,\"totalTokens\":1418},\"text\":\"收到\"}]}],\"live\":{\"globalRecords\":2,\"agentRecords\":2,\"distinctSeqs\":2,\"records\":[{\"source\":\"global\",\"seq\":13,\"time\":1796443462701,\"turn\":1,\"step\":1,\"usage\":{\"inputTokens\":211,\"outputTokens\":2,\"cacheReadTokens\":640,\"cacheWriteTokens\":0,\"totalTokens\":853},\"model\":\"deepseek-flash\",\"provider\":\"deepseek-account\"},{\"source\":\"agent\",\"seq\":13,\"time\":1796443462701,\"turn\":1,\"step\":1,\"usage\":{\"inputTokens\":211,\"outputTokens\":2,\"cacheReadTokens\":640,\"cacheWriteTokens\":0,\"totalTokens\":853},\"model\":\"deepseek-flash\",\"provider\":\"deepseek-account\"},{\"source\":\"global\",\"seq\":23,\"time\":1796443463846,\"turn\":2,\"step\":1,\"usage\":{\"inputTokens\":136,\"outputTokens\":2,\"cacheReadTokens\":1280,\"cacheWriteTokens\":0,\"totalTokens\":1418},\"model\":\"deepseek-flash\",\"provider\":\"deepseek-account\"},{\"source\":\"agent\",\"seq\":23,\"time\":1796443463846,\"turn\":2,\"step\":1,\"usage\":{\"inputTokens\":136,\"outputTokens\":2,\"cacheReadTokens\":1280,\"cacheWriteTokens\":0,\"totalTokens\":1418},\"model\":\"deepseek-flash\",\"provider\":\"deepseek-account\"}]},\"idempotency\":{\"key\":\"sessionId + turn + step\",\"rows\":[{\"key\":\"344ce9f9-4417-4098-a9f9-c7abbd5704a7:1:1\",\"count\":1},{\"key\":\"344ce9f9-4417-4098-a9f9-c7abbd5704a7:2:1\",\"count\":1}],\"maxRowsPerTurnStep\":1,\"uniqueTurnStepKeys\":2,\"stepRows\":2,\"seqKey\":\"sessionId + seq\",\"seqRows\":26,\"maxRowsPerSeq\":1,\"llmRetryEvents\":0,\"llmRetryStartedEvents\":0,\"retryInduced\":false,\"note\":\"本次未制造可重试失败（未诱导重试）；源码结论：同 step 重试会追加 assistant/attempt 或 assistant/message，因此 (sessionId,turn,step) 不唯一，sessionId+seq 恒唯一。\"},\"dataSources\":{\"usage\":\"assistant/message.data.usage（持久事件；实时 session/event 同源）\",\"model\":\"assistant/message.data.message.source.model\",\"timing\":\"step/start.time → step/end.time（durationMs）与 step/start.time → assistant/message.time（llmMs）\",\"live\":\"ctx.on(\\\"session/event\\\") 与 agent.ctx.on(\\\"session/event\\\") 双订阅\"},\"projection\":{\"asOfSeq\":25,\"tokenUsage\":{\"uncachedInputTokens\":347,\"outputTokens\":4,\"cacheReadTokens\":1920,\"cacheWriteTokens\":0},\"sessionStats\":{\"turns\":2,\"steps\":2,\"llmMs\":1195,\"toolMs\":0,\"ttftMs\":1151,\"ttftSteps\":2,\"decodeMs\":44,\"decodeTokens\":4}},\"usageSum\":{\"inputTokens\":347,\"outputTokens\":4},\"elapsedMs\":2458}",
+    "[iflow-v4] {\"step\":\"done\",\"scenario\":\"v4\",\"ok\":true,\"totalMs\":2459}"
+  ],
+  "timings": {
+    "readyMs": 2642,
+    "hostStopMs": 32
+  },
+  "stepRecords": [
+    {
+      "turn": 1,
+      "step": 1,
+      "startSeq": 6,
+      "endSeq": 14,
+      "startTime": 1796443461842,
+      "endTime": 1796443462703,
+      "durationMs": 861,
+      "llmMs": 859,
+      "assistantSeq": 13,
+      "text": "好",
+      "model": "deepseek-flash",
+      "provider": "deepseek-account",
+      "modelSource": "assistant/message.data.message.source.model",
+      "usage": {
+        "inputTokens": 211,
+        "outputTokens": 2,
+        "cacheReadTokens": 640,
+        "cacheWriteTokens": 0,
+        "totalTokens": 853
+      },
+      "usageSource": "assistant/message.data.usage",
+      "requestHeader": {
+        "seq": 10,
+        "turn": 1,
+        "provider": "deepseek-account",
+        "model": "deepseek-flash",
+        "reason": "initial"
+      }
+    },
+    {
+      "turn": 2,
+      "step": 1,
+      "startSeq": 19,
+      "endSeq": 24,
+      "startTime": 1796443463510,
+      "endTime": 1796443463847,
+      "durationMs": 337,
+      "llmMs": 336,
+      "assistantSeq": 23,
+      "text": "收到",
+      "model": "deepseek-flash",
+      "provider": "deepseek-account",
+      "modelSource": "assistant/message.data.message.source.model",
+      "usage": {
+        "inputTokens": 136,
+        "outputTokens": 2,
+        "cacheReadTokens": 1280,
+        "cacheWriteTokens": 0,
+        "totalTokens": 1418
+      },
+      "usageSource": "assistant/message.data.usage",
+      "requestHeader": null
+    }
+  ],
+  "turns": [
+    {
+      "turn": 1,
+      "startSeq": 4,
+      "end": {
+        "seq": 15,
+        "time": 1796443463473,
+        "reason": {
+          "kind": "completed"
+        },
+        "durationMs": 1663
+      },
+      "steps": 1,
+      "assistants": 1,
+      "users": 2,
+      "assistantsDetail": [
+        {
+          "seq": 13,
+          "step": 1,
+          "model": "deepseek-flash",
+          "usage": {
+            "inputTokens": 211,
+            "outputTokens": 2,
+            "cacheReadTokens": 640,
+            "cacheWriteTokens": 0,
+            "totalTokens": 853
+          },
+          "text": "好"
+        }
+      ]
+    },
+    {
+      "turn": 2,
+      "startSeq": 17,
+      "end": {
+        "seq": 25,
+        "time": 1796443464156,
+        "reason": {
+          "kind": "completed"
+        },
+        "durationMs": 679
+      },
+      "steps": 1,
+      "assistants": 1,
+      "users": 1,
+      "assistantsDetail": [
+        {
+          "seq": 23,
+          "step": 1,
+          "model": "deepseek-flash",
+          "usage": {
+            "inputTokens": 136,
+            "outputTokens": 2,
+            "cacheReadTokens": 1280,
+            "cacheWriteTokens": 0,
+            "totalTokens": 1418
+          },
+          "text": "收到"
+        }
+      ]
+    }
+  ],
+  "live": {
+    "globalRecords": 2,
+    "agentRecords": 2,
+    "distinctSeqs": 2,
+    "records": [
+      {
+        "source": "global",
+        "seq": 13,
+        "time": 1796443462701,
+        "turn": 1,
+        "step": 1,
+        "usage": {
+          "inputTokens": 211,
+          "outputTokens": 2,
+          "cacheReadTokens": 640,
+          "cacheWriteTokens": 0,
+          "totalTokens": 853
+        },
+        "model": "deepseek-flash",
+        "provider": "deepseek-account"
+      },
+      {
+        "source": "agent",
+        "seq": 13,
+        "time": 1796443462701,
+        "turn": 1,
+        "step": 1,
+        "usage": {
+          "inputTokens": 211,
+          "outputTokens": 2,
+          "cacheReadTokens": 640,
+          "cacheWriteTokens": 0,
+          "totalTokens": 853
+        },
+        "model": "deepseek-flash",
+        "provider": "deepseek-account"
+      },
+      {
+        "source": "global",
+        "seq": 23,
+        "time": 1796443463846,
+        "turn": 2,
+        "step": 1,
+        "usage": {
+          "inputTokens": 136,
+          "outputTokens": 2,
+          "cacheReadTokens": 1280,
+          "cacheWriteTokens": 0,
+          "totalTokens": 1418
+        },
+        "model": "deepseek-flash",
+        "provider": "deepseek-account"
+      },
+      {
+        "source": "agent",
+        "seq": 23,
+        "time": 1796443463846,
+        "turn": 2,
+        "step": 1,
+        "usage": {
+          "inputTokens": 136,
+          "outputTokens": 2,
+          "cacheReadTokens": 1280,
+          "cacheWriteTokens": 0,
+          "totalTokens": 1418
+        },
+        "model": "deepseek-flash",
+        "provider": "deepseek-account"
+      }
+    ]
+  },
+  "usageSum": {
+    "inputTokens": 347,
+    "outputTokens": 4
+  },
+  "assistantMessages": 2,
+  "assistantMessagesWithUsage": 2,
+  "finishedAt": "2026-12-05T04:04:24.201Z"
+}

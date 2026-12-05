@@ -1,11 +1,11 @@
 # ADR-1：P0 技术验证结论与工程约定
 
 - 日期：2026-12-05
-- 状态：**待评审**（V3/V4 收尾中；评审通过后 P0 转 done）
+- 状态：**待评审**（六项验证已全部有书面结论；P0 转 done 以评审通过为前提）
 - 代码基线：仓库 `main` @ P0 脚手架提交（见 `git log`）
 - 验证环境：Windows 10/11 · DSH 0.2.1-rc.2（Electron 44.7 / Node 24.21.0 / SQLite 3.53.4）· Node 24.18.1（脚本）· pnpm 11.28.5
 - 证据：`doc/p0/evidence/*.json`、`doc/p0/dsh-{plugin,client,agent}-api.md`
-- 结论一句话：**P0 的六项验证中 V1/V2/V5/V6 已真机通过，V3/V4 见 §2；D1–D10 无推翻性变更，仅 D4 的账本幂等键需修订。**
+- 结论一句话：**V1–V6 全部在真机跑通并有书面结论；D1–D10 无推翻性变更，D4 的账本幂等键与计价口径需修订。**
 
 ## 1. 验证方法与环境事实
 
@@ -42,9 +42,31 @@
 - 硬杀（kill）后端口释放，残留 `runtime.json` 不会阻塞下次启动（stale pid 检测后覆盖），新实例正常服务。
 - 证据：`doc/p0/evidence/v2.json`、`spike/v2/run.mjs`。
 
-### V3 工人会话可控 —— 见 §6（V3/V4 结论在收尾提交补齐）
+### V3 工人会话可控 —— PASS
 
-### V4 usage 可采 —— 见 §6
+| 子项 | 结论 | 实测（`doc/p0/evidence/v3.json`） |
+|---|---|---|
+| V3.1 程序化创建 | PASS | `ctx.agents.create({ sessionId, meta:{cwd}, agentOptions:{provider,model} })`；`agent.id === sessionId`；cwd 落在指定目录；耗时约 5ms |
+| V3.2 投递并取回复 | PASS | 消息用与 `createUserMessage` 等价的字面量（不 import 任何 `@deepseek-ai/*`）；`whenIdle()` 后拿到回复 |
+| V3.3 steer | PASS | `followup` 后立刻 `steer`，调用时 `agent.status==='running'`；同一 turn 产生 2 个 step / 2 条 assistant 消息，steer 文本进入该 turn |
+| V3.4 interrupt | PASS | 流式中 `cancel({kind:'user'},{keepInbox:true})`；`turn/end.data.reason = {kind:'aborted', reason:{kind:'user'}}` |
+| V3.5 冷恢复 | PASS（附注） | `dispose()` 后 `resume({resumeSessionId})`：33 条历史按原 seq 还原（前缀一致），**另加 1 条 `session/end-seed` 边界事件**（33→34）；恢复后可继续对话 |
+| 与 `dsh-experimental-agent-team` | **参考不依赖** | `ctx.agents` + `followup/steer/cancel` 已覆盖工人会话；Team 额外要求存活调用者/成员身份/上限，P1 不直接依赖（R1） |
+
+补充：本次未挂 preset（`create` 无 preset 参数，需在 `setup` 里 `agentPresets.mount`）；权限三件套由宿主自动落盘。`--patch` + `file://` 叠加注入 spike 插件的方式已验证，不改 profile。
+
+### V4 usage 可采 —— PASS
+
+| 子项 | 结论 | 实测（`doc/p0/evidence/v4.json`） |
+|---|---|---|
+| V4.1 usage 订阅 | PASS | `ctx.on('session/event')` 与 `agent.ctx.on(...)` 各收到全部 `assistant/message`；`data.usage = {inputTokens,outputTokens,cacheReadTokens,cacheWriteTokens,totalTokens}` |
+| V4.2 每 step model | PASS | `assistant/message.data.message.source.model` = `deepseek-account/deepseek-flash`；备用 `request/header.data.header.config.model` |
+| V4.3 每 step 耗时 | PASS | 相邻事件 `time` 差：step 1033/339ms、llm 1030/338ms；`event.data` 无时长字段 |
+| V4.4 幂等键 | PASS（部分） | `sessionId+seq` 26/26 唯一；无重试时 `(turn,step)` 也唯一；`llm/retry=0`，**重试重复未诱导** → 仍采用 `sessionId+seq` |
+| V4.5 投影交叉校验 | PASS | `sessionProjections` 的 token 桶与 `llmMs` 与逐事件求和一致 |
+| 压缩/长会话 | **未验证** | 只跑了 2 个短 turn，长会话与 compaction 后的统计完整性留给 P2/P4 |
+
+**两个必须落进实现的坑**：① `usage.totalTokens` **含** cacheRead/cacheWrite，不能当 input+output 用；② 被取消的请求仍会落一条空文本 `assistant/message`（无 usage），漏计会低估成本。
 
 ### V5 工作台可打开 —— PASS（服务侧），入口接线留给 P1
 
@@ -65,13 +87,13 @@
 
 | ID | 结论 | 依据 / 修订 |
 |---|---|---|
-| D1 工人 = DSH 会话 | **确认** | `ctx.agents.create/resume` 在宿主进程内可用（`dsh-agent`/`dsh-agent-loop`）；服务只存元数据 |
+| D1 工人 = DSH 会话 | **确认** | `ctx.agents.create/resume` 在宿主进程内可用；V3 实测 create/followup/steer/cancel/resume 全通过 |
 | D2 服务 = Electron Node 24 + `node:sqlite` | **确认** | V2 实测（Electron 子进程、WAL、迁移、健康检查） |
-| D3 三档监听 = 投递策略 | **确认** | 无需改动；`inbox`/steer 语义在 V3 验证 |
-| D4 预算 = usage 账本 × 单价 | **确认，修订幂等键** | 计划原键 `sessionId+turnId+stepId` 在**同 step 重试**时会重复（重试换 `attemptId`/`retryId`）；改为 `sessionId + event.seq`（事件信封的单调序号），`turn/step/attempt` 作为可查询属性。同步改 `overall.md` §5 `usage_record` 与 P4 delta |
+| D3 三档监听 = 投递策略 | **确认** | V3：`followup`（下一 turn）/`steer`（下一 step）语义实测成立，「静默仍可检索」由工具侧保证 |
+| D4 预算 = usage 账本 × 单价 | **确认，修订幂等键与计价口径** | V4：usage 在 `assistant/message.data.usage`；`sessionId+turnId+stepId` 在有重试时会重复（重试换 `attemptId`/`retryId`），改用 `sessionId + event.seq`；`totalTokens` 含 cache，`model_price` 需分列 cache-read 单价。同步改 `overall.md` §5 与 P4 delta |
 | D5 密码仅身份区分 | **确认** | V6：可留空 + 600/ACL；POSIX 600、Windows ACL |
 | D6 超限 = 中断 + 警告 + 归档原子事务 | **确认** | 无 P0 证据，保留 |
-| D7 消息桥基于 inbox/steer | **确认** | 与 V3 一致；不另建总线 |
+| D7 消息桥基于 inbox/steer | **确认** | V3：steer 命中运行中的 turn、`cancel({keepInbox:true})` 保留 inbox；不另建总线 |
 | D8 监听级别由 skill 决定 | **确认** | 平台只给 `set_listen_level` 工具 + 审计 |
 | D9 UI = 服务托管 SPA，插件只放入口 | **确认（实现方式细化）** | 入口用「宿主斜杠命令 + 客户端侧栏槽位」组合；服务托管的 `/ui` 见 V5。**不做** Electoron 内嵌视图 |
 | D10 目录 + 安装脚本的便携包 | **确认** | P0 用 `scripts/dev.mjs` 装配（link + patch），P7 再做便携包 |
@@ -84,6 +106,9 @@
 4. **插件依赖面**（新增约束）：插件运行时只依赖 `@iflow/shared`；DSH 侧只用结构性类型（`packages/plugin/src/host.ts`），不 import `@deepseek-ai/*`。工具注册直接给 raw JSON Schema 对象，不依赖 `defineTool`。
 5. **dev 装配**（新增约定）：`scripts/dev.mjs` 用 junction 把 `packages/plugin` 链进 `$DSH_HOME/profiles/<dev-profile>/node_modules`，并在 `cordis.patch.yml` 追加 `- insert:` 行；每次运行前后比对 desktop 四文件哈希。
 6. **profile 选择**（记录）：`dsh --profile <name>`；`desktop` 为 Electron 专用，CLI 拒绝，任何验证都不改它。
+7. **spike 注入方式**（约定）：验证插件用 `--patch <overlay.yml>` 叠加，不写 profile 文件；`name` 用 `file:///…` 绝对路径（实测可加载，`cordis.patch.yml` 顶层数组 + `- insert:`）。
+8. **usage 计价口径**（新增约束）：`usage.totalTokens` 含 cacheRead/cacheWrite；计费按 `inputTokens`（未命中）+ `outputTokens` + `cacheReadTokens`（命中价）分列，`model_price` 增加 cache-read 单价，否则与 DeepSeek 账单有系统偏差（R3）。被取消的 turn 会落空文本 `assistant/message` 且无 usage——账本规则是「有 usage 才记账」，不得当 0 成本样本。
+9. **冷恢复对账**（新增约束）：`resume` 会追加一条 `session/end-seed`；`worker_session` 对账用「历史前缀一致 + 识别边界事件」，不能用事件条数相等。
 
 ## 5. 目录 / 编码 / 提交约定
 
@@ -113,16 +138,19 @@ docs/adr/         决策记录
 - 一个 spike 一个 commit，commit message 写结论；结论同步 ADR-1。
 - 契约改动（表/端点/错误码/幂等键）先改 `overall.md`，再同步阶段文件 delta，最后实现。
 
-## 6. 待补：V3 / V4
+## 6. V3 / V4 证据索引
 
-> 本节在 V3/V4 spike 完成后补齐（`spike/v3`、`spike/v4`、`doc/p0/evidence/v3.json`、`v4.json`）。
-> 已确认的源码级事实：`ctx.agents.create({meta:{cwd}, agentOptions:{provider,model}, setup?})`、`agent.followup/steer/cancel({kind:'user'},{keepInbox:true})`、`ctx.agents.resume({resumeSessionId})`；usage 在 `assistant/message` 事件的 `data.usage`。
+- 脚本：`spike/v3/run.mjs`（+ `spike/v3/plugin/index.js`）、`spike/v4/run.mjs`
+- 证据：`doc/p0/evidence/v3.json`、`doc/p0/evidence/v4.json`
+- 细节与未验证项：`doc/p0/v3-v4-findings.md`
+- 复跑：`node spike/v3/run.mjs`、`node spike/v4/run.mjs`（会真实调用 deepseek-flash，各 1–2 次短请求；跑完自行 kill 宿主并释放端口）
 
 ## 7. 未验证 / 遗留
 
 1. 客户端入口的**肉眼可见性**未自动化（见 V1 说明）；`slot` 组件的样式与宽窄态未走查。
 2. 客户端插件的 `dsh.client.inject`、懒加载与 HMR 行为未做运行时验证。
-3. V3/V4 的真机结论（见 §6）。
-4. POSIX 下的凭据 600 与路径/大小写差异未在本机实测。
-5. `dsh-experimental-*` 只读源码参考，未运行时验证；不进入依赖面（R1）。
-6. 多实例共享 `$DSH_HOME` 的会话/存储争用未做压力验证（P7 加固项）。
+3. V3 的 preset / 工具 / 系统提示词未挂载；`resume` 后是否需在 `setup` 重挂 preset 未验证（V3 只验证了裸会话）。
+4. V4 只验证 2 个短 turn：重试导致的 `(turn,step)` 重复未诱导（无 `llm/retry` 样本）、压缩/长会话后统计完整性未验证。
+5. POSIX 下的凭据 600 与路径/大小写差异未在本机实测。
+6. `dsh-experimental-*` 只读源码参考，未运行时验证；不进入依赖面（R1）。
+7. 多实例共享 `$DSH_HOME` 的会话/存储争用未做压力验证（P7 加固项）；spike 在真实 `~/.dsh/sessions` 留有验证会话，未清理。

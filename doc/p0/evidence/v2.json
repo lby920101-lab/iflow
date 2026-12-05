@@ -2,7 +2,7 @@
   "phase": "V2",
   "electron": "D:\\dsh\\DeepSeek Harness.exe",
   "entry": "D:\\coding-is-fun\\iflow\\packages\\service\\dist\\main.js",
-  "home": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-v2-udFWjF",
+  "home": "C:\\Users\\83584\\AppData\\Local\\Temp\\iflow-v2-5H7boR",
   "checks": [
     {
       "id": "V2.0-entry-built",
@@ -12,7 +12,7 @@
     {
       "id": "V2.1-ready-handshake",
       "ok": true,
-      "detail": "port=62502 pid=149068"
+      "detail": "port=56412 pid=156524"
     },
     {
       "id": "V2.1-runtime-file",
@@ -41,43 +41,43 @@
     {
       "id": "V2.4-restart-health",
       "ok": true,
-      "detail": "port=62504"
+      "detail": "port=56414"
     },
     {
       "id": "V2.5-hard-kill-port-released",
       "ok": true,
-      "detail": "port 62504 已释放"
+      "detail": "port 56414 已释放"
     },
     {
       "id": "V2.5-stale-runtime-present",
       "ok": true,
-      "detail": "伪造 pid=158072 的残留 runtime.json"
+      "detail": "伪造 pid=156812 的残留 runtime.json"
     },
     {
       "id": "V2.5-restart-after-stale",
       "ok": true,
-      "detail": "新 port=58774"
+      "detail": "新 port=50953"
     }
   ],
   "runs": [
     {
-      "port": 62502,
-      "token": "0f7a7cda96624ee632fdfb072225850ee6466c0fca3c6df3e9dde92818f76a18",
-      "pid": 149068,
+      "port": 56412,
+      "token": "55226231e13b65cf5db56ba560cc75fe27f0f98ed1d0356e277064c4bc58c43f",
+      "pid": 156524,
       "version": "0.1.0",
       "protocolVersion": 1
     },
     {
-      "port": 62504,
-      "token": "23e844d29b6f645b4b0d0dfaa17c65ba6e92be79517a7c4f8b94ca7f76825112",
-      "pid": 158072,
+      "port": 56414,
+      "token": "4aa92bcd4f45515526b3cc04bcdf1155f67d0b40192acbbe8b5ebb0781e34746",
+      "pid": 156812,
       "version": "0.1.0",
       "protocolVersion": 1
     },
     {
-      "port": 58774,
-      "token": "76d95f6c10ed1c3cf84efe0590c16877d5510eae7beddfa391d9a11f0943e0c9",
-      "pid": 135668,
+      "port": 50953,
+      "token": "f3e4cd306ee95bc5ed683731e2edcbc51f8a24d08a7a2ead2a7e3db6f635fcae",
+      "pid": 158888,
       "version": "0.1.0",
       "protocolVersion": 1
     }

@@ -9,8 +9,8 @@
 | [dsh-agent-api.md](dsh-agent-api.md) | 会话控制：`ctx.agents.create/resume`、`followup/steer/cancel`、冷恢复落盘、usage 事件与幂等键 |
 | [evidence/v1.json](evidence/v1.json) | V1 插件加载/入口/重启成本/desktop 哈希 |
 | [evidence/v2.json](evidence/v2.json) | V2 握手/健康检查/单实例/硬杀重启 |
-| [evidence/v3.json](evidence/v3.json) | V3 会话创建/steer/interrupt/冷恢复（收尾中） |
-| [evidence/v4.json](evidence/v4.json) | V4 usage 采集与幂等键（收尾中） |
+| [evidence/v3.json](evidence/v3.json) | V3 会话创建/steer/interrupt/冷恢复 |
+| [evidence/v4.json](evidence/v4.json) | V4 usage 采集、model/耗时、幂等键 |
 | [evidence/v5.json](evidence/v5.json) | V5 工作台 token/CSP |
 | [evidence/v5-ui.html](evidence/v5-ui.html) | V5 服务托管的占位页快照 |
 | [evidence/v6.json](evidence/v6.json) | V6 凭据文件与 Windows ACL |

@@ -36,12 +36,12 @@ updated: 2026-12-05
   - [x] V1.4 `desktop` 全程零改动：四文件 sha256 前后一致（脚本每次装配都复核）。
   - [x] V1.5 HMR / 重启边界：profile 外源码需重启；冷启动 ≈3.3s、重启就绪 ≈3.0s（写入 ADR-1 §1）。
 - [x] **V2 服务可拉起**：`ELECTRON_RUN_AS_NODE=1` + `process.execPath` 启动；`127.0.0.1:0` 监听 + runtime 文件握手 + `/v1/health`；kill 后重启无残留端口/锁（单实例退出码 75）。
-- [ ] **V3 工人会话可控**：脚本创建会话（指定 cwd / preset / model），投递消息、`steer` 运行中的 turn、`interrupt`、冷恢复；确认与 `dsh-experimental-agent-team` 的关系（复用 or 参考）。
-- [ ] **V4 usage 可采**：拿到每 step 的 model/token/耗时；确认幂等键可用；验证压缩/长会话后统计是否仍完整。
+- [x] **V3 工人会话可控**：脚本创建会话（指定 cwd / preset / model），投递消息、`steer` 运行中的 turn、`interrupt`、冷恢复；确认与 `dsh-experimental-agent-team` 的关系（复用 or 参考）。实测：create/followup/steer/cancel/resume 全通过；preset 未挂（留 P2）；Team 参考不依赖。
+- [x] **V4 usage 可采**：拿到每 step 的 model/token/耗时；确认幂等键可用；验证压缩/长会话后统计是否仍完整。实测：`assistant/message.data.usage` 齐备；`sessionId+seq` 唯一；重试/压缩未诱导（ADR-1 §7）。
 - [x] **V5 工作台可打开**：服务托管 SPA 在浏览器可用（token 同源 Cookie、CSP 无外链）；Electron 内嵌视图按 Q6 不做。
 - [x] **V6 凭据文件**：可留空 + 600/ACL 最小权限；Windows 下 600 无效、用 `icacls /inheritance:r`，POSIX 差异已记录。
-- [ ] T0.2 产出 ADR-1（含 D1–D10 的确认/修订）、目录约定、编码规范、提交规范。→ 已起草 `docs/adr/ADR-1-验证结论.md`，V3/V4 节待补。
-- [x] T0.3 质量门：`npm run check`（typecheck + lint + test）一条命令跑通（17 个测试通过）。
+- [x] T0.2 产出 ADR-1（含 D1–D10 的确认/修订）、目录约定、编码规范、提交规范。→ `docs/adr/ADR-1-验证结论.md`
+- [x] T0.3 质量门：`npm run check`（typecheck + lint + test）一条命令跑通（18 个测试通过）。
 
 **V1 停止条件**：V1.2 或 V1.3 不成立时**不进入 V2**——先把结论与备选方案写进 ADR-1，再回来调整计划（可能影响 D9「插件只放入口」与安装方式）。
 
@@ -76,8 +76,9 @@ updated: 2026-12-05
 
 | 项 | 内容 |
 |---|---|
-| 实际工时 | — |
-| 偏差 | — |
-| 遗留 | — |
-| 决策变更 | — |
-| ADR 链接 | — |
+| 实际工时 | 约 2.5 小时墙钟（AI 辅助执行，含 6 项真机验证；原估算 7 人日面向人工评审与文档打磨） |
+| 偏差 | ① 未做「Electron 内嵌视图复用同一页面」（Q6 允许独立页面，按可选裁剪）；② V3 未挂 preset/工具/系统提示词（留 P2）；③ V4 未诱导重试、未做压缩/长会话（留 P2/P4）；④ 「GUI 内肉眼可见」只验证到 bundle 提供与注册成功，未做浏览器截图 |
+| 遗留 | ① `model_price` 需 cache-read 单价（已回改 overall.md §5 与 P4 delta）；② 插件启动横幅是 P0 观测手段，P1 接正式诊断后关闭；③ spike 在 `~/.dsh/sessions` 留下验证会话，未清理 |
+| 决策变更 | D4 账本幂等键 `sessionId+turnId+stepId` → `sessionId+event.seq`；D4 计价口径分列 cache-read；新增「日志可见性」「resume 对账」「spike 注入方式」三条约束（ADR-1 §4） |
+| ADR 链接 | [ADR-1](../../../docs/adr/ADR-1-验证结论.md)（待评审） |
+| 验收 | ① 三步跑起已写入 README 并实测；② V1–V6 均有书面结论与证据；③ ADR-1 已产出，**评审未进行** → P0 状态保持 `in_progress`，评审通过后置 `done` |

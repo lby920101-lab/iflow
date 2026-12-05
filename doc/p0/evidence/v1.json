@@ -1,6 +1,6 @@
 {
   "phase": "V1",
-  "startedAt": "2026-12-05T03:55:02.712Z",
+  "startedAt": "2026-12-05T04:03:47.291Z",
   "checks": [
     {
       "id": "V1.0-dist-built",
@@ -19,7 +19,7 @@
     {
       "id": "V1.2-plugin-loaded",
       "ok": true,
-      "detail": "[iflow] plugin loaded name=iflow version=0.1.0 pid=128404 registrations=command:iflow,tool:iflow_ping"
+      "detail": "[iflow] plugin loaded name=iflow version=0.1.0 pid=159812 registrations=command:iflow,tool:iflow_ping"
     },
     {
       "id": "V1.2-no-activation-warning",
@@ -39,12 +39,12 @@
     {
       "id": "V1.2-restart-loaded",
       "ok": true,
-      "detail": "二次启动同样加载（2964ms）"
+      "detail": "二次启动同样加载（2663ms）"
     },
     {
       "id": "V1.5-restart-cost",
       "ok": true,
-      "detail": "首次就绪 3285ms，重启就绪 2964ms"
+      "detail": "首次就绪 2657ms，重启就绪 2663ms"
     },
     {
       "id": "V1.4-desktop-untouched",
@@ -60,9 +60,9 @@
   "boots": [
     {
       "label": "first",
-      "readyMs": 3285,
-      "readyLine": "dsh web: http://127.0.0.1:6110/?token=Vny4a_L59qbs3frJxHHsPpPSqSK6nsCqoVDzThvO53c",
-      "banner": "[iflow] plugin loaded name=iflow version=0.1.0 pid=128404 registrations=command:iflow,tool:iflow_ping",
+      "readyMs": 2657,
+      "readyLine": "dsh web: http://127.0.0.1:6110/?token=LbOF8XZe6ialILGapE8h47jqzJ0buj1fJoD3TZ7HU4E",
+      "banner": "[iflow] plugin loaded name=iflow version=0.1.0 pid=159812 registrations=command:iflow,tool:iflow_ping",
       "shellStatus": 200,
       "shellBytes": 37627,
       "combos": 3,
@@ -71,9 +71,9 @@
     },
     {
       "label": "second",
-      "readyMs": 2964,
-      "readyLine": "dsh web: http://127.0.0.1:6110/?token=MhVSYlJbRbVErHUqCQBwJQ7O7xlaFz1Qrro_ONRlIbU",
-      "banner": "[iflow] plugin loaded name=iflow version=0.1.0 pid=139544 registrations=command:iflow,tool:iflow_ping",
+      "readyMs": 2663,
+      "readyLine": "dsh web: http://127.0.0.1:6110/?token=fs-9gqlYgEYBJp7_wk74y991UMozZqxOKizdGhkV770",
+      "banner": "[iflow] plugin loaded name=iflow version=0.1.0 pid=155980 registrations=command:iflow,tool:iflow_ping",
       "shellStatus": 200,
       "shellBytes": 37627,
       "combos": 3,
@@ -93,7 +93,7 @@
     "cordis.patch.yml": "dd1b8c1b4a005129bb94240ea9925c87c95dd11a916d30516f9a6c41b4f31740",
     "pnpm-workspace.yaml": "ae7c5b68e2f157528e62885804e69e88583897b775e03c86fcbe52feaf498aba"
   },
-  "finishedAt": "2026-12-05T03:55:10.446Z",
+  "finishedAt": "2026-12-05T04:03:53.467Z",
   "slot": {
     "name": "sidebar.footer.action",
     "id": "iflow-entry",
