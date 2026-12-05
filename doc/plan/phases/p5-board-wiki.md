@@ -18,14 +18,14 @@ updated: 2026-12-05
 
 ## 2. 前置
 
-P1 的仓储、事件流、SPA 壳可用；无需 P2–P4。
+P1 的仓储、事件流、SPA 壳可用；看板/百科本体不依赖 P2–P4，但「卡片指派唤醒工人」要复用 P2 已落地的 `POST /work`（source=board）。两个现状要先处理：① `ui.ts` 已 1294 行（单文件内联 SPA，含频道与管理页），插新页面前先拆分；② 检索复用 `packages/shared/src/search.ts`（1–2 码点 LIKE、≥3 码点 trigram），不要另写一套。
 
 ## 3. 交付物
 
 - 看板：多板、列（可排序/可增删）、卡片（标题/详情/负责人/依赖/状态）、CAS 并发控制、活动流水、归档。
 - 百科：页面（Markdown）、版本化（rev 递增、可回滚）、标签、全文搜索（FTS5）、归档、反向链接（可选）。
 - 工具集：`board.*`、`wiki.*`。
-- SPA：看板（按钮移动 + 键盘可达，不引拖拽库）、卡片详情抽屉；百科编辑器（Markdown 预览）、版本对比。
+- SPA：看板（按钮移动 + 键盘可达，不引拖拽库）、卡片详情抽屉；百科编辑器（Markdown 预览）、版本对比。**先拆 `ui.ts` 再插页面**（按页面拆模块或静态资源，主文件保持薄壳）。
 
 ## 4. 任务
 
@@ -38,31 +38,49 @@ P1 的仓储、事件流、SPA 壳可用；无需 P2–P4。
 - [ ] T5.7 SPA：看板视图、卡片抽屉、百科编辑器/版本对比。
 - [ ] T5.8 测试：两 worker 并发改卡（CAS 拒绝）、版本回滚、搜索一致性。
 
+## 4.1 推进批次
+
+| 批次 | 任务 | 可验证产出 |
+|---|---|---|
+| 1 | **T5.1 + T5.2** | 看板表 + 列序稀疏分配 + 卡片 CAS（纯服务层，先写契约测试） |
+| 2 | **T5.3** | 活动流水 + 指派走 `POST /work`（source=board）唤醒工人 |
+| 3 | **T5.4 + T5.5** | 百科版本/回滚 + 检索（复用 shared/search.ts） |
+| 4 | **T5.6** | 工具集（`board_*` / `wiki_*`，下划线命名） |
+| 5 | **T5.7** | 拆 SPA → 看板视图 → 百科编辑器/版本对比 |
+| 6 | **T5.8** | 并发 CAS、回滚、搜索一致性、端到端 |
+
+顺序理由：先定 CAS 与 `rev` 语义，工具和 UI 都依赖它；SPA 拆解放到第 5 批，避免边写页面边改壳。
+
 ## 5. 本阶段 delta
 
 | 类型 | 内容 |
 |---|---|
 | 数据表 | `board`、`column`、`card`、`wiki_page`、`wiki_revision`、百科 FTS 索引 |
-| 端点 | `/boards`（CRUD）；`/boards/{id}/columns`；`/cards`（CRUD/移动）；`/wiki/pages`（CRUD）；`/wiki/pages/{id}/revisions`；`/wiki/search` |
-| 工具 | `board.create/list/add_card/move_card`；`wiki.create_page/update/read/search` |
-| 契约 | `rev` 递增与 CAS 语义；`order` 稀疏分配规则 |
+| 端点 | `/v1/projects/{slug}/boards`（CRUD）；`.../boards/{id}/columns`；`.../cards`（CRUD/移动）；`.../wiki/pages`（CRUD）；`.../wiki/pages/{id}/revisions`；`.../wiki/search` |
+| 工具 | `board_create/list/add_card/move_card`；`wiki_create_page/update/read/search`（下划线命名，与 P2/P3 一致） |
+| 契约 | `rev` 递增与 CAS 语义（冲突返回 409 + 当前值）；`order` 稀疏分配（初始 1024、取中点、间隙耗尽才重排）；检索复用 trigram + LIKE 兜底 |
 
 ## 6. 验收
 
 1. 并发修改卡片：后提交者收到冲突与最新值，不丢更新；
 2. 百科每次保存产生新版本，回滚可用且历史不丢；
 3. 搜索能命中正文与标题，结果高亮准确；
-4. 看板在 SPA 与工具侧行为一致（同一领域层）。
+4. 看板在 SPA 与工具侧行为一致（同一领域层）；
+5. 卡片指派后被指派人收到 `work_request`（source=board），且重复指派同 rev 不重复派工；
+6. 在同一列连续插入 50 张卡不触发全表重排（`order` 间隙足够），仅在耗尽时重排一次。
 
 ## 7. 风险
 
 - 看板交互复杂拖慢进度 → 先按钮移动，拖拽列为增强；
-- Markdown 渲染 XSS → 白名单渲染 + 链接协议限制。
+- Markdown 渲染 XSS → 白名单渲染 + 链接协议限制（只允许 http/https/mailto 与相对路径）；
+- **SPA 膨胀**：`ui.ts` 已 1294 行，直接插两页会突破可维护阈值 → 第 5 批先拆分再插页面；
+- **中文检索踩空**：不复用 `shared/search.ts` 时，2 字词（如「频道」「预算」）在 trigram 下 0 命中；
+- 卡片指派若不写 `work_request`，被指派人永远不会被唤醒（看板会变成纯展示）。
 
 ## 8. 上下文边界
 
 - **必读**：`overall.md` §2.3（Q1：语义由本计划定稿）、§5（board/wiki）、§7.3；本文件。
-- **必用代码**：`packages/service/src/domain/{board,wiki}`、`packages/service/src/store`（迁移与 FTS）。
+- **必用代码**：`packages/service/src/store`（迁移到 v12+、`withTransaction`）、`packages/shared/src/search.ts`（FTS 策略）、`packages/service/src/domain/dispatch.ts`（`POST /work` 入队，勿直连会话）。
 - **不要读**：P2/P3/P4 的领域实现（无依赖）。
 
 ## 9. 完成记录
