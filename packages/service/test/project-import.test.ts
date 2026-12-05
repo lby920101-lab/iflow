@@ -34,7 +34,7 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
-describe('项目目录约定（P8：.iflow/）', () => {
+describe('项目目录约定（ADR-7：.iflow/）', () => {
   it('把库和清单放进 .iflow，不在仓库根留 iflow.db', async () => {
     const home = tempDir('iflow-p8-home-');
     const repo = tempDir('iflow-p8-repo-');

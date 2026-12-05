@@ -27,7 +27,8 @@
 | [P5](p5-board-wiki.md) | 看板与百科 | 10 | P1 | P4 | `done` |
 | [P6](p6-api-mcp.md) | 对外 API 与 MCP | 9 | P3 | — | `done` |
 | [P7](p7-hardening.md) | 加固与便携交付 | 8 | P4/P5/P6 | — | `done` |
-| — | 合计 | **85 人日**（单人约 17 周） | | | |
+| [P8](p8-chat-control.md) | Chat 集成与服务控制 | 3 | P7 | — | `pending` |
+| — | 合计 | **88 人日**（单人约 18 周） | | | |
 
 依赖：`P0 → P1 → P2 → P3 → {P4, P5} → P6 → P7`；P4 与 P5 可并行；P6 在 P3 接口稳定后即可动工。
 

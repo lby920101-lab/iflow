@@ -19,7 +19,7 @@ export const MAX_CONCURRENT_WORKERS_LIMIT = 32;
 export const DEFAULT_PROJECT_TIMEZONE = 'Asia/Shanghai';
 
 /**
- * 项目目录约定（P8：项目数据跟着仓库走）。
+ * 项目目录约定（ADR-7：项目数据跟着仓库走）。
  *
  * - `.iflow/project.json`：项目清单（身份信息，可提交/可忽略）；
  * - `.iflow/data/iflow.db`：项目库；
