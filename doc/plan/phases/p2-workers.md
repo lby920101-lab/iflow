@@ -33,7 +33,7 @@ P1 的项目隔离、事件流、插件生命周期可用；ADR-1 已确认会�
 
 - [ ] T2.1 领域模型 + 状态机 + 非法迁移拒绝（单测覆盖全部边）。
 - [ ] T2.2 会话管理器（宿主侧）：create/attach/steer/interrupt/dispose；错误与超时；状态同步到服务。
-- [ ] T2.3 调度决策（服务）：`work_request` 入库/去重/排序/合并窗、闸门骨架、名额租约、TTL 回收、孤儿租约对账（启动扫描）、`claim`/`settle` 端点。
+- [ ] T2.3 调度决策（服务）：`work_request` 入库/去重/排序/合并窗、闸门骨架、名额租约、TTL 回收、孤儿租约对账（启动扫描）、`claim`/`settle` 端点；基础设施：`withTransaction`（`BEGIN IMMEDIATE`）、控制面 v3 `project.timezone`、服务内 tick 宿主（close 顺序：停 tick → 关库）。
 - [ ] T2.4 工具集与权限：工具可见性按工人策略裁剪；agent 权限位在工具层校验（能否创建工人、能否中断他人等）。**承接 P1 验收 2 的工具路径交叉访问测试**（项目 A 的工人工具不得读写项目 B）。
 - [ ] T2.5 会话日志：服务侧索引 `session_id → 日志路径/摘要`；SPA 分页/筛选/导出。
 - [ ] T2.6 重启流程：软/硬两条路径 + 幂等（重复点击不产生双会话）。
@@ -41,7 +41,7 @@ P1 的项目隔离、事件流、插件生命周期可用；ADR-1 已确认会�
 - [ ] T2.8 模板库：CRUD + 从模板创建工人（HR 场景），模板携带监听级别策略。
 - [ ] T2.9 端到端：建 3 工人并发跑 → 第 4 个排队 → 中断 → 重启 → 冷恢复，日志完整。
 - [ ] T2.10 承接 P0 遗留（ADR-1 §7）：`setup` 里挂 `agentPresets.mount` + 工具集/系统提示词；验证「resume 后重挂 preset」「长会话/压缩后 usage 仍完整」。
-- [ ] T2.11 执行闭环（插件）：`claim` → `agents.resume`（如需）→ `followup`（合并载荷）→ turn 结束 `settle`；失败分类（可重试 / 不可重试）与退避。
+- [ ] T2.11 执行闭环（插件）：`claim`（长轮询，无活挂起 ≤25s；429 按退避处理）→ `agents.resume`（如需）→ `followup`（合并载荷）→ turn 结束 `settle`；失败分类（可重试 / 不可重试）与退避。
 - [ ] T2.12 触发入口：`POST /work` 统一入口（channel / board / schedule / api / manual 先留空实现），手动「运行一次」走同一路径。
 
 ## 5. 本阶段 delta
@@ -51,7 +51,7 @@ P1 的项目隔离、事件流、插件生命周期可用；ADR-1 已确认会�
 | 数据表 | `worker`、`worker_budget`（仅字段与初始值）、`worker_template`、`worker_session`、`handoff`、**`work_request`、`dispatch_lease`** |
 | 端点 | 工人/模板/交接同上；**`POST /work`、`POST /dispatch/claim`、`POST /dispatch/{leaseId}/settle`、`GET /dispatch/queue`** |
 | 工具 | `worker.create/update/start/stop/restart/list`；`handoff.create/list`；`template.*` |
-| 契约 | 工人状态机迁移表；`listen_policy` 结构（P3 消费）；交接固定字段；**`work_request.id` 幂等、租约 TTL、合并窗参数** |
+| 契约 | 工人状态机迁移表；`listen_policy` 结构（P3 消费）；交接固定字段；**`work_request.id` 幂等、租约 TTL、合并窗参数、claim 长轮询 ≤25s、`/dispatch/*` 独立配额、项目时区默认 `Asia/Shanghai`** |
 
 ## 6. 验收
 

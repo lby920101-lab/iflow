@@ -119,7 +119,7 @@
 3. **HTTP**：服务自带 `node:http` 监听，不挂在 dsh webServer 上——「重活走服务」且服务独立于 GUI 生命周期；插件只做端口/令牌发现与转发。
 4. **前端**：服务托管 SPA，插件只提供入口（命令/菜单/按钮打开 `http://127.0.0.1:<port>/ui`）；浏览器与 Electron 内嵌视图共用同一页面，不再依赖宿主槽位。
 5. **usage**：订阅会话 `assistant/message` 事件的 `data.usage`，产生 `usage_record`（幂等键：`sessionId + event.seq`；`turn/step/attempt` 只作属性——同一 step 的 LLM 重试会换 `attemptId` 并可能再产生一条 assistant 消息，`turn+step` 不唯一，见 ADR-1 §4），按 DeepSeek 单价表折算金额。
-6. **调度闭环**：服务 `POST /dispatch/claim`（带当前可用名额）→ 派工单；插件 `agents.resume` + `followup` → turn 结束 `POST /dispatch/{leaseId}/settle`。事件流另推 `dispatch.available` 降低延迟，但 **claim 是权威路径**，推送丢失不影响正确性。
+6. **调度闭环**：服务 `POST /v1/projects/{slug}/dispatch/claim`（带当前可用名额，**长轮询**：无活时挂起 ≤25s，有活立即返回）→ 派工单；插件 `agents.resume` + `followup` → turn 结束 `POST .../dispatch/{leaseId}/settle`。事件流只推 `dispatch.available` 供 UI 提示，**claim 是权威路径**；`/dispatch/*` 走独立配额，不吃全局 1200/min（否则每秒轮询会把 UI 挤成 429）。
 
 ### 3.4 进程与生命周期
 
@@ -127,12 +127,13 @@
 - 握手：服务监听 `127.0.0.1:0`，将实际端口与一次性 token 写到 runtime 文件，并向 stdout 打印 `IFLOW_READY {json}`。
 - 崩溃：指数退避 1s→30s（±20% 抖动），连续 10 次失败后停止并在 UI 顶部常驻提示 + 一键重启。
 - 退出：插件 `ctx.on('dispose')` 发 `POST /v1/shutdown`，超时 5s 后 kill；服务侧 SIGTERM 时先刷盘、再关库。
+- 退出顺序：**先停调度 tick（等进行中的 tick 结束）→ 再关项目库/控制库**；顺序反了，tick 会碰已关闭的连接。
 - 单实例：`runtime.json` 内的 pid 存活检查 + 文件锁，避免多开。
 
 ### 3.5 协议
 
-- REST：`/v1/projects/{pid}/...`，JSON，`Authorization: Bearer <local-token>`。
-- 事件：`GET /v1/projects/{pid}/events?since=<seq>` 返回 NDJSON，带心跳与断线补发。
+- REST：`/v1/projects/{slug}/...`，JSON，`Authorization: Bearer <local-token>`。
+- 事件：`GET /v1/projects/{slug}/events?since=<seq>` 返回 NDJSON，带心跳与断线补发。
 - SPA：`GET /ui`（同一监听端口，静态资源，token 通过同源 Cookie 或首屏注入传递）。
 - 版本：响应头 `x-iflow-version`；插件与服务主版本不一致时拒绝启动并提示升级。
 
@@ -142,6 +143,7 @@
 - 数据面 `%USERPROFILE%\.iflow\projects\<slug>\iflow.db`：**一项目一库**（强隔离 + 易备份/删除）。
 - 文件面 `...\<slug>\files\`：工人工作区、账户凭据文件（600/ACL）、附件。
 - 每库启用 WAL、外键、`busy_timeout`；迁移按 `schema_version` 顺序执行，失败即回滚。
+- 写入原子性：统一用 `withTransaction(db, fn)`（`BEGIN IMMEDIATE`）包裹「读-判-写」；`appendEvent` 不自带提交，必须与业务写入同一事务。调度 claim、频道超限、预算扣减都依赖这一条。
 - 便携：上述根目录可由 `IFLOW_HOME` 覆盖；迁移到新设备时整目录复制 + 安装脚本注册插件即可。
 
 ### 3.7 调度与唤醒
@@ -151,7 +153,7 @@
 | 层 | 归属 | 职责 | 失败时 |
 |---|---|---|---|
 | 触发 Trigger | 频道桥 / 看板 / 定时器 / 对外 API / 人工 | 产生 `work_request`（source、去重键、优先级、载荷） | 重试后进 dead letter，不阻塞其它触发 |
-| 决策 Dispatcher | 服务 | 合并、排序、闸门求值、租约授予、超时回收 | 插件离线时继续排队；重启后从 `work_request` 恢复 |
+| 决策 Dispatcher | 服务 | 合并、排序、闸门求值、租约授予、超时回收 | 队列落库持久化；服务/宿主重启后从 `work_request` 恢复（**离线期间不派工**） |
 | 执行 Actuator | 插件 | `agents.resume` → `followup`（唤醒/冷恢复）→ 跑 turn → settle 上报 | 退避重试；租约 TTL 到期由服务回收并重排 |
 
 **投递 ≠ 唤醒**：频道消息先落库进队列，开不开 turn 由闸门决定——`followup` 一调用就产生费用，必须放在闸门之后。同一工人的多条待办在派工时**合并成一个 turn**（默认 2s 合并窗、最多 20 条），降低空转与 token 成本。
@@ -194,7 +196,7 @@
 
 | 表 | 关键字段 | 说明 |
 |---|---|---|
-| `project` | id, slug, name, root_path, max_concurrent_workers, created_at, archived_at | 控制面；并发上限为项目级 |
+| `project` | id, slug, name, root_path, max_concurrent_workers, timezone, created_at, archived_at | 控制面；并发上限与**项目时区**（默认 `Asia/Shanghai`） |
 | `worker` | id, project_id, name, kind(normal\|hr), persona, preset_id, model, params_json, tools_json, listen_policy_json, status, workspace_path, account_id, created_at | 工具集：skill/MCP/bash 各自启停与策略；`listen_policy` 由 skill 维护 |
 | `worker_budget` | worker_id, currency, total_cents, spent_cents, per_task_cents, period, warn_ratio | 金额预算；修改权受权限约束 |
 | `worker_template` | id, project_id, name, persona, preset_id, model, tools_json, listen_policy_json, default_budget_json | HR 维护的工人模板库（含监听级别策略） |

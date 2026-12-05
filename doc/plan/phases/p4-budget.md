@@ -56,7 +56,7 @@ P2 的工人状态机、会话日志、重启接口可用；P3 的中断接口�
 | 数据表 | `usage_record`、`model_price`、`account`、**`schedule`、`work_window`、`price_window`** |
 | 端点 | `/workers/{id}/budget`（查/调）；`/workers/{id}/usage`；`/usage/summary`；`/accounts`；`/admin/workers`；**`/schedules`（CRUD）、`/windows`（CRUD）、`/dispatch/queue`（含 deferred 原因）** |
 | 工具 | `budget.get/check`；`account.bind`；**`schedule.create/list/cancel`（工人侧排期）** |
-| 契约 | 金额单位 `cost_cents`；阈值判定顺序；`budget_exhausted` 迁移；**时区与跨天窗口边界、`deferred` 语义、catchup 三态** |
+| 契约 | 金额单位 `cost_cents`；阈值判定顺序；`budget_exhausted` 迁移；**时区一律取 `project.timezone`（跨天窗口边界）、`deferred` 语义、catchup 三态** |
 
 ## 6. 验收
 

@@ -21,7 +21,7 @@ P0 的 ADR-1 通过；脚手架、插件加载、服务握手、`node:sqlite` �
 ## 3. 交付物
 
 - 服务：`control.db` + 每项目 `iflow.db`；迁移框架（顺序执行、失败回滚）；统一错误模型（`code/message/details`）。
-- 路由：`/v1/health`、`/v1/projects`（CRUD/归档）、`/v1/projects/{pid}/events`（NDJSON，可续传）。
+- 路由：`/v1/health`、`/v1/projects`（CRUD/归档）、`/v1/projects/{slug}/events`（NDJSON，可续传）。
 - 鉴权：runtime token（一次性、仅本机、随进程轮换）；插件侧客户端封装（超时/重试/错误映射）。
 - 插件：生命周期完整实现（探测→拉起→健康→退避→优雅退出→单实例锁）；状态对 UI 可见。
 - 工作台 SPA 壳：项目切换、服务状态、路由、设计令牌、i18n 骨架（zh-CN 先行）。
@@ -43,7 +43,7 @@ P0 的 ADR-1 通过；脚手架、插件加载、服务握手、`node:sqlite` �
 | 类型 | 内容 |
 |---|---|
 | 数据表 | 控制面：`project`（含 `max_concurrent_workers`）；每项目库：`event_log`、`schema_version` |
-| 端点 | `GET /v1/health`；`GET/POST /v1/projects`；`GET/PATCH/DELETE /v1/projects/{pid}`；`GET /v1/projects/{pid}/events?since=` |
+| 端点 | `GET /v1/health`；`GET/POST /v1/projects`；`GET/PATCH/DELETE /v1/projects/{slug}`；`GET /v1/projects/{slug}/events?since=` |
 | 契约 | 错误码 `{code,message,details}`；分页 `{items,next_cursor}`；事件 `{seq,type,payload,at}` |
 | 工具 | 无（工具框架留到 P2） |
 | 配置 | `IFLOW_HOME`；`port=0` 动态端口；runtime token 轮换 |
