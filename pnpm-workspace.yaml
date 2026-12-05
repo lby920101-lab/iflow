@@ -1,0 +1,6 @@
+packages:
+  - packages/*
+
+# pnpm 11：允许这些依赖执行安装脚本（esbuild 需要落地平台二进制）
+allowBuilds:
+  esbuild: true

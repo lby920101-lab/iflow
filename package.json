@@ -1,0 +1,32 @@
+{
+  "name": "iflow",
+  "version": "0.0.0",
+  "private": true,
+  "description": "dsh 多 Agent 协作扩展：插件 + 本地服务 + 工作台",
+  "packageManager": "pnpm@11.28.5",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "dev": "node scripts/dev.mjs",
+    "service": "node scripts/service.mjs",
+    "typecheck": "tsc -b --pretty false",
+    "lint": "eslint --max-warnings 0 .",
+    "test": "vitest run",
+    "check": "node scripts/check.mjs",
+    "spike:v1": "node spike/v1/run.mjs",
+    "spike:v2": "node spike/v2/run.mjs",
+    "spike:v3": "node spike/v3/run.mjs",
+    "spike:v4": "node spike/v4/run.mjs",
+    "spike:v5": "node spike/v5/run.mjs",
+    "spike:v6": "node spike/v6/run.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "eslint": "^9.39.1",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.46.4",
+    "vitest": "^3.2.4"
+  }
+}
