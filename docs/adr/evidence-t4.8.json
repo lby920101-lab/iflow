@@ -1,0 +1,223 @@
+{
+  "phase": "T4.8",
+  "startedAt": "2026-12-05T06:50:45.728Z",
+  "command": "node spike/t4/run.mjs",
+  "isolatedDshHome": "C:\\Users\\83584\\AppData\\Local\\Temp\\dsh-tehsHs\\iflow-t48-dsh-pdy65k",
+  "sourceDshHome": "C:\\Users\\83584\\.dsh",
+  "hostCommand": "DSH_HOME=C:\\Users\\83584\\AppData\\Local\\Temp\\dsh-tehsHs\\iflow-t48-dsh-pdy65k node scripts/dsh.mjs --profile iflow-dev --patch C:\\Users\\83584\\AppData\\Local\\Temp\\dsh-tehsHs\\iflow-t48-data-iU7gNp\\patch-t48.yml --port 6148 --no-open",
+  "sessionId": "209d7667-b5b2-415a-a716-37a35cb6a13d",
+  "checks": [
+    {
+      "id": "T4.8.0-port-free-at-start",
+      "ok": true,
+      "detail": "127.0.0.1:6148 空闲"
+    },
+    {
+      "id": "T4.8.1-host-and-plugin",
+      "ok": true,
+      "detail": "宿主就绪；会话 209d7667-b5b2-415a-a716-37a35cb6a13d；事件 18 条"
+    },
+    {
+      "id": "T4.8.2-retry-induced",
+      "ok": true,
+      "detail": "llm 调用 2 次；llm/retry=1（retry=1 code=SERVER delay=20ms）；llm/retry-started=1；坐标 turn=1/step=1"
+    },
+    {
+      "id": "T4.8.3-turn-step-repeats",
+      "ok": true,
+      "detail": "turn1/step1: assistant/attempt+assistant/message seq=[12,15]"
+    },
+    {
+      "id": "T4.8.4-session-seq-unique",
+      "ok": true,
+      "detail": "seq 唯一 18/18；usage 行 1 条，账本 id 去重后 1 个"
+    },
+    {
+      "id": "T4.8.5-usage-columns",
+      "ok": true,
+      "detail": "input=211 output=2 cacheRead=640 cacheWrite=0 total=853；total-(input+output)=640（即 cache 部分）"
+    },
+    {
+      "id": "T4.8.6-billing-split",
+      "ok": true,
+      "detail": "分列口径 46360 微-分（¥0.000464） < 误用 totalTokens 口径 172200 微-分（¥0.001722），放大 3.714×；单条折算 0 分（分以下用 cost_micros 记账，聚合时统一取整）"
+    },
+    {
+      "id": "T4.8.7-host-killed-port-released",
+      "ok": true,
+      "detail": "portReleased=true hostExit={\"code\":null,\"signal\":\"SIGTERM\",\"at\":1796453453920}"
+    },
+    {
+      "id": "T4.8.8-daily-profile-untouched",
+      "ok": true,
+      "detail": "desktop profile 哈希一致"
+    }
+  ],
+  "summary": {
+    "step": "t48-summary",
+    "sessionId": "209d7667-b5b2-415a-a716-37a35cb6a13d",
+    "totalEvents": 18,
+    "distinctSeqs": 18,
+    "seqUnique": true,
+    "turnEnds": [
+      {
+        "seq": 17,
+        "reason": {
+          "kind": "completed"
+        }
+      }
+    ],
+    "llmCalls": 2,
+    "retryEvents": [
+      {
+        "seq": 13,
+        "turn": 1,
+        "step": 1,
+        "retry": 1,
+        "retryId": "15be0bf1-df27-4983-b131-30dc2929d3bf",
+        "provider": "iflow-spike",
+        "code": "SERVER",
+        "delayMs": 20,
+        "policyKey": "[\"normal\",1,[\"SERVER\"],20,50,0]"
+      }
+    ],
+    "retryStartedEvents": [
+      {
+        "seq": 14,
+        "turn": 1,
+        "step": 1,
+        "retry": 1
+      }
+    ],
+    "assistantEvents": [
+      {
+        "seq": 12,
+        "type": "assistant/attempt",
+        "turn": 1,
+        "step": 1,
+        "usage": null
+      },
+      {
+        "seq": 15,
+        "type": "assistant/message",
+        "turn": 1,
+        "step": 1,
+        "usage": {
+          "inputTokens": 211,
+          "outputTokens": 2,
+          "cacheReadTokens": 640,
+          "cacheWriteTokens": 0,
+          "totalTokens": 853
+        }
+      }
+    ],
+    "usageMessages": [
+      {
+        "seq": 15,
+        "turn": 1,
+        "step": 1,
+        "model": "iflow-spike-flash",
+        "usage": {
+          "inputTokens": 211,
+          "outputTokens": 2,
+          "cacheReadTokens": 640,
+          "cacheWriteTokens": 0,
+          "totalTokens": 853
+        }
+      }
+    ],
+    "coordinates": [
+      {
+        "key": "209d7667-b5b2-415a-a716-37a35cb6a13d:1:1",
+        "turn": 1,
+        "step": 1,
+        "kinds": [
+          "assistant/attempt",
+          "assistant/message"
+        ],
+        "seqs": [
+          12,
+          15
+        ]
+      }
+    ],
+    "usageCoordinateCounts": [
+      {
+        "key": "209d7667-b5b2-415a-a716-37a35cb6a13d:1:1",
+        "count": 1
+      }
+    ],
+    "ledgerIds": [
+      {
+        "sessionId": "209d7667-b5b2-415a-a716-37a35cb6a13d",
+        "seq": 15,
+        "turn": 1,
+        "step": 1,
+        "ledgerId": "8b89a7ad7e4691c40c0569dc2f90c6f2"
+      }
+    ],
+    "cacheSplit": {
+      "inputTokens": 211,
+      "outputTokens": 2,
+      "cacheReadTokens": 640,
+      "cacheWriteTokens": 0,
+      "totalTokens": 853,
+      "sumsToTotal": true,
+      "totalMinusUncachedInput": 640
+    },
+    "eventTypeCounts": {
+      "permission/preset": 1,
+      "sandbox/mode": 1,
+      "approval/policy": 1,
+      "agent/inbox/spliced": 2,
+      "turn/start": 1,
+      "step/start": 1,
+      "system/message": 1,
+      "user/message": 2,
+      "request/header": 1,
+      "request/context": 1,
+      "assistant/attempt": 1,
+      "llm/retry": 1,
+      "llm/retry-started": 1,
+      "assistant/message": 1,
+      "step/end": 1,
+      "turn/end": 1
+    }
+  },
+  "hostStderrTail": [
+    "[iflow-t4] {\"step\":\"services\",\"present\":{\"agents\":true,\"sessions\":true,\"llm\":true,\"tools\":true,\"systemPrompt\":true,\"sessionProjections\":true,\"agentPresets\":false,\"sessionPersistence\":true,\"agentLoop\":false}}",
+    "[iflow-t4] {\"step\":\"begin\",\"sessionId\":\"209d7667-b5b2-415a-a716-37a35cb6a13d\",\"cwd\":\"C:/Users/83584/AppData/Local/Temp/dsh-tehsHs/iflow-t48-data-iU7gNp/t48-work\",\"provider\":\"iflow-spike\",\"model\":\"iflow-spike-flash\",\"node\":\"v24.21.0\"}",
+    "(node:156692) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///D:/coding-is-fun/iflow/spike/t4/plugin/index.js is not specified and it doesn't parse as CommonJS.",
+    "Reparsing as ES module because module syntax was detected. This incurs a performance overhead.",
+    "To eliminate this warning, add \"type\": \"module\" to \\\\?\\D:\\coding-is-fun\\iflow\\package.json.",
+    "(Use `DeepSeek Harness --trace-warnings ...` to show where the warning was created)",
+    "[iflow-t4] {\"step\":\"create\",\"ok\":true,\"sessionId\":\"209d7667-b5b2-415a-a716-37a35cb6a13d\",\"agentId\":\"209d7667-b5b2-415a-a716-37a35cb6a13d\"}",
+    "[iflow-t4] {\"step\":\"llm-call\",\"call\":1}",
+    "[iflow-t4] {\"step\":\"llm-call\",\"call\":2}",
+    "[iflow-t4] {\"step\":\"turn\",\"ok\":true,\"agentStatus\":\"idle\",\"ms\":1373}",
+    "[iflow-t4] {\"step\":\"t48-summary\",\"sessionId\":\"209d7667-b5b2-415a-a716-37a35cb6a13d\",\"totalEvents\":18,\"distinctSeqs\":18,\"seqUnique\":true,\"turnEnds\":[{\"seq\":17,\"reason\":{\"kind\":\"completed\"}}],\"llmCalls\":2,\"retryEvents\":[{\"seq\":13,\"turn\":1,\"step\":1,\"retry\":1,\"retryId\":\"15be0bf1-df27-4983-b131-30dc2929d3bf\",\"provider\":\"iflow-spike\",\"code\":\"SERVER\",\"delayMs\":20,\"policyKey\":\"[\\\"normal\\\",1,[\\\"SERVER\\\"],20,50,0]\"}],\"retryStartedEvents\":[{\"seq\":14,\"turn\":1,\"step\":1,\"retry\":1}],\"assistantEvents\":[{\"seq\":12,\"type\":\"assistant/attempt\",\"turn\":1,\"step\":1,\"usage\":null},{\"seq\":15,\"type\":\"assistant/message\",\"turn\":1,\"step\":1,\"usage\":{\"inputTokens\":211,\"outputTokens\":2,\"cacheReadTokens\":640,\"cacheWriteTokens\":0,\"totalTokens\":853}}],\"usageMessages\":[{\"seq\":15,\"turn\":1,\"step\":1,\"model\":\"iflow-spike-flash\",\"usage\":{\"inputTokens\":211,\"outputTokens\":2,\"cacheReadTokens\":640,\"cacheWriteTokens\":0,\"totalTokens\":853}}],\"coordinates\":[{\"key\":\"209d7667-b5b2-415a-a716-37a35cb6a13d:1:1\",\"turn\":1,\"step\":1,\"kinds\":[\"assistant/attempt\",\"assistant/message\"],\"seqs\":[12,15]}],\"usageCoordinateCounts\":[{\"key\":\"209d7667-b5b2-415a-a716-37a35cb6a13d:1:1\",\"count\":1}],\"ledgerIds\":[{\"sessionId\":\"209d7667-b5b2-415a-a716-37a35cb6a13d\",\"seq\":15,\"turn\":1,\"step\":1,\"ledgerId\":\"8b89a7ad7e4691c40c0569dc2f90c6f2\"}],\"cacheSplit\":{\"inputTokens\":211,\"outputTokens\":2,\"cacheReadTokens\":640,\"cacheWriteTokens\":0,\"totalTokens\":853,\"sumsToTotal\":true,\"totalMinusUncachedInput\":640},\"eventTypeCounts\":{\"permission/preset\":1,\"sandbox/mode\":1,\"approval/policy\":1,\"agent/inbox/spliced\":2,\"turn/start\":1,\"step/start\":1,\"system/message\":1,\"user/message\":2,\"request/header\":1,\"request/context\":1,\"assistant/attempt\":1,\"llm/retry\":1,\"llm/retry-started\":1,\"assistant/message\":1,\"step/end\":1,\"turn/end\":1}}",
+    "[iflow-t4] {\"step\":\"done\",\"ok\":true,\"sessionId\":\"209d7667-b5b2-415a-a716-37a35cb6a13d\",\"totalMs\":1373}"
+  ],
+  "portReleased": true,
+  "hostExit": {
+    "code": null,
+    "signal": "SIGTERM",
+    "at": 1796453453920
+  },
+  "billing": {
+    "rate": {
+      "input": 200,
+      "output": 800,
+      "cacheRead": 4
+    },
+    "rule": "cost_micros = (input+cacheWrite)*input + cacheRead*cacheRead + output*output（单位 1e-6 分）；cents = round_half_up(micros/1e6)",
+    "correctMicros": 46360,
+    "wrongMicros": 172200,
+    "ratio": 3.714,
+    "correctCents": 0,
+    "wrongCents": 0,
+    "correctYuan": "0.000464",
+    "wrongYuan": "0.001722"
+  },
+  "finishedAt": "2026-12-05T06:50:53.962Z"
+}
