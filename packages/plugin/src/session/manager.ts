@@ -146,6 +146,11 @@ export interface WorkerSessionManagerOptions {
   usage?: WorkerUsageSync;
   /** 单次 turn 等待上限；默认 5 分钟。 */
   timeoutMs?: number;
+  /**
+   * 工人会话的权限预设；默认由调用方传 `danger-full-access`（无人值守不弹审批）。
+   * 宿主没有 permissionPresets 服务时只告警，会话仍创建。
+   */
+  permissionPreset?: string;
 }
 
 interface SessionEntry {
@@ -289,7 +294,10 @@ export class WorkerSessionManager {
   async create(spec: WorkerSessionSpec): Promise<WorkerSessionInfo> {
     if (this.sessions.has(spec.workerId)) throw new SessionExistsError(spec.workerId);
     this.assertCwd(spec.cwd);
-    const setup = createPresetSetup(spec.presetId, spec.extraSetup);
+    const setup = createPresetSetup(spec.presetId, spec.extraSetup, {
+      ...(this.options.permissionPreset ? { permissionPreset: this.options.permissionPreset } : {}),
+      warn: (message) => this.options.logger.warn(message),
+    });
     const handle = await this.options.agents.create(this.createOptions(spec, setup));
     const info: WorkerSessionInfo = {
       project: spec.project,
@@ -315,7 +323,10 @@ export class WorkerSessionManager {
   async attach(spec: AttachSessionSpec): Promise<WorkerSessionInfo> {
     if (this.sessions.has(spec.workerId)) throw new SessionExistsError(spec.workerId);
     this.assertCwd(spec.cwd);
-    const setup = createPresetSetup(spec.presetId, spec.extraSetup);
+    const setup = createPresetSetup(spec.presetId, spec.extraSetup, {
+      ...(this.options.permissionPreset ? { permissionPreset: this.options.permissionPreset } : {}),
+      warn: (message) => this.options.logger.warn(message),
+    });
     const handle = await this.options.agents.resume({
       resumeSessionId: spec.sessionId,
       ...(spec.provider || spec.model
@@ -538,7 +549,9 @@ export class WorkerSessionManager {
   private createOptions(spec: WorkerSessionSpec, setup: ReturnType<typeof createPresetSetup>): HostAgentCreateOptions {
     return {
       ...(spec.sessionId ? { sessionId: spec.sessionId } : {}),
-      meta: { cwd: path.resolve(spec.cwd), agentPreset: spec.presetId },
+      // origin=subagent：DSH 侧栏/搜索按此隐藏工人会话（sessionVisible），
+      // 避免每个工人会话都出现在 chat 的「未分组」里。只是展示元数据，不改工具/调度。
+      meta: { cwd: path.resolve(spec.cwd), agentPreset: spec.presetId, origin: 'subagent' },
       setup,
       ...(spec.provider || spec.model
         ? { agentOptions: { ...(spec.provider ? { provider: spec.provider } : {}), ...(spec.model ? { model: spec.model } : {}) } }

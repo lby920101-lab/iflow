@@ -65,6 +65,12 @@ export interface DispatchConfig {
   defaultModel?: string;
   /** DSH 要求 provider+model 成对；默认 deepseek-account。 */
   defaultProvider?: string;
+  /**
+   * 工人会话的权限预设（sandbox + approval 打包）；默认 `danger-full-access`
+   * = 全盘可写 + 从不询问，避免无人值守的 turn 卡在审批弹窗。
+   * 想保留审批门可配 `workspace-write`。
+   */
+  workerPermissionPreset?: string;
 }
 
 /** 插件配置。 */
@@ -170,6 +176,7 @@ export function apply(ctx: HostContext, config: Config = {}): void {
   const sessions = new WorkerSessionManager({
     agents: ctx.agents,
     logger,
+    permissionPreset: config.dispatch?.workerPermissionPreset ?? 'danger-full-access',
     ...(config.dispatch?.turnTimeoutMs === undefined ? {} : { timeoutMs: config.dispatch.turnTimeoutMs }),
     status: {
       update: (project, workerId, report) =>

@@ -78,6 +78,7 @@ function fakeContext(services: Record<string, unknown> = {}): FakeContext {
 
 class FakeAgent implements HostAgent {
   readonly ctx: FakeContext;
+  readonly session: { id: string };
   status = 'idle';
   messages: HostUserMessage[] = [];
   steers: HostUserMessage[] = [];
@@ -90,6 +91,7 @@ class FakeAgent implements HostAgent {
     readonly id: string,
     services: Record<string, unknown> = {},
   ) {
+    this.session = { id };
     this.ctx = fakeContext(services);
   }
 
@@ -150,6 +152,12 @@ class FakeAgents implements HostAgentsService {
   readonly agents: FakeAgent[] = [];
   readonly presets: HostAgentPresetsService;
   readonly mounts: string[] = [];
+  readonly permissionCalls: Array<{ session: unknown; name: string }> = [];
+  readonly permissionPresets = {
+    set: (session: unknown, name: string) => {
+      this.permissionCalls.push({ session, name });
+    },
+  };
 
   constructor(options: { presetService?: boolean } = {}) {
     this.presets = {
@@ -173,6 +181,7 @@ class FakeAgents implements HostAgentsService {
     this.createCalls.push(options);
     const agent = new FakeAgent(options.sessionId ?? `sess-${this.agents.length + 1}`, {
       agentPresets: this.presets,
+      permissionPresets: this.permissionPresets,
     });
     this.agents.push(agent);
     await options.setup?.(agent.ctx, agent);
@@ -181,7 +190,10 @@ class FakeAgents implements HostAgentsService {
 
   async resume(options: HostAgentResumeOptions): Promise<HostAgentHandle> {
     this.resumeCalls.push(options);
-    const agent = new FakeAgent(options.resumeSessionId, { agentPresets: this.presets });
+    const agent = new FakeAgent(options.resumeSessionId, {
+      agentPresets: this.presets,
+      permissionPresets: this.permissionPresets,
+    });
     this.agents.push(agent);
     await options.setup?.(agent.ctx, agent);
     return this.handle(agent);
@@ -264,7 +276,11 @@ describe('worker session manager', () => {
     expect(info.cwd).toBe(path.resolve('D:/work/w1'));
     expect(agents.mounts).toEqual(['standard']);
     const options = agents.createCalls[0];
-    expect(options?.meta).toEqual({ cwd: path.resolve('D:/work/w1'), agentPreset: 'standard' });
+    expect(options?.meta).toEqual({
+      cwd: path.resolve('D:/work/w1'),
+      agentPreset: 'standard',
+      origin: 'subagent',
+    });
     expect(options?.agentOptions).toEqual({ provider: 'deepseek', model: 'deepseek-flash' });
     expect(sessions.starts).toHaveLength(1);
     expect(sessions.starts[0]).toMatchObject({
@@ -274,6 +290,18 @@ describe('worker session manager', () => {
     });
     expect(sessions.starts[0]?.input.logRef).toContain('sess-1');
     expect(sessionsManager.info('w1')?.sessionId).toBe('sess-1');
+    await sessionsManager.disposeAll();
+  });
+
+  it('applies the worker permission preset during setup (no approval prompts)', async () => {
+    const agents = new FakeAgents();
+    const sessionsManager = new WorkerSessionManager({
+      agents,
+      logger: silentLogger,
+      permissionPreset: 'danger-full-access',
+    });
+    await sessionsManager.create(spec());
+    expect(agents.permissionCalls).toEqual([{ session: { id: 'sess-1' }, name: 'danger-full-access' }]);
     await sessionsManager.disposeAll();
   });
 

@@ -269,6 +269,8 @@ class FakeClient implements ServiceClient {
   readonly acks: string[] = [];
   heartbeats = 0;
   heartbeatAccepted = true;
+  /** 模拟服务端状态：worker 进入 running 后 reconcile 会停掉 idle 轮询。 */
+  workerStatus?: Worker['status'];
   private claims = 0;
   private pendingCommands: DispatchCommand[] = [];
   private commandWaiters: Array<(items: DispatchCommand[]) => void> = [];
@@ -313,8 +315,12 @@ class FakeClient implements ServiceClient {
   async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
     this.calls.push({ path, options });
     if (path === '/v1/projects') return { items: [project] } as T;
-    if (path === '/v1/projects/demo/workers') return { items: [this.worker] } as T;
-    if (path === '/v1/projects/demo/workers/w1') return this.worker as T;
+    if (path === '/v1/projects/demo/workers') {
+      return { items: [{ ...this.worker, ...(this.workerStatus ? { status: this.workerStatus } : {}) }] } as T;
+    }
+    if (path === '/v1/projects/demo/workers/w1') {
+      return { ...this.worker, ...(this.workerStatus ? { status: this.workerStatus } : {}) } as T;
+    }
     if (path === '/v1/projects/demo/workers/w1/status') {
       const body = (options.body ?? {}) as Record<string, unknown>;
       return { worker: { ...this.worker, status: body.status }, changed: true } as T;
@@ -503,6 +509,30 @@ describe('指令通道与租约心跳（T3.0）', () => {
     await waitFor(() => events.includes('settled'));
     await runner.stop();
     expect(client.settleBodies[0]?.outcome).toBe('done');
+    await manager.disposeAll();
+  });
+
+  it('keeps renewing after the worker turns running and its idle poller is stopped', async () => {
+    const client = new FakeClient();
+    const agents = new RunnerAgents({ autoComplete: false });
+    const status = new RunnerStatus();
+    const sessions = new RunnerSessions();
+    const events: string[] = [];
+    const { runner, manager } = buildRunner(client, agents, status, sessions, events, { heartbeatMs: 10 });
+
+    runner.start();
+    await waitFor(() => events.includes('turn'));
+    // 服务端看到 running → reconcile（refreshMs=10）会 stopPoller 并 abort 轮询 signal。
+    client.workerStatus = 'running';
+    await waitFor(() => client.calls.filter((call) => call.path.endsWith('/heartbeat')).length >= 1);
+    const before = client.heartbeats;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    // 修复前：心跳挂在轮询 signal 上，poller 一停心跳也停，这里会相等。
+    expect(client.heartbeats).toBeGreaterThan(before);
+
+    agents.last.complete();
+    await waitFor(() => events.includes('settled'));
+    await runner.stop();
     await manager.disposeAll();
   });
 

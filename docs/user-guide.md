@@ -34,6 +34,8 @@
 - 新建工人：名称、preset（默认 `standard`）、模型（默认 `deepseek-flash`）、工具集开关（skill / MCP / bash）、监听策略。
 - **模板**：`worker_template` 携带 `kind`、persona、preset、模型、工具策略、监听级别和 `defaultBudget`。从模板建工人（`worker_create --templateId` 或 `POST /workers {templateId}`）时字段合并、显式字段覆盖；`kind` 与默认预算一并生效。HR 可用 `template_from_worker` 把成熟工人的配置固化成模板。
 - **HR**：`kind=hr` 的工人默认可创建/中断他人、管模板。HR 侧工具：`template_list/get/create/update/delete/from_worker`、`worker_create`、`worker_budget_set`（设总额/单任务/周期）、`channel_add_member`（新人入频道）。内置模板与 HR 可用 `node scripts/seed-team.mjs` 一键铺好。
+- **会话可见性**：工人会话以 `origin=subagent` 创建，DSH chat 侧栏不会把它们列成「未分组」。旧会话的 origin 不能原地改；重启宿主后跑 `node scripts/reset-worker-sessions.mjs --slug iflow` 结束旧会话，下次派工创建隐藏的新会话，旧 chat 行可在侧栏归档。
+- **权限**：工人会话默认套 `danger-full-access`（全盘可写 + 从不询问），无人值守不会卡审批；要保留审批门可在插件配置 `dispatch.workerPermissionPreset: workspace-write`。这是安全取舍，见 P13 记录。
 - **监听级别由工人 skill 决定**，平台只提供 `set_listen_level` 工具与审计：`full` 每条都推 / `mention` 仅 @ / `silent` 不推送但可检索。
 - 工人管理页：会话日志、中止、重启、调额、排队原因；`attention` 状态会显示原因（预算耗尽、租约丢失、会话损坏等）。
 - 交接：固定字段的 handoff（task / context_refs / decisions / open_questions / artifacts / next_actions / budget_spent），不是自由摘要。

@@ -85,6 +85,12 @@ export class DispatchRunner {
   /** 已执行的指令 id：重复投递只补 ack，不重复执行（D15 幂等）。 */
   private readonly handledCommands = new Set<string>();
   private reconcileAbort = new AbortController();
+  /**
+   * 心跳的独立生命周期：**不能**复用 claim 轮询的 AbortSignal。
+   * worker 进入 running 后 reconcile 会停掉 idle 轮询并 abort 它的 signal；
+   * 心跳若挂在同一个 signal 上会被一起杀掉，长 turn 的租约到期 → 同一请求重派 → 重复执行。
+   */
+  private heartbeatStop = new AbortController();
   private stopped = true;
   private reconcilePromise: Promise<void> | undefined;
 
@@ -113,11 +119,13 @@ export class DispatchRunner {
     if (!this.stopped) return;
     this.stopped = false;
     if (this.reconcileAbort.signal.aborted) this.reconcileAbort = new AbortController();
+    if (this.heartbeatStop.signal.aborted) this.heartbeatStop = new AbortController();
     this.reconcilePromise = this.reconcileLoop();
   }
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.heartbeatStop.abort();
     this.reconcileAbort.abort();
     for (const poller of this.pollers.values()) poller.controller.abort();
     for (const poller of this.commandPollers.values()) poller.controller.abort();
@@ -361,7 +369,7 @@ export class DispatchRunner {
       leaseId: lease.id,
       requestIds: lease.requestIds,
     });
-    const stopHeartbeat = this.startHeartbeat(project, lease, signal);
+    const stopHeartbeat = this.startHeartbeat(project, lease);
     try {
       const worker = await this.options.client.request<Worker>(
         `/v1/projects/${encodeURIComponent(project.slug)}/workers/${encodeURIComponent(lease.workerId)}`,
@@ -401,11 +409,11 @@ export class DispatchRunner {
    * 服务返回 `accepted=false`（租约已被回收/过期）时取消当前 turn，
    * 避免服务把请求重派给别的工人后出现重复执行。
    */
-  private startHeartbeat(project: Project, lease: DispatchClaimResponse['lease'], signal: AbortSignal): () => void {
+  private startHeartbeat(project: Project, lease: DispatchClaimResponse['lease']): () => void {
     const controller = new AbortController();
-    const onAbort = (): void => controller.abort();
-    if (signal.aborted) controller.abort();
-    else signal.addEventListener('abort', onAbort, { once: true });
+    const onStop = (): void => controller.abort();
+    if (this.heartbeatStop.signal.aborted) controller.abort();
+    else this.heartbeatStop.signal.addEventListener('abort', onStop, { once: true });
     const run = async (): Promise<void> => {
       while (!controller.signal.aborted) {
         await this.sleep(this.options.heartbeatMs, controller.signal);
@@ -437,7 +445,7 @@ export class DispatchRunner {
     void run();
     return () => {
       controller.abort();
-      signal.removeEventListener('abort', onAbort);
+      this.heartbeatStop.signal.removeEventListener('abort', onStop);
     };
   }
 
