@@ -138,6 +138,9 @@ describe('workbench SPA', () => {
     }
     expect(html).not.toMatch(/calc\(100vh\s*-\s*\d+px\)/u);
     expect(html).not.toMatch(/min-height:\s*(420|360)px/u);
+    expect(html).toContain('class="skip-link" type="button"');
+    expect(html).not.toContain('href="#message-stream"');
+    expect(html).toContain("querySelector('.skip-link')");
     expect(html).toContain('.msg-stream');
     expect(html).toContain('overflow-y: auto');
   });

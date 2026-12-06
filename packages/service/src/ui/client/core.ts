@@ -222,6 +222,18 @@ export const CLIENT_CORE = `
   });
   $('close-project-rail').addEventListener('click', function () { closeShellDrawer(); });
   $('shell-overlay').addEventListener('click', function () { closeShellDrawer(); });
+  // 这是 hash 路由 SPA：skip-link 不能用 href="#..."，否则 hashchange 会触发一次未知路由。
+  var skipLink = document.querySelector('.skip-link');
+  if (skipLink) skipLink.addEventListener('click', function () {
+    var stream = $('message-stream');
+    if (stream) {
+      stream.focus();
+      if (stream.scrollIntoView) stream.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    var view = $('view');
+    if (view) { view.tabIndex = -1; view.focus(); }
+  });
   document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape') {
       if ($('member-drawer')) { closeMembersDrawer(); return; }

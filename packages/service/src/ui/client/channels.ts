@@ -132,6 +132,12 @@ export const CLIENT_CHANNELS = `
     if (rail.querySelector('.rail-new-form')) return;
     var focus = document.activeElement;
     var focusHref = focus && rail.contains(focus) && focus.getAttribute ? focus.getAttribute('href') : null;
+    var focusKey = focus && rail.contains(focus) && focus.getAttribute ? focus.getAttribute('data-focus') : null;
+    var scrollTop = rail.scrollTop;
+    var detailsOpen = {};
+    Array.prototype.forEach.call(rail.querySelectorAll('details[data-key]'), function (item) {
+      detailsOpen[item.getAttribute('data-key')] = item.open;
+    });
     clear(rail);
     if (!data) {
       rail.appendChild(text('p', '未选择项目', 'rail-loading'));
@@ -185,6 +191,7 @@ export const CLIENT_CHANNELS = `
     if (archivedList.length) {
       var details = document.createElement('details');
       details.className = 'rail-group rail-details';
+      details.setAttribute('data-key', 'archived');
       var summary = document.createElement('summary');
       summary.className = 'rail-group-head';
       summary.appendChild(text('span', '已归档'));
@@ -216,6 +223,7 @@ export const CLIENT_CHANNELS = `
         var row = document.createElement('button');
         row.type = 'button';
         row.className = 'rail-person';
+        row.setAttribute('data-focus', 'person:' + person.kind + ':' + person.id);
         row.title = person.name + ' · ' + (person.kind === 'human' ? '人工' : (person.status || 'idle')) + (person.level ? ' · ' + person.level : '');
         row.appendChild(statusDot(person.kind === 'human' ? 'human' : person.status));
         row.appendChild(text('span', person.name, 'rail-name'));
@@ -238,9 +246,16 @@ export const CLIENT_CHANNELS = `
       nav.appendChild(link);
     });
     rail.appendChild(nav);
+    Array.prototype.forEach.call(rail.querySelectorAll('details[data-key]'), function (item) {
+      if (detailsOpen[item.getAttribute('data-key')]) item.open = true;
+    });
+    rail.scrollTop = scrollTop;
     if (focusHref) {
       var again = rail.querySelector('a[href="' + focusHref + '"]');
       if (again) again.focus();
+    } else if (focusKey) {
+      var againButton = rail.querySelector('[data-focus="' + focusKey + '"]');
+      if (againButton) againButton.focus();
     }
   }
 

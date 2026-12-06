@@ -86,9 +86,9 @@ export const STYLES = `
   [hidden] { display: none !important; }
   .skip-link {
     position: fixed; left: 12px; top: -48px; z-index: 100;
-    padding: 8px 12px; border-radius: 8px;
-    background: var(--accent); color: #fff; text-decoration: none;
-    transition: top .12s ease;
+    padding: 8px 12px; border: 0; border-radius: 8px;
+    background: var(--accent); color: #fff; font: inherit; text-decoration: none;
+    cursor: pointer; transition: top .12s ease;
   }
   .skip-link:focus { top: 12px; }
   html, body { height: 100%; }
@@ -643,11 +643,11 @@ export const STYLES = `
   .md-diff .add { background: color-mix(in srgb, #1a7f37 18%, transparent); }
   .md-diff .del { background: color-mix(in srgb, #b42318 18%, transparent); }
 
-  /* ---------- 响应式：<1280 项目栏折图标；<900 两栏都变抽屉 ---------- */
+  /* ---------- 响应式：<1360 项目栏折图标；<900 两栏都变抽屉 ---------- */
   @media (min-width: 900px) and (max-width: 1359.98px) {
     :root { --w-rail: 240px; }
   }
-  @media (max-width: 1279.98px) {
+  @media (max-width: 1359.98px) {
     .app { grid-template-columns: var(--w-project-icon) minmax(0, 1fr); }
     .sidebar { padding: 12px 8px; gap: 14px; }
     .brand { justify-content: center; padding: 0; }
