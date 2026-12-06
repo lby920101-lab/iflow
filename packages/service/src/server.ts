@@ -44,6 +44,7 @@ import { ProjectService } from './domain/projects.js';
 import { WorkerService } from './domain/workers.js';
 import { TickHost, DEFAULT_DISPATCH_TICK_MS } from './dispatch/tick-host.js';
 import { createProjectsRouter } from './http/projects-router.js';
+import { WorkerOverviewService } from './domain/worker-overview.js';
 import { createRateLimiter, DEFAULT_DISPATCH_RATE_LIMIT, isDispatchPath, type RateLimiterOptions } from './http/rate-limit.js';
 import { ExtMetrics } from './http/ext/metrics.js';
 import { ExtTokenBucketLimiter, type ExtRateLimiterOptions } from './http/ext/rate-limit.js';
@@ -249,6 +250,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   });
   const schedules = new ScheduleService({ projects, dispatch, logger, ...clock });
   const admin = new AdminService({ projects, workers, usage, budget, dispatch, commands, logger, ...clock });
+  const overviews = new WorkerOverviewService({ projects, workers, usage, budget, logger, ...clock });
   // 删除运行中工人前先走后台中断（指令通道 + paused），避免绕过统一停 turn 路径。
   workers.setInterruptPort({
     interrupt: (slug, workerId, reason) => {
@@ -275,6 +277,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   const router = createProjectsRouter(
     projects,
     workers,
+    overviews,
     dispatch,
     commands,
     usage,

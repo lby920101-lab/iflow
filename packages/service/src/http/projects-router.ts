@@ -14,6 +14,7 @@ import type { WikiService } from '../domain/wiki.js';
 import { DomainError } from '../domain/errors.js';
 import type { ProjectService } from '../domain/projects.js';
 import type { WorkerService } from '../domain/workers.js';
+import type { WorkerOverviewService } from '../domain/worker-overview.js';
 import type { UsageService } from '../domain/usage.js';
 import type { BudgetService } from '../domain/budget.js';
 import type { AccountService } from '../domain/account.js';
@@ -73,6 +74,7 @@ function messageQuery(url: URL): MessageListQuery {
 export function createProjectsRouter(
   projects: ProjectService,
   workers: WorkerService,
+  overviews: WorkerOverviewService,
   dispatch: DispatchService,
   commands: CommandService,
   usage: UsageService,
@@ -143,6 +145,11 @@ export function createProjectsRouter(
 
   router.add('GET', '/v1/projects/:slug/workers/:workerId', ({ res, params }) => {
     sendJson(res, 200, workers.get(params.slug ?? '', params.workerId ?? ''));
+  });
+
+  // 工人详情聚合（P16 A2a）：只读，一次返回人设/权限/工具/技能/预算/会话/卡/频道。
+  router.add('GET', '/v1/projects/:slug/workers/:workerId/overview', ({ res, params }) => {
+    sendJson(res, 200, overviews.overview(params.slug ?? '', params.workerId ?? ''));
   });
 
   router.add('PATCH', '/v1/projects/:slug/workers/:workerId', async ({ req, res, params }) => {

@@ -11,6 +11,8 @@
  * 落库与 HTTP 映射在 `packages/service`（T2.3 起）。
  */
 import { z } from 'zod';
+import { CardStatusSchema } from './board.js';
+import { BudgetPeriodSchema } from './usage.js';
 
 export const WORKER_STATUSES = ['idle', 'running', 'waiting', 'attention', 'paused'] as const;
 export type WorkerStatus = (typeof WORKER_STATUSES)[number];
@@ -374,6 +376,17 @@ export interface WorkerPermissions {
   interruptChannel: boolean;
 }
 
+export const WorkerPermissionsSchema = z
+  .object({
+    createWorker: z.boolean(),
+    interruptOthers: z.boolean(),
+    manageTemplates: z.boolean(),
+    manageHandoffs: z.boolean(),
+    archiveChannel: z.boolean(),
+    interruptChannel: z.boolean(),
+  })
+  .strict();
+
 function toolObject(worker: Pick<Worker, 'tools'>): Record<string, unknown> {
   return typeof worker.tools === 'object' && worker.tools !== null ? (worker.tools as Record<string, unknown>) : {};
 }
@@ -382,14 +395,24 @@ function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
+export interface WorkerToolPolicy {
+  allow: string[];
+  deny: string[];
+}
+
+/** 抽出 worker.tools 的 allow/deny；overview 与执行层共用同一份解析。 */
+export function workerToolPolicy(worker: Pick<Worker, 'tools'>): WorkerToolPolicy {
+  const tools = toolObject(worker);
+  return { allow: stringList(tools.allow), deny: stringList(tools.deny) };
+}
+
 /**
  * 工具可见性/可执行性：`tools.deny` 优先，`tools.allow` 非空时只允许列表内。
  * 这是执行层裁剪；DSH 的 schema 可见性仍由 preset 决定（P2 已知边界）。
  */
 export function isWorkerToolAllowed(worker: Pick<Worker, 'tools'>, toolName: string): boolean {
-  const tools = toolObject(worker);
-  if (stringList(tools.deny).includes(toolName)) return false;
-  const allow = stringList(tools.allow);
+  const { allow, deny } = workerToolPolicy(worker);
+  if (deny.includes(toolName)) return false;
   return allow.length === 0 || allow.includes(toolName);
 }
 
@@ -411,3 +434,105 @@ export function workerPermissions(worker: Pick<Worker, 'kind' | 'tools'>): Worke
     interruptChannel: bit('interruptChannel', isHr),
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* 工人详情聚合（P16 A2a）：只读 worker overview                        */
+/* ------------------------------------------------------------------ */
+
+export const WORKER_TOOL_SOURCES = ['worker', 'template', 'none'] as const;
+export type WorkerToolSource = (typeof WORKER_TOOL_SOURCES)[number];
+export const WorkerToolSourceSchema = z.enum(WORKER_TOOL_SOURCES);
+
+export const WORKER_SKILL_DERIVATIONS = ['persona+skills-dir', 'persona', 'skills-dir', 'none'] as const;
+export type WorkerSkillDerivation = (typeof WORKER_SKILL_DERIVATIONS)[number];
+export const WorkerSkillDerivationSchema = z.enum(WORKER_SKILL_DERIVATIONS);
+
+export const WorkerOverviewToolsSchema = z
+  .object({
+    allow: z.array(z.string()),
+    deny: z.array(z.string()),
+    source: WorkerToolSourceSchema,
+  })
+  .strict();
+
+export const WorkerOverviewSkillsSchema = z
+  .object({
+    declared: z.array(z.string()),
+    available: z.array(z.string()),
+    derivation: WorkerSkillDerivationSchema,
+  })
+  .strict();
+
+export const WorkerOverviewBudgetSchema = z
+  .object({
+    totalCents: z.number().int().nullable(),
+    perTaskCents: z.number().int().nullable(),
+    period: BudgetPeriodSchema,
+    spentCents: z.number().int(),
+    remainingCents: z.number().int().nullable(),
+  })
+  .strict();
+
+export const WorkerOverviewUsageSchema = z
+  .object({
+    totalCents: z.number().int(),
+    todayCents: z.number().int(),
+    weekCents: z.number().int(),
+  })
+  .strict();
+
+export const WorkerOverviewSessionSchema = z
+  .object({
+    sessionId: z.string().min(1),
+    startedAt: z.string().min(1),
+    endedAt: z.string().nullable(),
+    exitReason: WorkerSessionExitReasonSchema.nullable(),
+  })
+  .strict();
+
+export const WorkerOverviewCardSchema = z
+  .object({
+    boardId: z.string().min(1),
+    boardName: z.string().min(1),
+    columnId: z.string().min(1),
+    columnName: z.string().min(1),
+    cardId: z.string().min(1),
+    title: z.string(),
+    status: CardStatusSchema,
+  })
+  .strict();
+
+export const WorkerOverviewChannelSchema = z
+  .object({
+    channelId: z.string().min(1),
+    name: z.string().min(1),
+    listenLevel: ListenLevelSchema,
+    archivedAt: z.string().nullable(),
+  })
+  .strict();
+
+export const WorkerOverviewSchema = z
+  .object({
+    worker: WorkerSchema,
+    permissions: WorkerPermissionsSchema,
+    tools: WorkerOverviewToolsSchema,
+    skills: WorkerOverviewSkillsSchema,
+    /** 无 worker_budget 行时为 null（不返回伪造的默认值）。 */
+    budget: WorkerOverviewBudgetSchema.nullable(),
+    usage: WorkerOverviewUsageSchema,
+    sessions: z.array(WorkerOverviewSessionSchema).max(10),
+    cards: z.array(WorkerOverviewCardSchema),
+    channels: z.array(WorkerOverviewChannelSchema),
+    /** A3 接 roleplay；A2a 固定 null。 */
+    roleplay: z.null(),
+  })
+  .strict();
+
+export type WorkerOverviewTools = z.infer<typeof WorkerOverviewToolsSchema>;
+export type WorkerOverviewSkills = z.infer<typeof WorkerOverviewSkillsSchema>;
+export type WorkerOverviewBudget = z.infer<typeof WorkerOverviewBudgetSchema>;
+export type WorkerOverviewUsage = z.infer<typeof WorkerOverviewUsageSchema>;
+export type WorkerOverviewSession = z.infer<typeof WorkerOverviewSessionSchema>;
+export type WorkerOverviewCard = z.infer<typeof WorkerOverviewCardSchema>;
+export type WorkerOverviewChannel = z.infer<typeof WorkerOverviewChannelSchema>;
+export type WorkerOverview = z.infer<typeof WorkerOverviewSchema>;
