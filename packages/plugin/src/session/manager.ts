@@ -1,5 +1,6 @@
 import path from 'node:path';
 import os from 'node:os';
+import { randomUUID } from 'node:crypto';
 import type {
   WaitReason,
   WorkerSessionCreateInput,
@@ -298,7 +299,14 @@ export class WorkerSessionManager {
       ...(this.options.permissionPreset ? { permissionPreset: this.options.permissionPreset } : {}),
       warn: (message) => this.options.logger.warn(message),
     });
-    const handle = await this.options.agents.create(this.createOptions(spec, setup));
+    // DSH 的自动 sessionId（session-1、session-2…）是进程内计数器；宿主重启后
+    // 计数器归零，会和磁盘上已有会话撞名（SessionAlreadyExistsError）。工人会话
+    // 必须显式分配全局唯一 id，否则重启后第一条派工会直接 dead letter。
+    const sessionId = spec.sessionId ?? `session-${randomUUID()}`;
+    const handle = await this.options.agents.create({
+      ...this.createOptions(spec, setup),
+      sessionId,
+    });
     const info: WorkerSessionInfo = {
       project: spec.project,
       workerId: spec.workerId,

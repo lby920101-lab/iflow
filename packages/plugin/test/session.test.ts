@@ -271,7 +271,8 @@ describe('worker session manager', () => {
     const info = await sessionsManager.create(spec());
 
     expect(info.workerId).toBe('w1');
-    expect(info.sessionId).toBe('sess-1');
+    const createdSessionId = info.sessionId;
+    expect(createdSessionId).toMatch(/^session-[0-9a-f-]{36}$/u);
     expect(info.statusVersion).toBe(1);
     expect(info.cwd).toBe(path.resolve('D:/work/w1'));
     expect(agents.mounts).toEqual(['standard']);
@@ -286,10 +287,10 @@ describe('worker session manager', () => {
     expect(sessions.starts[0]).toMatchObject({
       project: 'demo',
       workerId: 'w1',
-      input: { sessionId: 'sess-1', cwd: path.resolve('D:/work/w1') },
+      input: { sessionId: createdSessionId, cwd: path.resolve('D:/work/w1') },
     });
-    expect(sessions.starts[0]?.input.logRef).toContain('sess-1');
-    expect(sessionsManager.info('w1')?.sessionId).toBe('sess-1');
+    expect(sessions.starts[0]?.input.logRef).toContain(createdSessionId);
+    expect(sessionsManager.info('w1')?.sessionId).toBe(createdSessionId);
     await sessionsManager.disposeAll();
   });
 
@@ -300,26 +301,26 @@ describe('worker session manager', () => {
       logger: silentLogger,
       permissionPreset: 'danger-full-access',
     });
-    await sessionsManager.create(spec());
-    expect(agents.permissionCalls).toEqual([{ session: { id: 'sess-1' }, name: 'danger-full-access' }]);
+    const info = await sessionsManager.create(spec());
+    expect(agents.permissionCalls).toEqual([{ session: { id: info.sessionId }, name: 'danger-full-access' }]);
     await sessionsManager.disposeAll();
   });
 
   it('attaches an existing session and mounts the preset again (resume 重挂)', async () => {
     const agents = new FakeAgents();
     const sessionsManager = manager(agents);
-    await sessionsManager.create(spec());
+    const created = await sessionsManager.create(spec());
     await sessionsManager.dispose('w1');
     agents.mounts.length = 0;
 
     const info = await sessionsManager.attach({
       workerId: 'w1',
-      sessionId: 'sess-1',
+      sessionId: created.sessionId,
       cwd: path.resolve('D:/work/w1'),
       presetId: 'standard',
     });
-    expect(info.sessionId).toBe('sess-1');
-    expect(agents.resumeCalls[0]?.resumeSessionId).toBe('sess-1');
+    expect(info.sessionId).toBe(created.sessionId);
+    expect(agents.resumeCalls[0]?.resumeSessionId).toBe(created.sessionId);
     expect(agents.mounts).toEqual(['standard']);
     await sessionsManager.disposeAll();
   });
@@ -443,7 +444,7 @@ describe('worker session manager', () => {
     const agents = new FakeAgents();
     const status = new FakeStatusSync();
     const sessionsManager = manager(agents, status);
-    await sessionsManager.create(spec());
+    const created = await sessionsManager.create(spec());
     const sending = sessionsManager.send('w1', 'long');
     await waitFor(() => agents.last.messages.length === 1);
 
@@ -455,7 +456,7 @@ describe('worker session manager', () => {
     expect(agents.agents[0]?.cancels.length).toBeGreaterThan(0);
     expect(agents.resumeCalls).toHaveLength(1);
     expect(status.state.status).toBe('idle');
-    expect(sessionsManager.info('w1')?.sessionId).toBe('sess-1');
+    expect(sessionsManager.info('w1')?.sessionId).toBe(created.sessionId);
     await sessionsManager.disposeAll();
   });
 
@@ -697,7 +698,7 @@ describe('usage ledger wiring (T4.1)', () => {
 
     expect(usageSync.samples).toHaveLength(1);
     expect(usageSync.samples[0]).toMatchObject({
-      sessionId: 'sess-1',
+      sessionId: agent.id,
       seq: 5,
       model: 'deepseek-flash',
       usage: { inputTokens: 10, outputTokens: 2, cacheReadTokens: 3 },

@@ -427,7 +427,9 @@ describe('dispatch runner (T2.11)', () => {
     expect(events).toContain('claimed');
     expect(events).toContain('turn');
     expect(client.settleBodies[0]?.outcome).toBe('done');
-    expect(sessions.starts).toEqual([{ project: 'demo', workerId: 'w1', sessionId: 'sess-1' }]);
+    expect(sessions.starts).toHaveLength(1);
+    expect(sessions.starts[0]).toMatchObject({ project: 'demo', workerId: 'w1' });
+    expect(sessions.starts[0]?.sessionId).toMatch(/^session-[0-9a-f-]{36}$/u);
     const message = agents.last.messages[0];
     expect(message).toBeDefined();
     const text = Array.isArray(message?.content) ? message.content.map((block) => block.text).join('') : '';
