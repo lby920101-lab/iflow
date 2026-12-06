@@ -61,6 +61,19 @@ async function createWorker(service: StartedService, name: string, slug = 'demo'
   return (await response.json()) as Worker;
 }
 
+async function setRoleplay(
+  service: StartedService,
+  worker: Worker,
+  roleplay: { enabled: boolean; style?: string | null },
+  slug = 'demo',
+): Promise<void> {
+  const response = await api(service, `/v1/projects/${slug}/workers/${worker.id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ roleplay }),
+  });
+  expect(response.status).toBe(200);
+}
+
 async function setStatus(
   service: StartedService,
   worker: Worker,
@@ -333,6 +346,34 @@ describe('发送路径与监听级别（T3.2/T3.3）', () => {
     });
     expect(goodRef.status).toBe(201);
     expect(((await goodRef.json()) as { message: Message }).message.refs).toEqual([firstBody.message.id]);
+  });
+
+  it('injects roleplay style into channel fan-out only when the worker enabled it', async () => {
+    const home = tempHome();
+    const service = await start(home);
+    await createProject(service);
+    const alice = await createWorker(service, 'Alice');
+    const bob = await createWorker(service, 'Bob');
+    const carol = await createWorker(service, 'Carol');
+    await setRoleplay(service, bob, { enabled: true, style: '像同事聊天，先给结论。' });
+    await setRoleplay(service, carol, { enabled: false, style: '不应出现' });
+    const channel = await createChannel(service, { name: '风格', createdBy: alice.id, memberIds: [bob.id, carol.id] });
+
+    const sent = await send(service, channel.id, { body: '进度如何？', sender: alice.id });
+    expect(sent.status).toBe(201);
+    const sentBody = (await sent.json()) as { message: Message };
+    const view = await queue(service);
+    const requests = view.requests.filter((request) => request.sourceRef === sentBody.message.id);
+    const bobRequest = requests.find((request) => request.workerId === bob.id);
+    const carolRequest = requests.find((request) => request.workerId === carol.id);
+    const bobPayload = bobRequest?.payload as { text?: string; roleplayStyle?: string | null };
+    const carolPayload = carolRequest?.payload as { text?: string; roleplayStyle?: string | null };
+    expect(bobPayload.text).toContain('【频道表达风格】');
+    expect(bobPayload.text).toContain('像同事聊天，先给结论。');
+    expect(bobPayload.text).toContain('只影响你在这个频道里的表达方式');
+    expect(bobPayload.roleplayStyle).toBe('像同事聊天，先给结论。');
+    expect(carolPayload.text).not.toContain('频道表达风格');
+    expect(carolPayload.roleplayStyle).toBeNull();
   });
 
   it('keeps silent messages searchable but never pushes them', async () => {

@@ -449,6 +449,10 @@ export class DispatchRunner {
     };
   }
 
+  /**
+   * P17：roleplay 由服务在每条频道派工文本里注入，session setup 不再传 roleplay，
+   * 避免风格设定常驻会话、影响任务思考与工具选择。
+   */
   private async ensureSession(project: Project, worker: Worker) {
     const existing = this.options.sessions.info(worker.id);
     if (existing) return existing;
@@ -475,7 +479,6 @@ export class DispatchRunner {
         sessionId: current.sessionId,
         cwd: current.cwd,
         presetId,
-        roleplay: worker.roleplay,
         ...agentOptions,
         statusVersion: worker.statusVersion,
       });
@@ -485,7 +488,6 @@ export class DispatchRunner {
       workerId: worker.id,
       cwd: worker.workspacePath,
       presetId,
-      roleplay: worker.roleplay,
       ...agentOptions,
       statusVersion: worker.statusVersion,
     });

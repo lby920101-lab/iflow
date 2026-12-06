@@ -549,17 +549,23 @@ export class ChannelService {
     senderName: string,
   ): string[] {
     const mentioned = new Set(message.mentions);
+    const workersById = new Map(this.deps.workers.list(slug).map((worker) => [worker.id, worker]));
     const recipients = repo
       .listMembers(channel.id)
       .filter((member) => member.workerId !== message.sender)
       .filter((member) => shouldDeliver(member.listenLevel, mentioned.has(member.workerId)));
-    const text = [
-      `【频道 ${channel.name}（${channel.id}）· #${message.seq}】${senderName}: ${message.body}`,
-      `回复请用 message_send 工具（channelId=${channel.id}）。`,
-    ].join('\n');
-
     const deliveredTo: string[] = [];
     for (const member of recipients) {
+      const roleplay = workersById.get(member.workerId)?.roleplay;
+      const style = roleplay?.enabled ? (roleplay.style ?? '').trim() : '';
+      // P17：roleplay 只进频道派工文本，不进会话 setup；技术判断/工具/卡片保持原样。
+      const roleplayHint = style.length > 0
+        ? `【频道表达风格】${style}\n（只影响你在这个频道里的表达方式；技术判断、工具调用、卡片/代码/评审内容保持专业原样。目标是让人类同事一眼看懂。）\n\n`
+        : '';
+      const text = [
+        `${roleplayHint}【频道 ${channel.name}（${channel.id}）· #${message.seq}】${senderName}: ${message.body}`,
+        `回复请用 message_send 工具（channelId=${channel.id}）。`,
+      ].join('\n');
       try {
         this.deps.dispatch.enqueue(slug, {
           workerId: member.workerId,
@@ -576,6 +582,7 @@ export class ChannelService {
             sender: message.sender,
             senderName,
             mentions: message.mentions,
+            roleplayStyle: style.length > 0 ? style : null,
           },
         });
         deliveredTo.push(member.workerId);
