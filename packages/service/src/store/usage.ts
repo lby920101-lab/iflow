@@ -70,6 +70,21 @@ export interface UsageAggregateRow {
   cache_write_tokens: number;
 }
 
+export interface UsageTurnRow {
+  worker_id: string;
+  worker_name: string;
+  session_id: string;
+  turn: number;
+  cost_micros: number;
+  cost_cents: number;
+  context_tokens: number;
+  steps: number;
+  cold_miss: number;
+  output_tokens: number;
+  started_at: string;
+  ended_at: string;
+}
+
 function toRecord(row: UsageRecordRow): UsageRecord {
   return {
     id: row.id,
@@ -133,6 +148,8 @@ export interface UsageRepository {
   sumCostMicrosSince(workerId: string, since: string): number;
   aggregate(by: 'worker' | 'day' | 'model', from: string, to: string, workerId?: string): UsageAggregateRow[];
   countByRange(from: string, to: string): number;
+  /** P2-1：按 worker/session/turn 聚合，cost 降序；只取 kind=usage 且 turn/session 非空。 */
+  listTurns(query: { workerId?: string; since?: string; limit: number }): UsageTurnRow[];
 }
 
 export function createUsageRepository(db: DatabaseSync, projectId: string): UsageRepository {
@@ -303,6 +320,59 @@ export function createUsageRepository(db: DatabaseSync, projectId: string): Usag
         .prepare(`SELECT COUNT(*) AS count FROM usage_record WHERE project_id = ? AND at >= ? AND at < ?`)
         .get(projectId, from, to) as unknown as { count: number };
       return Number(row.count);
+    },
+    listTurns: (query) => {
+      const conditions = [
+        'u.project_id = ?',
+        `u.kind = 'usage'`,
+        'u.turn IS NOT NULL',
+        'u.session_id IS NOT NULL',
+      ];
+      const values: Array<string | number> = [projectId];
+      if (query.workerId !== undefined) {
+        conditions.push('u.worker_id = ?');
+        values.push(query.workerId);
+      }
+      if (query.since !== undefined) {
+        conditions.push('u.at >= ?');
+        values.push(query.since);
+      }
+      values.push(Math.min(Math.max(1, Math.trunc(query.limit)), 1_000));
+      const rows = db
+        .prepare(
+          `SELECT u.worker_id,
+                  COALESCE(w.name, u.worker_id) AS worker_name,
+                  u.session_id,
+                  u.turn,
+                  COALESCE(SUM(u.cost_micros), 0) AS cost_micros,
+                  COALESCE(SUM(u.cost_cents), 0) AS cost_cents,
+                  COALESCE(MAX(u.input_tokens + u.cache_read_tokens), 0) AS context_tokens,
+                  COUNT(*) AS steps,
+                  COALESCE(SUM(CASE WHEN u.cache_read_tokens = 0 AND u.input_tokens > 0 THEN 1 ELSE 0 END), 0) AS cold_miss,
+                  COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
+                  MIN(u.at) AS started_at,
+                  MAX(u.at) AS ended_at
+             FROM usage_record u
+             LEFT JOIN worker w ON w.id = u.worker_id AND w.project_id = u.project_id
+            WHERE ${conditions.join(' AND ')}
+            GROUP BY u.worker_id, u.session_id, u.turn
+            ORDER BY cost_micros DESC, u.turn DESC
+            LIMIT ?`,
+        )
+        .all(...values) as unknown as UsageTurnRow[];
+      return rows.map((row) => ({
+        ...row,
+        worker_id: String(row.worker_id),
+        worker_name: String(row.worker_name),
+        session_id: String(row.session_id),
+        turn: Number(row.turn),
+        cost_micros: Number(row.cost_micros),
+        cost_cents: Number(row.cost_cents),
+        context_tokens: Number(row.context_tokens),
+        steps: Number(row.steps),
+        cold_miss: Number(row.cold_miss),
+        output_tokens: Number(row.output_tokens),
+      }));
     },
   };
 }

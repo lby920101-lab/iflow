@@ -148,6 +148,21 @@ const boardPath = (slug, boardId) => `${projectPath(slug)}/boards/${encodeURICom
 const wikiPath = (slug, pageId) => `${projectPath(slug)}/wiki/pages/${encodeURIComponent(pageId)}`;
 const channelPath = (slug, channelId) => `${projectPath(slug)}/channels/${encodeURIComponent(channelId)}`;
 
+async function endActiveSession(client, slug, workerId) {
+  try {
+    const sessions = await client.get(`${projectPath(slug)}/workers/${encodeURIComponent(workerId)}/sessions`);
+    const active = (sessions.items ?? []).find((session) => session.endedAt === null);
+    if (!active) return false;
+    await client.post(
+      `${projectPath(slug)}/workers/${encodeURIComponent(workerId)}/sessions/${encodeURIComponent(active.sessionId)}/end`,
+      { exitReason: 'turn_end' },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function getProject(client, slug) {
   try {
     return await client.get(projectPath(slug));
@@ -248,7 +263,7 @@ function analyze(state, options) {
     }
     for (const card of cards) {
       if (card.status === 'done' && !card.archivedAt) {
-        doneCards.push({ id: card.id, title: card.title, boardId: board.id, board: board.name, column: cardLocation(board, card), rev: card.rev });
+        doneCards.push({ id: card.id, title: card.title, boardId: board.id, board: board.name, column: cardLocation(board, card), rev: card.rev, assignee: card.assignee ?? null });
       }
     }
   }
@@ -508,6 +523,12 @@ async function close(client, options) {
   // 3) 失效 wiki 归档。
   for (const page of obsolete) {
     await client.post(`${wikiPath(options.slug, page.id)}/archive`, { author: 'lifecycle' });
+  }
+
+  // 2.5) P0-1：done 卡的工人任务会话结束，避免会话随工人寿命继续增长。
+  if (options.apply) {
+    const assignees = [...new Set(analysis.doneCards.map((card) => card.assignee).filter(Boolean))];
+    for (const workerId of assignees) await endActiveSession(client, options.slug, workerId);
   }
 
   // 4) 收尾页先写（频道归档后仍可读）。

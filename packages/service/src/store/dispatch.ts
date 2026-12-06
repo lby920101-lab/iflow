@@ -126,7 +126,13 @@ export interface DispatchRepository {
   requeueLeasedRequests(lease: DispatchLease, nowIso: string, maxAttempts: number): WorkRequest[];
   failLeasedRequests(lease: DispatchLease, nowIso: string): WorkRequest[];
   finishLeasedRequests(lease: DispatchLease, status: 'done' | 'failed', nowIso: string): WorkRequest[];
-  retryLeasedRequests(lease: DispatchLease, nowIso: string, nextAttemptAt: string, maxAttempts: number): WorkRequest[];
+  retryLeasedRequests(
+    lease: DispatchLease,
+    nowIso: string,
+    nextAttemptAt: string,
+    maxAttempts: number,
+    deadReason?: string,
+  ): WorkRequest[];
 }
 
 export function createDispatchRepository(db: DatabaseSync, projectId: string): DispatchRepository {
@@ -385,7 +391,7 @@ export function createDispatchRepository(db: DatabaseSync, projectId: string): D
       }
       return updated;
     },
-    retryLeasedRequests: (lease, nowIso, nextAttemptAt, maxAttempts) => {
+    retryLeasedRequests: (lease, nowIso, nextAttemptAt, maxAttempts, deadReason) => {
       const updated: WorkRequest[] = [];
       for (const id of lease.requestIds) {
         const request = selectRequest(id);
@@ -393,7 +399,7 @@ export function createDispatchRepository(db: DatabaseSync, projectId: string): D
         if (request.attempts >= maxAttempts) {
           db.prepare(
             `UPDATE work_request SET status = 'dead', defer_reason = ?, settled_at = ? WHERE id = ? AND project_id = ?`,
-          ).run('max_attempts', nowIso, id, projectId);
+          ).run(deadReason ?? 'max_attempts', nowIso, id, projectId);
         } else {
           db.prepare(
             `UPDATE work_request SET status = 'queued', next_attempt_at = ?, settled_at = NULL WHERE id = ? AND project_id = ?`,

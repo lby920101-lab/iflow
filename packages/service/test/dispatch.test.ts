@@ -419,6 +419,71 @@ describe('settle 契约', () => {
     expect((await claim(service, worker.id)).status).toBe(204);
   });
 
+  it('keeps a timed-out request retrying past maxAttempts and dead-letters with max_timeout_attempts', async () => {
+    const home = tempHome();
+    const service = await start(home, { mergeWindowMs: 0, maxAttempts: 2, maxTimeoutAttempts: 3 });
+    await createProject(service);
+    const worker = await createWorker(service);
+    await enqueue(service, worker.id, { dedupeKey: 'timeout-retry' });
+
+    const statuses: string[] = [];
+    let last: DispatchSettleResponse | undefined;
+    for (let i = 0; i < 3; i += 1) {
+      const claimed = (await (await claim(service, worker.id)).json()) as DispatchClaimResponse;
+      expect(claimed.requests[0]?.attempts).toBe(i + 1);
+      const settleResponse = await settle(service, claimed.lease.id, {
+        outcome: 'retry',
+        retryAfterMs: 0,
+        reason: 'timeout',
+      });
+      const settledBody = await settleResponse.json();
+      if (!settleResponse.ok) throw new Error(`settle ${settleResponse.status}: ${JSON.stringify(settledBody)}`);
+      last = settledBody as DispatchSettleResponse;
+      statuses.push(last.requests[0]?.status ?? '');
+    }
+
+    // maxAttempts=2 会在第 2 次就判死；超时走的是独立的 maxTimeoutAttempts 预算。
+    expect(statuses).toEqual(['queued', 'queued', 'dead']);
+    expect(last?.requests[0]?.deferReason).toBe('max_timeout_attempts');
+    // dead 之后不再被 claim
+    expect((await claim(service, worker.id)).status).toBe(204);
+  });
+
+  it('writes a channel system message when a request dies, so failures are not silent', async () => {
+    const home = tempHome();
+    const service = await start(home, { mergeWindowMs: 0, maxAttempts: 1 });
+    await createProject(service);
+    const worker = await createWorker(service);
+
+    const channelRes = await api(service, '/v1/projects/demo/channels', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'task' }),
+    });
+    expect(channelRes.status).toBe(201);
+    const channel = (await channelRes.json()) as { id: string };
+    await api(service, `/v1/projects/demo/channels/${channel.id}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ body: '这条任务会死', sender: 'user', kind: 'user' }),
+    });
+
+    await enqueue(service, worker.id, {
+      dedupeKey: 'dead-notice',
+      source: 'channel',
+      payload: { channelId: channel.id },
+    });
+    const claimed = (await (await claim(service, worker.id)).json()) as DispatchClaimResponse;
+    const settled = (await (await settle(service, claimed.lease.id, { outcome: 'retry', retryAfterMs: 0 })).json()) as DispatchSettleResponse;
+    expect(settled.requests[0]?.status).toBe('dead');
+
+    const list = (await (await api(service, `/v1/projects/demo/channels/${channel.id}/messages`)).json()) as {
+      items: Array<{ kind: string; body: string; sender: string }>;
+    };
+    const notice = list.items.find((item) => item.kind === 'system');
+    expect(notice).toBeDefined();
+    expect(notice?.body).toContain('重试');
+    expect(notice?.body).toContain(settled.requests[0]?.id ?? '');
+  });
+
   it('rejects settle for an expired lease without reviving the request', async () => {
     const home = tempHome();
     const service = await start(home, { mergeWindowMs: 0, leaseTtlMs: 20 });

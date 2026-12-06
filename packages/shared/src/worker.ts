@@ -12,7 +12,7 @@
  */
 import { z } from 'zod';
 import { CardStatusSchema } from './board.js';
-import { BudgetPeriodSchema } from './usage.js';
+import { BudgetPeriodSchema, UsageTurnCostSchema } from './usage.js';
 
 export const WORKER_STATUSES = ['idle', 'running', 'waiting', 'attention', 'paused'] as const;
 export type WorkerStatus = (typeof WORKER_STATUSES)[number];
@@ -222,6 +222,19 @@ export type Roleplay = z.infer<typeof RoleplaySchema>;
 export type RoleplayPatch = z.infer<typeof RoleplayPatchSchema>;
 export const DEFAULT_ROLEPLAY: Roleplay = { enabled: false, style: null };
 
+/** P0-1：会话策略；perTask=true 时按 sourceRef 切任务会话。 */
+export const WorkerSessionPolicySchema = z
+  .object({
+    perTask: z.boolean().default(false),
+  })
+  .strict();
+export const DEFAULT_WORKER_SESSION_POLICY: WorkerSessionPolicy = { perTask: false };
+export type WorkerSessionPolicy = z.infer<typeof WorkerSessionPolicySchema>;
+export function normalizeSessionPolicy(value: unknown): WorkerSessionPolicy {
+  const parsed = WorkerSessionPolicySchema.safeParse(value ?? {});
+  return parsed.success ? parsed.data : { ...DEFAULT_WORKER_SESSION_POLICY };
+}
+
 /** 旧行 `{}` / 坏 JSON / null 一律回落默认关，避免迁移后读不出来。 */
 export function normalizeRoleplay(value: unknown): Roleplay {
   const parsed = RoleplaySchema.safeParse(value ?? {});
@@ -245,6 +258,7 @@ export const WorkerSchema = z
     tools: JsonObjectSchema,
     listenPolicy: JsonObjectSchema,
     roleplay: RoleplaySchema,
+    sessionPolicy: WorkerSessionPolicySchema,
     status: WorkerStatusSchema,
     waitReason: WaitReasonSchema.nullable(),
     waitUntil: z.string().datetime({ offset: true }).nullable(),
@@ -268,6 +282,7 @@ export const WorkerCreateSchema = z
     tools: JsonObjectSchema.optional(),
     listenPolicy: JsonObjectSchema.optional(),
     roleplay: RoleplaySchema.optional(),
+    sessionPolicy: WorkerSessionPolicySchema.optional(),
     /** 高级用法：覆盖工作区；默认 `<project.root>/files/workers/<workerId>`。 */
     workspacePath: z.string().min(1).optional(),
     accountId: z.string().min(1).nullable().optional(),
@@ -286,6 +301,7 @@ export const WorkerPatchSchema = z
     tools: JsonObjectSchema.optional(),
     listenPolicy: JsonObjectSchema.optional(),
     roleplay: RoleplayPatchSchema.optional(),
+    sessionPolicy: WorkerSessionPolicySchema.optional(),
     accountId: z.string().min(1).nullable().optional(),
   })
   .strict();
@@ -330,6 +346,23 @@ export const WorkerSessionEndSchema = z
   .object({
     exitReason: WorkerSessionExitReasonSchema,
     lastLogRef: z.string().min(1).nullable().optional(),
+  })
+  .strict();
+
+export const WorkerSessionTaskSwitchSchema = z
+  .object({
+    from: z.string().nullable(),
+    to: z.string().min(1),
+    taskKey: z.string().min(1).max(500),
+  })
+  .strict();
+
+export const WorkerSessionTaskSwitchFailedSchema = z
+  .object({
+    from: z.string().nullable(),
+    to: z.string().min(1),
+    taskKey: z.string().min(1).max(500),
+    reason: z.string().min(1).max(2_000),
   })
   .strict();
 
@@ -552,6 +585,8 @@ export const WorkerOverviewSchema = z
     /** 无 worker_budget 行时为 null（不返回伪造的默认值）。 */
     budget: WorkerOverviewBudgetSchema.nullable(),
     usage: WorkerOverviewUsageSchema,
+    /** P2-1：最近 24h 最贵 10 个 turn。 */
+    costTurns: z.array(UsageTurnCostSchema).max(10),
     sessions: z.array(WorkerOverviewSessionSchema).max(10),
     cards: z.array(WorkerOverviewCardSchema),
     channels: z.array(WorkerOverviewChannelSchema),

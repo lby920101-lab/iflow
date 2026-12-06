@@ -272,7 +272,13 @@ export function createBoardTools(runtime: ToolRuntime): HostToolDefinition[] {
             method: 'PATCH',
             body,
           });
-          return result(true, `已更新「${card.title}」（rev=${card.rev}）。`, cardSummary(card));
+          // P1-2 输出卫生：长 detail 会长期留在所有人的上下文里，提示改用文件/wiki 链接。
+          const detailArg = stringArg(args, 'detail');
+          const hint =
+            detailArg !== undefined && detailArg.length > 8_000
+              ? `（提示：detail ${detailArg.length} 字符，建议 ≤2000；长文放文件/wiki，卡里给链接。）`
+              : '';
+          return result(true, `已更新「${card.title}」（rev=${card.rev}）。${hint}`, cardSummary(card));
         } catch (error) {
           return failure(`${toMessage(error)}${conflictHint(error)}`);
         }

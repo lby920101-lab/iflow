@@ -30,6 +30,13 @@ export const DEFAULT_MAX_MERGE_REQUESTS = 20;
 export const DEFAULT_LEASE_TTL_MS = 5 * 60_000;
 /** 同一请求最多派工次数，超过进 dead letter。 */
 export const DEFAULT_MAX_ATTEMPTS = 3;
+/**
+ * 超时类重试的独立上限（settle 带 `reason: 'timeout'` 时用它）。
+ *
+ * turn 超时 ≠ 任务失败：一次 15 分钟的 turn 被中断，往往已经做了大半工作，
+ * 用 3 次预算把它判死会让人以为"任务没人管"。给更宽的重试预算，dead 原因也单独记。
+ */
+export const DEFAULT_MAX_TIMEOUT_ATTEMPTS = 6;
 /** claim 长轮询上限（overall.md §3.3：无活挂起 ≤25s）。 */
 export const DEFAULT_CLAIM_LONG_POLL_MS = 25_000;
 
@@ -117,6 +124,12 @@ export const DispatchSettleSchema = z
     error: z.string().max(2_000).optional(),
     /** retry 的退避；插件按失败分类给出（5s/30s/2m）。 */
     retryAfterMs: z.number().int().min(0).max(3_600_000).optional(),
+    /**
+     * retry 的失败类别（缺省 `error`）。
+     * - `timeout`：turn 超时被中断，进度大概率还在，按更宽的 `maxTimeoutAttempts` 计；
+     * - `error`：网络/5xx/服务异常，按 `maxAttempts` 计。
+     */
+    reason: z.enum(['timeout', 'error']).optional(),
   })
   .strict();
 

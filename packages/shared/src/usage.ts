@@ -94,6 +94,37 @@ export const UsageRecordSchema = z
 
 export type UsageRecord = z.infer<typeof UsageRecordSchema>;
 
+/** 每 turn 成本投影（P2-1）：按 worker/session/turn 聚合 usage_record。 */
+export const USAGE_TURN_COST_REASONS = ['deep_context', 'cold_miss', 'many_steps', 'output_heavy', 'normal'] as const;
+export type UsageTurnCostReason = (typeof USAGE_TURN_COST_REASONS)[number];
+export const UsageTurnCostReasonSchema = z.enum(USAGE_TURN_COST_REASONS);
+
+export const UsageTurnCostSchema = z
+  .object({
+    workerId: z.string().min(1),
+    workerName: z.string().min(1),
+    sessionId: z.string().min(1),
+    turn: z.number().int().nonnegative(),
+    costMicros: z.number().int(),
+    costCents: z.number().int(),
+    /** turn 内单步 input + cache_read 的峰值。 */
+    contextTokens: z.number().int().nonnegative(),
+    steps: z.number().int().positive(),
+    /** cache_read=0 且 input>0 的步数。 */
+    coldMiss: z.number().int().nonnegative(),
+    outputTokens: z.number().int().nonnegative(),
+    startedAt: z.string().min(1),
+    endedAt: z.string().min(1),
+    reason: UsageTurnCostReasonSchema,
+  })
+  .strict();
+
+export const UsageTurnCostListSchema = z.object({
+  items: z.array(UsageTurnCostSchema),
+});
+
+export type UsageTurnCost = z.infer<typeof UsageTurnCostSchema>;
+
 /** 一次 ingest 的结果：新增/幂等命中/本次折算金额。 */
 export const UsageIngestResponseSchema = z
   .object({

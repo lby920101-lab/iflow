@@ -21,7 +21,14 @@ import { createUserMessage } from './messages.js';
 import { createPresetSetup, type AgentSetup } from './preset.js';
 import { attachUsageCollector, type UsageSample } from './usage.js';
 
-export const DEFAULT_TURN_TIMEOUT_MS = 5 * 60_000;
+/**
+ * 单 turn 等待上限，超时先 cancel 再按 retry 重投（历史见 ADR 的成本治理）。
+ *
+ * 5 分钟只够小问答：一条"改代码 + 跑测试"的指令实测 40+ 步、8–12 分钟，
+ * 被迫中断后会重投同一段文本，worker 重做一遍（一次 ¥0.8–0.9），3 次后请求 dead。
+ * 15 分钟覆盖绝大多数真实 turn；确实要更长的项目用 `dispatch.turnTimeoutMs` 覆盖。
+ */
+export const DEFAULT_TURN_TIMEOUT_MS = 15 * 60_000;
 
 export class WorkerSessionError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
@@ -113,6 +120,8 @@ export interface WorkerSessionSpec {
   statusVersion?: number;
   /** DSH 会话日志引用；缺省按 DSH_HOME/cwd/sessionId 推导（T2.5）。 */
   logRef?: string;
+  /** P0-1：当前会话绑定的任务引用（work_request.sourceRef）。 */
+  taskRef?: string;
   /** preset 挂载后的附加组装（T2.4 工具策略）。 */
   extraSetup?: AgentSetup;
   /**
@@ -135,6 +144,10 @@ export interface WorkerSessionInfo {
   statusVersion: number;
   /** DSH 会话日志目录/文件引用（T2.5 索引）。 */
   logRef: string;
+  /** P0-1：当前会话绑定的任务引用。 */
+  taskRef?: string;
+  /** P0-3：最近一步的上下文规模（input + cache read），用于阈值切会话。 */
+  contextTokens?: number;
 }
 
 /** `worker_wait` 工具登记的等待（turn 结束后生效）。 */
@@ -318,6 +331,7 @@ export class WorkerSessionManager {
       presetId: spec.presetId,
       statusVersion: spec.statusVersion ?? 1,
       logRef: spec.logRef ?? defaultLogRef(handle.agent.id, spec.cwd),
+      ...(spec.taskRef === undefined ? {} : { taskRef: spec.taskRef }),
     };
     try {
       await this.registerSession(info);
@@ -350,6 +364,7 @@ export class WorkerSessionManager {
       presetId: spec.presetId,
       statusVersion: spec.statusVersion ?? 1,
       logRef: spec.logRef ?? defaultLogRef(handle.agent.id, spec.cwd),
+      ...(spec.taskRef === undefined ? {} : { taskRef: spec.taskRef }),
     };
     try {
       await this.registerSession(info);
@@ -416,6 +431,7 @@ export class WorkerSessionManager {
         cwd: info.cwd,
         presetId: info.presetId,
         statusVersion: info.statusVersion,
+        ...(info.taskRef === undefined ? {} : { taskRef: info.taskRef }),
       });
       await this.resetToIdle(workerId).catch(() => undefined);
       return attached;
@@ -425,6 +441,38 @@ export class WorkerSessionManager {
     });
     entry.restarting = task;
     return task;
+  }
+
+  /** P0-1：结束当前任务会话；end 失败则保留本地会话并返回失败（最多重试 1 次）。 */
+  async end(
+    workerId: string,
+    exitReason: WorkerSessionEndInput['exitReason'] = 'turn_end',
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    const entry = this.sessions.get(workerId);
+    if (!entry) return { ok: true };
+    const info = entry.info;
+    let lastError = '';
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        if (this.options.sessions?.end) {
+          await this.options.sessions.end(info.project, info.workerId, info.sessionId, {
+            exitReason,
+            lastLogRef: info.logRef,
+          });
+        }
+        this.options.logger.info(
+          `[iflow] worker session ended worker=${workerId} session=${info.sessionId} reason=${exitReason}`,
+        );
+        await this.dispose(workerId);
+        return { ok: true };
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : String(error);
+        this.options.logger.warn(
+          `[iflow] worker session end sync failed worker=${workerId} attempt=${attempt + 1}: ${lastError}`,
+        );
+      }
+    }
+    return { ok: false, error: lastError || 'sessions_end_failed' };
   }
 
   /** 释放会话；运行中的 turn 先 cancel。冷恢复所需历史仍在磁盘上。 */
@@ -633,6 +681,8 @@ export class WorkerSessionManager {
       if (this.options.usage) {
         entry.offUsage = attachUsageCollector(handle.agent, {
           onChange: (sample) => {
+            // P0-3：记录最近一步的上下文规模（input + cache read = 整段 prompt）。
+            entry.info.contextTokens = sample.usage.inputTokens + (sample.usage.cacheReadTokens ?? 0);
             entry.usageBuffer.push(sample);
             if (entry.usageBuffer.length > USAGE_BUFFER_LIMIT) {
               const dropped = entry.usageBuffer.splice(0, entry.usageBuffer.length - USAGE_BUFFER_LIMIT);

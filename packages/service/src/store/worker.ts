@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   applyWorkerStatusUpdate,
   normalizeRoleplay,
+  normalizeSessionPolicy,
   type Worker,
   type WorkerPatchInput,
   type WorkerSession,
@@ -23,6 +24,7 @@ interface WorkerRow {
   tools_json: string;
   listen_policy_json: string;
   roleplay_json: string;
+  session_policy_json: string;
   status: string;
   wait_reason: string | null;
   wait_until: string | null;
@@ -68,6 +70,7 @@ function toWorker(row: WorkerRow): Worker {
     tools: jsonObject(row.tools_json),
     listenPolicy: jsonObject(row.listen_policy_json),
     roleplay: normalizeRoleplay(jsonObject(row.roleplay_json)),
+    sessionPolicy: normalizeSessionPolicy(jsonObject(row.session_policy_json)),
     status: row.status as Worker['status'],
     waitReason: row.wait_reason as Worker['waitReason'],
     waitUntil: row.wait_until,
@@ -153,10 +156,10 @@ export function createWorkerRepository(db: DatabaseSync, projectId: string): Wor
       db.prepare(
         `INSERT INTO worker (
            id, project_id, name, kind, persona, preset_id, model,
-           params_json, tools_json, listen_policy_json, roleplay_json,
+           params_json, tools_json, listen_policy_json, roleplay_json, session_policy_json,
            status, wait_reason, wait_until, attention_reason, status_version,
            last_activity_at, workspace_path, account_id, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         worker.id,
         projectId,
@@ -169,6 +172,7 @@ export function createWorkerRepository(db: DatabaseSync, projectId: string): Wor
         JSON.stringify(worker.tools),
         JSON.stringify(worker.listenPolicy),
         JSON.stringify(worker.roleplay),
+        JSON.stringify(worker.sessionPolicy),
         worker.status,
         worker.waitReason,
         worker.waitUntil,
@@ -215,6 +219,10 @@ export function createWorkerRepository(db: DatabaseSync, projectId: string): Wor
       if (patch.roleplay !== undefined) {
         sets.push('roleplay_json = ?');
         values.push(JSON.stringify(patch.roleplay));
+      }
+      if (patch.sessionPolicy !== undefined) {
+        sets.push('session_policy_json = ?');
+        values.push(JSON.stringify(patch.sessionPolicy));
       }
       if (patch.accountId !== undefined) {
         sets.push('account_id = ?');

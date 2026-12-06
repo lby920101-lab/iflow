@@ -283,6 +283,9 @@ describe('workbench SPA', () => {
       "t('deleteWorker')",
       '工人详情',
       'Worker detail',
+      'expensiveTurns',
+      'costTurns',
+      'worker-turns',
     ]) {
       expect(html).toContain(needle);
     }

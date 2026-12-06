@@ -90,8 +90,9 @@ describe('diagnostics package (T6.5)', () => {
 
     // 快照：顶层结构稳定（新增字段必须同步这里）。
     expect(Object.keys(document).sort()).toEqual(
-      ['audit', 'counts', 'dispatch', 'meta', 'metrics', 'project', 'service', 'tokens', 'workers'].sort(),
+      ['audit', 'cost', 'counts', 'dispatch', 'meta', 'metrics', 'project', 'service', 'tokens', 'workers'].sort(),
     );
+    expect(document.cost).toMatchObject({ windowHours: 24, turns: 0, topTurns: [] });
     expect(document.meta).toMatchObject({ format: 'iflow-diagnostics', formatVersion: 1, redacted: true });
     expect(document.service).toMatchObject({ protocolVersion: 1 });
     expect(document.project).toMatchObject({ slug: 'demo', name: 'Demo' });
@@ -140,7 +141,7 @@ describe('diagnostics package (T6.5)', () => {
     expect(response.headers.get('content-type')).toContain('application/x-ndjson');
     const text = await response.text();
     const lines = text.split('\n').filter((line) => line.length > 0);
-    expect(lines.length).toBe(9);
+    expect(lines.length).toBe(10);
     const kinds: string[] = [];
     for (const line of lines) {
       const parsed = JSON.parse(line) as { kind: string; data: unknown };
@@ -149,7 +150,7 @@ describe('diagnostics package (T6.5)', () => {
       expect(line).not.toContain(token.token);
       expect(line).not.toMatch(/\b[0-9a-f]{64}\b/u);
     }
-    expect(kinds).toEqual(['meta', 'service', 'project', 'workers', 'dispatch', 'tokens', 'audit', 'counts', 'metrics']);
+    expect(kinds).toEqual(['meta', 'service', 'project', 'workers', 'dispatch', 'tokens', 'audit', 'counts', 'cost', 'metrics']);
   });
 
   it('is local-channel only: an ext token gets 403', async () => {

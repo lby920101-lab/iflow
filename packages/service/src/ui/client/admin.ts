@@ -27,6 +27,13 @@ export const CLIENT_ADMIN = `
   function workerKindText(kind) {
     return kind === 'hr' ? t('kindHr') : t('kindNormal');
   }
+  function turnReasonText(reason) {
+    if (reason === 'deep_context') return t('reasonDeepContext');
+    if (reason === 'cold_miss') return t('reasonColdMiss');
+    if (reason === 'many_steps') return t('reasonManySteps');
+    if (reason === 'output_heavy') return t('reasonOutputHeavy');
+    return t('reasonNormal');
+  }
   function workerSourceText(source) {
     if (source === 'template') return t('sourceTemplate');
     if (source === 'none') return t('sourceNone');
@@ -689,6 +696,30 @@ export const CLIENT_ADMIN = `
         ]));
       }
       grid.appendChild(budgetSection);
+
+      var costSection = workerSection(t('expensiveTurns'), true);
+      var costTurns = data.costTurns || [];
+      if (!costTurns.length) {
+        costSection.appendChild(text('p', t('noCostTurns'), 'empty empty-compact'));
+      } else {
+        var costList = document.createElement('div');
+        costList.className = 'worker-turns';
+        costTurns.forEach(function (turn) {
+          var row = document.createElement('div');
+          row.className = 'worker-turn';
+          var head = document.createElement('div');
+          head.className = 'worker-turn-head';
+          head.appendChild(text('strong', '#' + turn.turn + ' · ' + money(turn.costCents)));
+          head.appendChild(text('span', turnReasonText(turn.reason), 'chip'));
+          row.appendChild(head);
+          row.appendChild(text('p', t('contextTokens') + ' ' + turn.contextTokens +
+            ' · ' + t('steps') + ' ' + turn.steps +
+            ' · ' + t('coldMiss') + ' ' + turn.coldMiss, 'admin-meta'));
+          costList.appendChild(row);
+        });
+        costSection.appendChild(costList);
+      }
+      grid.appendChild(costSection);
 
       var sessionsSection = workerSection(t('sessions'), true);
       if (!data.sessions.length) {

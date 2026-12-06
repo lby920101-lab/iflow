@@ -80,6 +80,7 @@ describe('worker domain', () => {
     expect(worker.presetId).toBe('standard');
     expect(worker.model).toBe('deepseek-flash');
     expect(worker.listenPolicy).toEqual({ level: 'mention' });
+    expect(worker.sessionPolicy).toEqual({ perTask: false });
     expect(worker.status).toBe('idle');
     expect(worker.statusVersion).toBe(1);
     expect(worker.waitReason).toBeNull();
@@ -96,6 +97,42 @@ describe('worker domain', () => {
 
     const recorded = await events(service, 'demo');
     expect(recorded.map((event) => event.type)).toEqual(['project/created', 'worker/created']);
+
+    const patched = await api(service, `/v1/projects/demo/workers/${worker.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ sessionPolicy: { perTask: true } }),
+    });
+    expect(patched.status).toBe(200);
+    expect(((await patched.json()) as Worker).sessionPolicy).toEqual({ perTask: true });
+  });
+
+  it('records session/task_switch without changing the worker', async () => {
+    const service = await start(tempHome());
+    await createProject(service);
+    const worker = await createWorker(service);
+    const response = await api(service, `/v1/projects/demo/workers/${worker.id}/sessions/task-switch`, {
+      method: 'POST',
+      body: JSON.stringify({ from: 'chat:ch1', to: 'card:c1', taskKey: 'card:c1' }),
+    });
+    expect(response.status).toBe(200);
+    expect((await response.json()) as { ok: boolean }).toEqual({ ok: true });
+    const recorded = await events(service, 'demo');
+    expect(recorded.find((event) => event.type === 'session/task_switch')?.payload).toMatchObject({
+      workerId: worker.id,
+      from: 'chat:ch1',
+      to: 'card:c1',
+      taskKey: 'card:c1',
+    });
+    const failed = await api(service, `/v1/projects/demo/workers/${worker.id}/sessions/task-switch-failed`, {
+      method: 'POST',
+      body: JSON.stringify({ from: 'chat:ch1', to: 'card:c1', taskKey: 'card:c1', reason: 'sessions/end failed' }),
+    });
+    expect(failed.status, await failed.clone().text()).toBe(200);
+    const allEvents = await events(service, 'demo');
+    expect(allEvents.find((event) => event.type === 'session/task_switch_failed')?.payload).toMatchObject({
+      workerId: worker.id,
+      reason: 'sessions/end failed',
+    });
   });
 
   it('rejects invalid workers and unknown fields', async () => {

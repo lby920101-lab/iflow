@@ -265,6 +265,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   const diagnostics = new DiagnosticsService({
     projects,
     workers,
+    usage,
     budget,
     dispatch,
     admin,

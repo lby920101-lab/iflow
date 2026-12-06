@@ -542,6 +542,11 @@ export const PROJECT_MIGRATIONS: Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_wiki_page_parent ON wiki_page (project_id, parent_id)`,
     ],
   },
+  {
+    // P0-1：任务级会话策略；旧行默认 { perTask:false }。
+    version: 19,
+    statements: [`ALTER TABLE worker ADD COLUMN session_policy_json TEXT NOT NULL DEFAULT '{}'`],
+  },
 ];
 
 interface EventRow {

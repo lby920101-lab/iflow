@@ -303,7 +303,12 @@ export function createChannelTools(runtime: ToolRuntime): HostToolDefinition[] {
               },
             },
           );
-          return result(true, `已发送（#${response.message.seq}，推送给 ${response.deliveredTo.length} 人）。`, {
+          // P1-2 输出卫生：只提示不阻断；长内容应该落文件/wiki，别把正文灌进频道历史。
+          const hint =
+            body.length > 2_000
+              ? `（提示：这条 ${body.length} 字符，频道建议 ≤800；长内容请写文件/wiki 后给链接，否则它会一直留在所有人的上下文里。）`
+              : '';
+          return result(true, `已发送（#${response.message.seq}，推送给 ${response.deliveredTo.length} 人）。${hint}`, {
             messageId: response.message.id,
             seq: response.message.seq,
             mentions: response.message.mentions,

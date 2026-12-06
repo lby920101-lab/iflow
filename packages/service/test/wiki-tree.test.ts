@@ -94,7 +94,7 @@ describe('wiki tree (P16 C1)', () => {
          VALUES ('old-page', 'p1', '旧页', 'old', 1, '[]', 'active', NULL, 'user', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
       ).run();
       expect(readSchemaVersion(db)).toBe(17);
-      expect(runMigrations(db, PROJECT_MIGRATIONS)).toBe(18);
+      expect(runMigrations(db, PROJECT_MIGRATIONS, 18)).toBe(18);
       expect(readSchemaVersion(db)).toBe(18);
       const columns = db.prepare(`PRAGMA table_info(wiki_page)`).all() as unknown as Array<{ name: string }>;
       expect(columns.map((column) => column.name)).toContain('parent_id');

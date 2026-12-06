@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { UsageIngestResponse, UsageRecord, UsageReconcileReport, UsageSummary, Worker } from '@iflow/shared';
+import type { UsageIngestResponse, UsageRecord, UsageReconcileReport, UsageSummary, Worker, WorkerOverview } from '@iflow/shared';
 import { createLogger } from '../src/logger.js';
 import { startService, type StartedService } from '../src/server.js';
 
@@ -291,5 +291,37 @@ describe('usage ledger (T4.1/T4.2)', () => {
     expect(report.tokenMismatches).toEqual([
       { sessionId, seq: 22, field: 'inputTokens', ledger: 4, log: 5 },
     ]);
+  });
+
+  it('projects per-turn cost, context peak, steps and cold misses', async () => {
+    const { service } = await start();
+    const worker = await setup(service);
+    const now = Date.now();
+    const usage = (seq: number, turn: number, step: number, input: number, output: number, read: number) =>
+      sample({
+        seq,
+        turn,
+        step,
+        at: now + seq,
+        sessionId: 'cost-session',
+        model: 'deepseek-flash',
+        usage: { inputTokens: input, outputTokens: output, cacheReadTokens: read, cacheWriteTokens: 0, totalTokens: input + output + read },
+      });
+    const ingested = await ingest(service, worker.id, [
+      usage(1, 1, 1, 50_000, 5_000, 100_000),
+      usage(2, 1, 2, 10_000, 5_000, 150_000),
+      usage(3, 2, 1, 100_000, 1_000, 0),
+    ]);
+    expect(ingested.status).toBe(201);
+
+    const response = await api(service, `/v1/projects/demo/workers/${worker.id}/overview`);
+    expect(response.status).toBe(200);
+    const overview = (await response.json()) as WorkerOverview;
+    expect(overview.costTurns).toHaveLength(2);
+    const first = overview.costTurns.find((turn) => turn.turn === 1);
+    const second = overview.costTurns.find((turn) => turn.turn === 2);
+    expect(first).toMatchObject({ contextTokens: 160_000, steps: 2, coldMiss: 0, reason: 'normal' });
+    expect(first?.costCents).toBeGreaterThan(0);
+    expect(second).toMatchObject({ contextTokens: 100_000, steps: 1, coldMiss: 1, reason: 'cold_miss' });
   });
 });

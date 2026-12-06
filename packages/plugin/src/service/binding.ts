@@ -161,5 +161,7 @@ function defaultRunnerFactory(): NonNullable<ServiceBindingOptions['createRunner
       ...(dispatch.defaultPresetId === undefined ? {} : { defaultPresetId: dispatch.defaultPresetId }),
       ...(dispatch.defaultModel === undefined ? {} : { defaultModel: dispatch.defaultModel }),
       ...(dispatch.defaultProvider === undefined ? {} : { defaultProvider: dispatch.defaultProvider }),
+      ...(dispatch.contextResetTokens === undefined ? {} : { contextResetTokens: dispatch.contextResetTokens }),
+      ...(dispatch.contextWarnTokens === undefined ? {} : { contextWarnTokens: dispatch.contextWarnTokens }),
     });
 }

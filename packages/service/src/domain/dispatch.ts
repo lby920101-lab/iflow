@@ -4,10 +4,12 @@ import {
   DEFAULT_LEASE_TTL_MS,
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_MAX_MERGE_REQUESTS,
+  DEFAULT_MAX_TIMEOUT_ATTEMPTS,
   DEFAULT_MERGE_WINDOW_MS,
   DispatchClaimSchema,
   DispatchSettleSchema,
   encodeDeferReason,
+  SYSTEM_SENDER,
   WorkEnqueueSchema,
   type DispatchClaimInput,
   type DispatchLease,
@@ -26,6 +28,7 @@ import type { Project } from '@iflow/shared';
 import type { ProjectStore } from '../store/project.js';
 import type { DispatchRepository } from '../store/dispatch.js';
 import { createDispatchRepository } from '../store/dispatch.js';
+import { createChannelRepository } from '../store/channels.js';
 import { createWorkerRepository } from '../store/worker.js';
 import { withTransaction } from '../store/transaction.js';
 import { DomainError } from './errors.js';
@@ -37,6 +40,8 @@ export interface DispatchOptions {
   maxMergeRequests?: number;
   leaseTtlMs?: number;
   maxAttempts?: number;
+  /** 超时类重试的独立上限；缺省 {@link DEFAULT_MAX_TIMEOUT_ATTEMPTS}。 */
+  maxTimeoutAttempts?: number;
   longPollMaxMs?: number;
   /** 覆盖默认闸门顺序（测试/未来策略注入）。 */
   gates?: readonly DispatchGate[];
@@ -49,6 +54,7 @@ interface ResolvedDispatchOptions {
   maxMergeRequests: number;
   leaseTtlMs: number;
   maxAttempts: number;
+  maxTimeoutAttempts: number;
   longPollMaxMs: number;
   gates: readonly DispatchGate[];
   now: () => number;
@@ -184,6 +190,7 @@ export class DispatchService {
       maxMergeRequests: options.maxMergeRequests ?? DEFAULT_MAX_MERGE_REQUESTS,
       leaseTtlMs: options.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS,
       maxAttempts: options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
+      maxTimeoutAttempts: options.maxTimeoutAttempts ?? DEFAULT_MAX_TIMEOUT_ATTEMPTS,
       longPollMaxMs: options.longPollMaxMs ?? DEFAULT_CLAIM_LONG_POLL_MS,
       gates: options.gates ?? DEFAULT_DISPATCH_GATES,
       now: options.now ?? (() => Date.now()),
@@ -392,7 +399,15 @@ export class DispatchService {
         requests = repo.finishLeasedRequests(lease, 'failed', now);
       } else {
         const nextAttemptAt = new Date(this.options.now() + (input.retryAfterMs ?? 0)).toISOString();
-        requests = repo.retryLeasedRequests(lease, now, nextAttemptAt, this.options.maxAttempts);
+        // 超时与普通失败分开计数：turn 超时往往已经做了大半工作，用 3 次预算判死会静默丢活。
+        const timedOut = input.reason === 'timeout';
+        requests = repo.retryLeasedRequests(
+          lease,
+          now,
+          nextAttemptAt,
+          timedOut ? this.options.maxTimeoutAttempts : this.options.maxAttempts,
+          timedOut ? 'max_timeout_attempts' : 'max_attempts',
+        );
       }
       repo.updateLeaseStatus(lease.id, 'settled');
       store.appendEvent('dispatch/lease_settled', {
@@ -400,6 +415,7 @@ export class DispatchService {
         workerId: lease.workerId,
         outcome: input.outcome,
         requestIds: lease.requestIds,
+        retryReason: input.reason ?? null,
         error: input.error ?? null,
       });
       for (const request of requests) {
@@ -414,6 +430,7 @@ export class DispatchService {
     });
 
     this.notify();
+    this.notifyDead(project, store, result);
     this.deps.logger.info('lease settled', {
       project: slug,
       leaseId: lease.id,
@@ -426,6 +443,58 @@ export class DispatchService {
       lease: { ...lease, status: 'settled' },
       requests: result,
     };
+  }
+
+  /**
+   * dead 不再静默（P0-1/P0-3 的事故复盘）：频道来源的请求判死后，在来源频道写一条系统消息。
+   *
+   * 为什么放在服务端：只有服务知道"重试到上限"这件事，插件已经 settle 完退出；
+   * 不写这条消息，失败只会留在 `work_request.status` 里，人不去查就永远不知道。
+   */
+  private notifyDead(project: Project, store: ProjectStore, requests: WorkRequest[]): void {
+    const dead = requests.filter((request) => request.status === 'dead');
+    if (dead.length === 0) return;
+    try {
+      const repo = createChannelRepository(store.db, project.id);
+      for (const request of dead) {
+        const payload = request.payload;
+        const channelId =
+          payload !== null && typeof payload === 'object' && typeof (payload as Record<string, unknown>).channelId === 'string'
+            ? ((payload as Record<string, unknown>).channelId as string)
+            : undefined;
+        if (channelId === undefined) continue;
+        const channel = repo.findChannel(channelId);
+        if (!channel || channel.status !== 'active') continue;
+        if (channel.msgCount + 1 > channel.msgLimit) continue;
+        const now = this.nowIso();
+        const seq = repo.allocateSeq(channel.id);
+        repo.insertMessage({
+          id: randomUUID(),
+          channelId: channel.id,
+          seq,
+          sender: SYSTEM_SENDER,
+          kind: 'system',
+          body:
+            `⚠️ 任务 ${request.id} 重试 ${request.attempts} 次后停止（原因：${request.deferReason ?? 'unknown'}）。` +
+            `这条任务需要人工介入：拆小、改派，或在频道里说明后重新 @ 工人。`,
+          mentions: [],
+          refs: [],
+          createdAt: now,
+        });
+        repo.incrementMsgCount(channel.id, 1);
+        store.appendEvent('channel.dead_notice', {
+          channelId: channel.id,
+          requestId: request.id,
+          attempts: request.attempts,
+          reason: request.deferReason ?? null,
+        });
+      }
+    } catch (error) {
+      this.deps.logger.warn('dispatch dead notice failed', {
+        project: project.slug,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   /**

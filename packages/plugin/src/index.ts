@@ -55,8 +55,12 @@ export interface DispatchConfig {
   commandWaitMs?: number;
   /** 租约心跳间隔；默认 60s。 */
   heartbeatMs?: number;
-  /** 单 turn 等待上限；默认 5 分钟。 */
+  /** 单 turn 等待上限；默认 15 分钟。 */
   turnTimeoutMs?: number;
+  /** P0-3：上下文超过该值在 turn 边界新建会话；默认 160k。 */
+  contextResetTokens?: number;
+  /** P0-3：上下文超过该值只提醒；默认 120k。 */
+  contextWarnTokens?: number;
   /** 可重试失败的退避。 */
   retryDelaysMs?: number[];
   /** 工人未配 preset 时的兜底；默认 standard。 */

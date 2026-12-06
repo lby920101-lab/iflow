@@ -91,6 +91,7 @@ export class WorkerOverviewService {
       skills: { declared, available, derivation },
       budget,
       usage: this.usage(project, workerId),
+      costTurns: this.costTurns(project, workerId),
       sessions: this.sessions(slug, workerId),
       cards: this.cards(project, workerId),
       channels: this.channels(project, workerId),
@@ -108,6 +109,11 @@ export class WorkerOverviewService {
       todayCents: this.options.usage.costSince(project.slug, workerId, todayStart).costCents,
       weekCents: this.options.usage.costSince(project.slug, workerId, weekStart).costCents,
     };
+  }
+
+  private costTurns(project: Project, workerId: string): WorkerOverview['costTurns'] {
+    const since = new Date(this.now() - 24 * 60 * 60_000).toISOString();
+    return this.options.usage.turns(project.slug, { workerId, since, limit: 10 });
   }
 
   private sessions(slug: string, workerId: string): WorkerOverviewSession[] {

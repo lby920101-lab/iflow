@@ -6,14 +6,18 @@ import {
   BudgetPatchSchema,
   canTransition,
   DEFAULT_ROLEPLAY,
+  DEFAULT_WORKER_SESSION_POLICY,
   IFLOW_PROJECT_WORKSPACES,
   createInitialWorkerStatus,
   normalizeRoleplay,
+  normalizeSessionPolicy,
   WorkerCreateSchema,
   WorkerDeleteSchema,
   WorkerPatchSchema,
   WorkerSessionCreateSchema,
   WorkerSessionEndSchema,
+  WorkerSessionTaskSwitchSchema,
+  WorkerSessionTaskSwitchFailedSchema,
   WorkerStatusUpdateSchema,
   type AttentionReason,
   type Project,
@@ -128,6 +132,7 @@ export class WorkerService {
       tools: input.tools ?? template?.tools ?? {},
       listenPolicy: input.listenPolicy ?? template?.listenPolicy ?? {},
       roleplay: normalizeRoleplay(input.roleplay ?? template?.roleplay ?? DEFAULT_ROLEPLAY),
+      sessionPolicy: normalizeSessionPolicy(input.sessionPolicy ?? DEFAULT_WORKER_SESSION_POLICY),
       status: initial.status,
       waitReason: initial.waitReason,
       waitUntil: initial.waitUntil,
@@ -148,6 +153,7 @@ export class WorkerService {
         presetId: worker.presetId,
         model: worker.model,
         roleplay: worker.roleplay,
+        sessionPolicy: worker.sessionPolicy,
         workspacePath: worker.workspacePath,
       });
       // 模板默认预算：与工人创建同一事务，失败整体回滚（预算域自己再开 SAVEPOINT）。
@@ -165,9 +171,17 @@ export class WorkerService {
     if (fields.length === 0) return current;
     if (patch.accountId) this.assertAccount(store, project.id, patch.accountId);
     const effectivePatch: WorkerPatchInput =
-      patch.roleplay === undefined
+      patch.roleplay === undefined && patch.sessionPolicy === undefined
         ? patch
-        : { ...patch, roleplay: normalizeRoleplay({ ...current.roleplay, ...patch.roleplay }) };
+        : {
+            ...patch,
+            ...(patch.roleplay === undefined
+              ? {}
+              : { roleplay: normalizeRoleplay({ ...current.roleplay, ...patch.roleplay }) }),
+            ...(patch.sessionPolicy === undefined
+              ? {}
+              : { sessionPolicy: normalizeSessionPolicy({ ...current.sessionPolicy, ...patch.sessionPolicy }) }),
+          };
 
     const updated = withTransaction(store.db, () => {
       const next = repo.update(workerId, effectivePatch);
@@ -347,6 +361,35 @@ export class WorkerService {
     const { repo } = this.context(slug);
     this.findOrThrow(repo, workerId);
     return repo.listSessions(workerId);
+  }
+
+  /** P0-1：插件切任务会话时记录审计事件（不修改会话状态）。 */
+  taskSwitch(slug: string, workerId: string, raw: unknown): { ok: true } {
+    const { store, repo } = this.context(slug);
+    this.findOrThrow(repo, workerId);
+    const input = parse(WorkerSessionTaskSwitchSchema, raw);
+    store.appendEvent('session/task_switch', {
+      workerId,
+      from: input.from,
+      to: input.to,
+      taskKey: input.taskKey,
+    });
+    return { ok: true };
+  }
+
+  /** P0-1：切换失败事件（end 失败时保留旧会话）。 */
+  taskSwitchFailed(slug: string, workerId: string, raw: unknown): { ok: true } {
+    const { store, repo } = this.context(slug);
+    this.findOrThrow(repo, workerId);
+    const input = parse(WorkerSessionTaskSwitchFailedSchema, raw);
+    store.appendEvent('session/task_switch_failed', {
+      workerId,
+      from: input.from,
+      to: input.to,
+      taskKey: input.taskKey,
+      reason: input.reason,
+    });
+    return { ok: true };
   }
 
   /**

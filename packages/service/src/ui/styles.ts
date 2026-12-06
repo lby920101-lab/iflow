@@ -720,6 +720,11 @@ const RAW_STYLES = `
   .worker-perm > div { display: flex; gap: 6px; align-items: center; min-width: 0; }
   .worker-perm .yes { color: var(--ok); }
   .worker-perm .no { color: var(--muted); }
+  .worker-turns { display: grid; gap: 4px; }
+  .worker-turn { border-bottom: 1px dashed var(--line); padding: 5px 0; min-width: 0; }
+  .worker-turn:last-child { border-bottom: 0; }
+  .worker-turn-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+  .worker-turn p { margin: 2px 0 0; }
   .roleplay-form { display: grid; gap: 10px; margin-top: 8px; }
   .roleplay-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg); }
   .roleplay-toggle input { width: auto; }

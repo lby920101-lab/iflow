@@ -24,7 +24,7 @@ import type {
   HostLogger,
   HostUserMessage,
 } from '../src/host.js';
-import { DispatchRunner, isRetryable, mergeWorkRequests, type DispatchRunnerOptions } from '../src/dispatch/runner.js';
+import { DispatchRunner, isRetryable, mergeWorkRequests, shouldSwitchTask, taskKeyOf, type DispatchRunnerOptions } from '../src/dispatch/runner.js';
 import {
   SessionTurnError,
   WorkerSessionManager,
@@ -168,8 +168,20 @@ class RunnerStatus implements WorkerStatusSync {
 
 class RunnerSessions implements WorkerSessionSync {
   readonly starts: Array<{ project: string; workerId: string; sessionId: string }> = [];
+  readonly ends: Array<{ project: string; workerId: string; sessionId: string; exitReason: string }> = [];
+  failEnd = false;
   async start(project: string, workerId: string, input: { sessionId: string; cwd: string }): Promise<unknown> {
     this.starts.push({ project, workerId, sessionId: input.sessionId });
+    return input;
+  }
+  async end(
+    project: string,
+    workerId: string,
+    sessionId: string,
+    input: { exitReason: string },
+  ): Promise<unknown> {
+    this.ends.push({ project, workerId, sessionId, exitReason: input.exitReason });
+    if (this.failEnd) throw new Error('sessions/end failed');
     return input;
   }
 }
@@ -197,6 +209,8 @@ function worker(overrides: Partial<Worker> = {}): Worker {
     params: {},
     tools: {},
     listenPolicy: {},
+    roleplay: { enabled: false, style: null },
+    sessionPolicy: { perTask: false },
     status: 'idle',
     waitReason: null,
     waitUntil: null,
@@ -230,8 +244,8 @@ function workRequest(overrides: Partial<WorkRequest> = {}): WorkRequest {
   };
 }
 
-function claimResponse(): DispatchClaimResponse {
-  const request = workRequest();
+function claimResponse(overrides: Partial<WorkRequest> = {}): DispatchClaimResponse {
+  const request = workRequest({ id: 'req-1', ...overrides });
   return {
     lease: {
       id: 'lease-1',
@@ -254,6 +268,7 @@ interface RecordedCall {
 
 class FakeClient implements ServiceClient {
   readonly baseUrl = 'http://fake';
+  readonly claimQueue: DispatchClaimResponse[] = [];
   readonly runtime: RuntimeFile = {
     schemaVersion: 3,
     protocolVersion: 1,
@@ -268,6 +283,9 @@ class FakeClient implements ServiceClient {
   readonly settleBodies: Array<Record<string, unknown>> = [];
   readonly acks: string[] = [];
   heartbeats = 0;
+  /** 非空时 `GET /bootstrap` 返回该文本；为空则返回 skipped。 */
+  bootstrapText?: string;
+  bootstrapSkip?: string;
   heartbeatAccepted = true;
   /** 模拟服务端状态：worker 进入 running 后 reconcile 会停掉 idle 轮询。 */
   workerStatus?: Worker['status'];
@@ -326,6 +344,17 @@ class FakeClient implements ServiceClient {
       return { worker: { ...this.worker, status: body.status }, changed: true } as T;
     }
     if (path === '/v1/projects/demo/workers/w1/sessions') return { items: [] as WorkerSession[] } as T;
+    if (path.startsWith('/v1/projects/demo/workers/w1/bootstrap')) {
+      if (this.bootstrapSkip !== undefined) return { skipped: this.bootstrapSkip } as T;
+      const bootstrap = this.bootstrapText ?? '## 引导包（默认）';
+      return {
+        text: bootstrap,
+        chars: bootstrap.length,
+        estTokens: Math.ceil(bootstrap.length / 1.5),
+        sections: { card: bootstrap.length, wiki: 0, channel: 0, files: 0 },
+        truncated: [],
+      } as T;
+    }
     if (path.startsWith('/v1/projects/demo/commands?')) {
       if (this.pendingCommands.length > 0) return { items: this.pendingCommands.splice(0) } as T;
       return new Promise<T>((_resolve, reject) => {
@@ -352,6 +381,7 @@ class FakeClient implements ServiceClient {
     }
     if (path === '/v1/projects/demo/dispatch/claim') {
       this.claims += 1;
+      if (this.claimQueue.length > 0) return this.claimQueue.shift() as T;
       if (this.claims === 1) return claimResponse() as T;
       return new Promise<T>((_resolve, reject) => {
         const abort = (): void => reject(new ServiceClientError('aborted', 'stopped'));
@@ -427,6 +457,7 @@ describe('dispatch runner (T2.11)', () => {
     expect(events).toContain('claimed');
     expect(events).toContain('turn');
     expect(client.settleBodies[0]?.outcome).toBe('done');
+
     expect(sessions.starts).toHaveLength(1);
     expect(sessions.starts[0]).toMatchObject({ project: 'demo', workerId: 'w1' });
     expect(sessions.starts[0]?.sessionId).toMatch(/^session-[0-9a-f-]{36}$/u);
@@ -436,6 +467,137 @@ describe('dispatch runner (T2.11)', () => {
     expect(text).toContain('req-1');
     expect(text).toContain('写一份周报');
     expect(status.state.status).toBe('idle');
+    await manager.disposeAll();
+  });
+
+  it('prepends the bootstrap packet to the first message of a new session', async () => {
+    const client = new FakeClient();
+    client.bootstrapText = '## 当前任务卡（card-1）\n- 先读 wiki 再动手';
+    const agents = new RunnerAgents({ autoComplete: true });
+    const status = new RunnerStatus();
+    const sessions = new RunnerSessions();
+    const events: string[] = [];
+    const { runner } = buildRunner(client, agents, status, sessions, events);
+
+    runner.start();
+    await waitFor(() => events.includes('settled'));
+    await runner.stop();
+
+    const sent = agents.last.messages.at(-1);
+    const text = sent?.content.map((part) => (part.type === 'text' ? part.text : '')).join('') ?? '';
+    expect(text.startsWith('## 当前任务卡（card-1）')).toBe(true);
+    expect(text).toContain('---');
+    expect(text).toContain('任务');
+  });
+
+  it('binds taskRef to a session and ends it with the service sync', async () => {
+    const client = new FakeClient();
+    const agents = new RunnerAgents({ autoComplete: true });
+    const status = new RunnerStatus();
+    const sessions = new RunnerSessions();
+    const events: string[] = [];
+    const { manager } = buildRunner(client, agents, status, sessions, events);
+    const info = await manager.create({
+      project: 'demo',
+      workerId: 'w1',
+      cwd: path.resolve('D:/work/w1'),
+      presetId: 'standard',
+      taskRef: 'card-1',
+    });
+    expect(info.taskRef).toBe('card-1');
+    await manager.end('w1', 'turn_end');
+    expect(manager.info('w1')).toBeUndefined();
+    expect(sessions.ends).toEqual([
+      { project: 'demo', workerId: 'w1', sessionId: info.sessionId, exitReason: 'turn_end' },
+    ]);
+    expect(taskKeyOf([workRequest({ sourceRef: 'b' }), workRequest({ id: 'req-2', sourceRef: 'a' })])).toBeUndefined();
+    expect(
+      taskKeyOf([
+        workRequest({ id: 'card-req', source: 'board', sourceRef: 'c1', payload: { cardId: 'c1' } }),
+        workRequest({ id: 'chat-req', source: 'channel', payload: { channelId: 'ch1' } }),
+      ]),
+    ).toBe('card:c1');
+    expect(shouldSwitchTask('card:c1', 'card:c2')).toBe(true);
+    expect(shouldSwitchTask('chat:ch1', 'card:c1')).toBe(true);
+    expect(shouldSwitchTask('chat:ch1', 'chat:ch2')).toBe(false);
+    expect(shouldSwitchTask(undefined, 'card:c1')).toBe(false);
+    await manager.disposeAll();
+  });
+
+  it('switches when perTask card taskKey changes', async () => {
+    const client = new FakeClient({ sessionPolicy: { perTask: true } });
+    client.claimQueue.push(
+      claimResponse({ id: 'req-1', source: 'board', sourceRef: 'card-1', payload: { cardId: 'card-1' } }),
+      claimResponse({ id: 'req-2', source: 'board', sourceRef: 'card-2', payload: { cardId: 'card-2' } }),
+    );
+    const agents = new RunnerAgents({ autoComplete: true });
+    const status = new RunnerStatus();
+    const sessions = new RunnerSessions();
+    const events: string[] = [];
+    const { runner, manager } = buildRunner(client, agents, status, sessions, events);
+
+    runner.start();
+    await waitFor(() => client.settleBodies.length >= 2);
+    await runner.stop();
+
+    expect(sessions.starts).toHaveLength(2);
+    expect(sessions.ends).toHaveLength(1);
+    expect(sessions.starts[0]?.sessionId).not.toBe(sessions.starts[1]?.sessionId);
+    expect(sessions.ends[0]?.exitReason).toBe('turn_end');
+    await manager.disposeAll();
+  });
+
+  it('switches once when chat becomes card', async () => {
+    const client = new FakeClient({ sessionPolicy: { perTask: true } });
+    client.claimQueue.push(
+      claimResponse({ id: 'req-1', source: 'channel', sourceRef: 'msg-1', payload: { channelId: 'ch-1' } }),
+      claimResponse({ id: 'req-2', source: 'board', sourceRef: 'card-1', payload: { cardId: 'card-1' } }),
+    );
+    const sessions = new RunnerSessions();
+    const { runner, manager } = buildRunner(client, new RunnerAgents({ autoComplete: true }), new RunnerStatus(), sessions, []);
+    runner.start();
+    await waitFor(() => client.settleBodies.length >= 2);
+    await runner.stop();
+    expect(sessions.starts).toHaveLength(2);
+    expect(sessions.ends).toHaveLength(1);
+    expect(client.calls.some((call) => call.path.includes('/sessions/task-switch'))).toBe(true);
+    await manager.disposeAll();
+  });
+
+  it('does not switch between chat channels', async () => {
+    const client = new FakeClient({ sessionPolicy: { perTask: true } });
+    client.claimQueue.push(
+      claimResponse({ id: 'req-1', source: 'channel', sourceRef: 'msg-1', payload: { channelId: 'ch-1' } }),
+      claimResponse({ id: 'req-2', source: 'channel', sourceRef: 'msg-2', payload: { channelId: 'ch-2' } }),
+    );
+    const sessions = new RunnerSessions();
+    const { runner, manager } = buildRunner(client, new RunnerAgents({ autoComplete: true }), new RunnerStatus(), sessions, []);
+    runner.start();
+    await waitFor(() => client.settleBodies.length >= 2);
+    await runner.stop();
+    expect(sessions.starts).toHaveLength(1);
+    expect(sessions.ends).toHaveLength(0);
+    expect(client.calls.some((call) => call.path.includes('/sessions/task-switch'))).toBe(false);
+    await manager.disposeAll();
+  });
+
+  it('keeps the old session when sessions/end fails', async () => {
+    const client = new FakeClient({ sessionPolicy: { perTask: true } });
+    client.claimQueue.push(
+      claimResponse({ id: 'req-1', source: 'board', sourceRef: 'card-1', payload: { cardId: 'card-1' } }),
+      claimResponse({ id: 'req-2', source: 'board', sourceRef: 'card-2', payload: { cardId: 'card-2' } }),
+    );
+    const sessions = new RunnerSessions();
+    sessions.failEnd = true;
+    const { runner, manager } = buildRunner(client, new RunnerAgents({ autoComplete: true }), new RunnerStatus(), sessions, []);
+    runner.start();
+    await waitFor(() => client.settleBodies.length >= 2);
+    await runner.stop();
+    expect(sessions.starts).toHaveLength(1);
+    expect(sessions.ends).toHaveLength(2);
+    expect(manager.info('w1')?.taskRef).toBe('card:card-1');
+    expect(client.calls.some((call) => call.path.includes('/sessions/task-switch-failed'))).toBe(true);
+    expect(client.calls.some((call) => call.path.endsWith('/sessions/task-switch'))).toBe(false);
     await manager.disposeAll();
   });
 
@@ -613,6 +775,18 @@ describe('runner helpers', () => {
     expect(text).toContain('b');
     expect(text).toContain('two');
     expect(text.indexOf('a')).toBeLessThan(text.indexOf('b'));
+  });
+
+  it('marks a redelivered request as a continuation instead of replaying it as new work', () => {
+    const first = mergeWorkRequests([workRequest({ id: 'a', attempts: 1 })]);
+    expect(first).not.toContain('续跑');
+
+    const retried = mergeWorkRequests([workRequest({ id: 'a', attempts: 3 })]);
+    expect(retried).toContain('【续跑 · 第 3 次】');
+    expect(retried).toContain('不要重做已完成的部分');
+    // 原文仍然完整保留，worker 才有依据判断哪些做完了
+    expect(retried).toContain('写一份周报');
+    expect(retried).toContain('【任务 1/1 · a】');
   });
 
   it('classifies retryable vs non-retryable failures', () => {

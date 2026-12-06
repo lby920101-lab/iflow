@@ -28,6 +28,7 @@ import type { SessionLogService } from '../domain/session-logs.js';
 import type { ApiTokenService } from '../domain/api-tokens.js';
 import type { DiagnosticsService } from '../domain/diagnostics.js';
 import { Router } from './router.js';
+import { buildBootstrap } from '../domain/bootstrap.js';
 import { readJsonBody, sendError, sendJson } from './respond.js';
 
 export interface ProjectsRouterOptions {
@@ -182,11 +183,41 @@ export function createProjectsRouter(
     sendJson(res, 200, { items: workers.listSessions(params.slug ?? '', params.workerId ?? ''), nextCursor: null });
   });
 
+  // P0-2：新会话引导包（≤6k 字符）。插件只在「新建会话」时取，attach 不取。
+  router.add('GET', '/v1/projects/:slug/workers/:workerId/bootstrap', ({ res, params, url }) => {
+    const slug = params.slug ?? '';
+    const worker = workers.get(slug, params.workerId ?? '');
+    const project = projects.get(slug);
+    const store = projects.projectStore(project);
+    const taskKey = url.searchParams.get('taskKey') ?? undefined;
+    sendJson(res, 200, buildBootstrap({ store, project, worker, ...(taskKey ? { taskKey } : {}) }));
+  });
+
   router.add('POST', '/v1/projects/:slug/workers/:workerId/sessions', async ({ req, res, params }) => {
     const body = await readJsonBody(req);
     const session = workers.startSession(params.slug ?? '', params.workerId ?? '', body);
     sendJson(res, 201, session);
   });
+
+  router.add(
+    'POST',
+    '/v1/projects/:slug/workers/:workerId/sessions/task-switch-failed',
+    async ({ req, res, params }) => {
+      const body = await readJsonBody(req);
+      workers.taskSwitchFailed(params.slug ?? '', params.workerId ?? '', body);
+      sendJson(res, 200, { ok: true });
+    },
+  );
+
+  router.add(
+    'POST',
+    '/v1/projects/:slug/workers/:workerId/sessions/task-switch',
+    async ({ req, res, params }) => {
+      const body = await readJsonBody(req);
+      workers.taskSwitch(params.slug ?? '', params.workerId ?? '', body);
+      sendJson(res, 200, { ok: true });
+    },
+  );
 
   router.add(
     'POST',

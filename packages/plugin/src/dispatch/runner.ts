@@ -17,7 +17,7 @@ import type { ServiceClient } from '../service/client.js';
 import { ServiceClientError } from '../service/client.js';
 import { SessionSetupError } from '../session/preset.js';
 import { SessionStateError, SessionTimeoutError, SessionTurnError } from '../session/manager.js';
-import type { WorkerSessionManager } from '../session/manager.js';
+import type { WorkerSessionInfo, WorkerSessionManager } from '../session/manager.js';
 
 export interface DispatchRunnerOptions {
   client: ServiceClient;
@@ -43,6 +43,10 @@ export interface DispatchRunnerOptions {
   defaultModel?: string;
   /** DSH 要求 provider+model 成对记录；默认 deepseek-account。 */
   defaultProvider?: string;
+  /** P0-3：上下文超过该值在 turn 边界新建会话；默认 160k。 */
+  contextResetTokens?: number;
+  /** P0-3：上下文超过该值时在投递文本里附一行提醒；默认 120k。 */
+  contextWarnTokens?: number;
   /** 测试注入。 */
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -63,6 +67,11 @@ interface Poller {
 }
 
 const DEFAULT_RETRY_DELAYS = [5_000, 30_000, 120_000];
+
+/** P0-3：会话上下文超过它就在下一个 turn 边界重建（实测 p50 40 万，目标 ≤6 万）。 */
+export const DEFAULT_CONTEXT_RESET_TOKENS = 160_000;
+/** P0-3：只提醒、不强制切会话的阈值。 */
+export const DEFAULT_CONTEXT_WARN_TOKENS = 120_000;
 
 /**
  * 插件侧执行闭环（T2.11）。
@@ -108,6 +117,8 @@ export class DispatchRunner {
       defaultPresetId: options.defaultPresetId ?? 'standard',
       defaultModel: options.defaultModel ?? 'deepseek-flash',
       defaultProvider: options.defaultProvider ?? 'deepseek-account',
+      contextResetTokens: options.contextResetTokens ?? DEFAULT_CONTEXT_RESET_TOKENS,
+      contextWarnTokens: options.contextWarnTokens ?? DEFAULT_CONTEXT_WARN_TOKENS,
       sleep: options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
       now: options.now ?? Date.now,
       ...(options.projects ? { projects: options.projects } : {}),
@@ -377,14 +388,18 @@ export class DispatchRunner {
       );
       this.options.sessions.setStatusVersion(lease.workerId, worker.statusVersion);
       this.options.sessions.clearWait(lease.workerId);
-      const session = await this.ensureSession(project, worker);
+      const prepared = await this.ensureSession(project, worker, taskKeyOf(requests));
       this.options.onEvent?.({
         type: 'turn',
         project: project.slug,
         workerId: lease.workerId,
-        sessionId: session.sessionId,
+        sessionId: prepared.info.sessionId,
       });
-      await this.options.sessions.send(lease.workerId, mergeWorkRequests(requests));
+      // P0-2：新会话的首条消息带引导包；P0-3：上下文偏高时附一行提醒。
+      const taskText = mergeWorkRequests(requests);
+      const withBootstrap = prepared.bootstrap ? `${prepared.bootstrap}\n\n---\n\n${taskText}` : taskText;
+      const text = prepared.note ? `${prepared.note}\n\n${withBootstrap}` : withBootstrap;
+      await this.options.sessions.send(lease.workerId, text);
       await this.settle(project, lease.workerId, lease.id, 'done');
     } catch (error) {
       const retryable = isRetryable(error);
@@ -395,7 +410,9 @@ export class DispatchRunner {
         await this.options.sessions.resetToIdle(lease.workerId).catch(() => undefined);
         const attempts = requests[0]?.attempts ?? 1;
         const delay = this.options.retryDelaysMs[Math.min(Math.max(attempts - 1, 0), this.options.retryDelaysMs.length - 1)] ?? 0;
-        await this.settle(project, lease.workerId, lease.id, 'retry', delay, error);
+        // 超时单独标记：服务端按更宽的预算计（3 → 6），不因一次长 turn 中断就把活判死。
+        const reason = error instanceof SessionTimeoutError ? 'timeout' : 'error';
+        await this.settle(project, lease.workerId, lease.id, 'retry', delay, error, reason);
       } else {
         await this.settle(project, lease.workerId, lease.id, 'failed', undefined, error);
       }
@@ -453,9 +470,51 @@ export class DispatchRunner {
    * P17：roleplay 由服务在每条频道派工文本里注入，session setup 不再传 roleplay，
    * 避免风格设定常驻会话、影响任务思考与工具选择。
    */
-  private async ensureSession(project: Project, worker: Worker) {
+  private async ensureSession(
+    project: Project,
+    worker: Worker,
+    taskKey?: string,
+  ): Promise<{ info: WorkerSessionInfo; bootstrap?: string; note?: string }> {
     const existing = this.options.sessions.info(worker.id);
-    if (existing) return existing;
+    const contextTokens = existing?.contextTokens;
+    const overReset =
+      contextTokens !== undefined && contextTokens >= this.options.contextResetTokens;
+    const overWarn = contextTokens !== undefined && contextTokens >= this.options.contextWarnTokens;
+    const switchByTask = Boolean(
+      worker.sessionPolicy?.perTask && taskKey && existing && shouldSwitchTask(existing.taskRef, taskKey),
+    );
+    const note = this.contextNote(overWarn);
+
+    if (existing && (switchByTask || overReset)) {
+      // 先取引导包：超限（card_too_long）就不切会话，避免"切了却没有状态"。
+      // 取不到（服务抖动/老版本没有该端点）不阻断切换——任务文本还在，工作区也在磁盘上。
+      const bootstrap = await this.fetchBootstrap(project, worker, taskKey);
+      if (bootstrap.skipped !== undefined && bootstrap.skipped !== 'request_failed') {
+        this.options.logger.warn(
+          `[iflow] 引导包不可用（${bootstrap.skipped}），保留旧会话 worker=${worker.id} ctx=${contextTokens ?? '?'}`,
+        );
+        return { info: existing, ...(note === undefined ? {} : { note }) };
+      }
+      const reason = switchByTask ? '任务切换' : '上下文超阈值';
+      this.options.logger.info(
+        `[iflow] ${reason}，结束旧会话 worker=${worker.id} from=${existing.taskRef ?? 'none'} to=${
+          taskKey ?? 'none'
+        } ctx=${contextTokens ?? '?'}`,
+      );
+      const ended = await this.options.sessions.end(worker.id, 'turn_end');
+      if (!ended.ok) {
+        await this.recordTaskSwitchFailed(project, worker.id, existing.taskRef, taskKey, ended.error);
+        return { info: existing, ...(note === undefined ? {} : { note }) };
+      }
+      await this.recordTaskSwitch(project, worker.id, existing.taskRef, taskKey);
+    } else if (existing) {
+      if (taskKey) existing.taskRef = taskKey;
+      return {
+        info: existing,
+        ...(note === undefined ? {} : { note }),
+      };
+    }
+
     const sessions = await this.options.client.request<{ items: WorkerSession[] }>(
       `/v1/projects/${encodeURIComponent(project.slug)}/workers/${encodeURIComponent(worker.id)}/sessions`,
     );
@@ -473,7 +532,7 @@ export class DispatchRunner {
       model,
     };
     if (current) {
-      return this.options.sessions.attach({
+      const info = await this.options.sessions.attach({
         project: project.slug,
         workerId: worker.id,
         sessionId: current.sessionId,
@@ -481,16 +540,94 @@ export class DispatchRunner {
         presetId,
         ...agentOptions,
         statusVersion: worker.statusVersion,
+        ...(taskKey === undefined ? { taskRef: 'none' } : { taskRef: taskKey }),
       });
+      return { info, ...(note === undefined ? {} : { note }) };
     }
-    return this.options.sessions.create({
+    // 新建会话：带上引导包（≤6k 字符），否则新会话只能重新探索。
+    const bootstrap = await this.fetchBootstrap(project, worker, taskKey);
+    const info = await this.options.sessions.create({
       project: project.slug,
       workerId: worker.id,
       cwd: worker.workspacePath,
       presetId,
       ...agentOptions,
       statusVersion: worker.statusVersion,
+      ...(taskKey === undefined ? { taskRef: 'none' } : { taskRef: taskKey }),
     });
+    const withBootstrap =
+      bootstrap.skipped === undefined && bootstrap.text ? { bootstrap: bootstrap.text } : {};
+    return { info, ...withBootstrap, ...(note === undefined ? {} : { note }) };
+  }
+
+  /** P0-3：上下文偏高时给 worker 一行提示（只提醒，不阻断）。 */
+  private contextNote(overWarn: boolean): string | undefined {
+    if (!overWarn) return undefined;
+    return '【上下文提醒】本会话累积上下文已超过告警阈值；做完当前任务后建议结束会话，下一个任务会自动新建会话并带引导包，避免每步都重读历史。';
+  }
+
+  /** P0-2：只在新建会话时取引导包；失败/超限返回 skipped，调用方保留旧会话。 */
+  private async fetchBootstrap(
+    project: Project,
+    worker: Worker,
+    taskKey?: string,
+  ): Promise<{ skipped?: string; text?: string; chars?: number; estTokens?: number }> {
+    const query = taskKey === undefined ? '' : `?taskKey=${encodeURIComponent(taskKey)}`;
+    try {
+      const result = await this.options.client.request<{
+        skipped?: string;
+        text?: string;
+        chars?: number;
+        estTokens?: number;
+      }>(`/v1/projects/${encodeURIComponent(project.slug)}/workers/${encodeURIComponent(worker.id)}/bootstrap${query}`, {
+        timeoutMs: 5_000,
+      });
+      const parsed = result ?? {};
+      this.options.logger.info(
+        `[iflow] 引导包 worker=${worker.id} chars=${parsed.chars ?? 0} estTokens=${parsed.estTokens ?? 0} skipped=${parsed.skipped ?? 'no'}`,
+      );
+      return parsed;
+    } catch (error) {
+      this.options.logger.warn(`[iflow] 引导包获取失败 worker=${worker.id}: ${messageOf(error)}`);
+      return { skipped: 'request_failed' };
+    }
+  }
+
+  private async recordTaskSwitch(
+    project: Project,
+    workerId: string,
+    from: string | undefined,
+    to: string | undefined,
+  ): Promise<void> {
+    await this.options.client
+      .request(
+        `/v1/projects/${encodeURIComponent(project.slug)}/workers/${encodeURIComponent(workerId)}/sessions/task-switch`,
+        { method: 'POST', body: { from: from ?? null, to: to ?? null, taskKey: to ?? null } },
+      )
+      .catch((error: unknown) => {
+        this.options.logger.warn(
+          `[iflow] 记录 task_switch 失败 worker=${workerId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+  }
+
+  private async recordTaskSwitchFailed(
+    project: Project,
+    workerId: string,
+    from: string | undefined,
+    to: string | undefined,
+    reason: string,
+  ): Promise<void> {
+    await this.options.client
+      .request(
+        `/v1/projects/${encodeURIComponent(project.slug)}/workers/${encodeURIComponent(workerId)}/sessions/task-switch-failed`,
+        { method: 'POST', body: { from: from ?? null, to: to ?? null, taskKey: to ?? null, reason } },
+      )
+      .catch((error: unknown) => {
+        this.options.logger.warn(
+          `[iflow] 记录 task_switch_failed 失败 worker=${workerId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
   }
 
   private async settle(
@@ -500,11 +637,13 @@ export class DispatchRunner {
     outcome: DispatchSettleOutcome,
     retryAfterMs?: number,
     error?: unknown,
+    reason?: 'timeout' | 'error',
   ): Promise<void> {
     const body = {
       outcome,
       ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
       ...(error === undefined ? {} : { error: messageOf(error).slice(0, 2_000) }),
+      ...(reason === undefined ? {} : { reason }),
     };
     let lastError: unknown;
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -545,24 +684,64 @@ export class DispatchRunner {
 }
 
 /** 合并同一租约里的多条待办为一个 turn 的用户消息。 */
+export function taskKeyOf(requests: WorkRequest[]): string | undefined {
+  const ranked = [...requests].sort((a, b) => {
+    if (a.priority !== b.priority) return a.priority === 'interactive' ? -1 : 1;
+    return a.id.localeCompare(b.id);
+  });
+  for (const request of ranked) {
+    const payload = request.payload as Record<string, unknown> | null;
+    if (request.source === 'board') {
+      const cardId = typeof payload?.cardId === 'string' ? payload.cardId : request.sourceRef;
+      if (cardId) return `card:${cardId}`;
+    }
+  }
+  for (const request of ranked) {
+    if (request.source !== 'channel') continue;
+    const payload = request.payload as Record<string, unknown> | null;
+    const channelId = typeof payload?.channelId === 'string' ? payload.channelId : request.sourceRef;
+    if (channelId) return `chat:${channelId}`;
+  }
+  return undefined;
+}
+
+export function shouldSwitchTask(from: string | undefined, to: string): boolean {
+  if (!from || from === to) return false;
+  const fromCard = from.startsWith('card:');
+  const toCard = to.startsWith('card:');
+  if (fromCard && toCard) return from !== to;
+  if (fromCard !== toCard) return true;
+  return false;
+}
+
 export function mergeWorkRequests(requests: WorkRequest[]): string {
   if (requests.length === 0) return '（无待办）';
-  return requests
-    .map((request, index) => {
-      const payload = request.payload;
-      let text: string;
-      if (typeof payload === 'string') {
-        text = payload;
-      } else if (payload && typeof payload === 'object') {
-        const record = payload as Record<string, unknown>;
-        const candidate = record.text ?? record.message ?? record.body;
-        text = typeof candidate === 'string' ? candidate : JSON.stringify(payload);
-      } else {
-        text = String(payload ?? '');
-      }
-      return `【任务 ${index + 1}/${requests.length} · ${request.id}】\n${text}`;
-    })
-    .join('\n\n');
+  // 同一请求被重投时，明确告诉 worker「这是续跑」：否则它会当成新任务，
+  // 把已经做完的部分再做一遍（实测一次重投 ≈ ¥0.8）。
+  const retried = requests.find((request) => request.attempts > 1);
+  const header = retried
+    ? `【续跑 · 第 ${retried.attempts} 次】上一次执行被中断（多为 turn 超时，已完成的修改通常还在）。\n` +
+      `先花 1 步确认现状（git status / 文件是否已存在 / 频道回报），**不要重做已完成的部分**，只补剩余项。\n\n`
+    : '';
+  return (
+    header +
+    requests
+      .map((request, index) => {
+        const payload = request.payload;
+        let text: string;
+        if (typeof payload === 'string') {
+          text = payload;
+        } else if (payload && typeof payload === 'object') {
+          const record = payload as Record<string, unknown>;
+          const candidate = record.text ?? record.message ?? record.body;
+          text = typeof candidate === 'string' ? candidate : JSON.stringify(payload);
+        } else {
+          text = String(payload ?? '');
+        }
+        return `【任务 ${index + 1}/${requests.length} · ${request.id}】\n${text}`;
+      })
+      .join('\n\n')
+  );
 }
 
 /** 失败分类：预置/参数/鉴权类不可重试，网络/超时/429/5xx 可重试。 */

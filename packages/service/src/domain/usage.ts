@@ -19,6 +19,7 @@ import {
   type UsageReconcileReport,
   type UsageRecord,
   type UsageSummary,
+  type UsageTurnCost,
 } from '@iflow/shared';
 import type { Logger } from '../logger.js';
 import type { ProjectService } from './projects.js';
@@ -405,6 +406,35 @@ export class UsageService {
     return { costMicros: micros, costCents: microsToCents(micros) };
   }
 
+  /** P2-1：每 turn 成本投影（cost/context/steps/coldMiss/reason）。 */
+  turns(
+    slug: string,
+    query: { workerId?: string; since?: string; limit?: number } = {},
+  ): UsageTurnCost[] {
+    const project = this.project(slug);
+    const store = this.options.projects.projectStore(project);
+    const rows = createUsageRepository(store.db, project.id).listTurns({
+      ...(query.workerId === undefined ? {} : { workerId: query.workerId }),
+      ...(query.since === undefined ? {} : { since: query.since }),
+      limit: Math.min(Math.max(1, query.limit ?? 20), 500),
+    });
+    return rows.map((row) => ({
+      workerId: row.worker_id,
+      workerName: row.worker_name,
+      sessionId: row.session_id,
+      turn: row.turn,
+      costMicros: row.cost_micros,
+      costCents: row.cost_cents,
+      contextTokens: row.context_tokens,
+      steps: row.steps,
+      coldMiss: row.cold_miss,
+      outputTokens: row.output_tokens,
+      startedAt: row.started_at,
+      endedAt: row.ended_at,
+      reason: turnCostReason(row.context_tokens, row.cold_miss, row.steps, row.output_tokens),
+    }));
+  }
+
   /**
    * 对账（T4.1）：账本 vs 会话日志里的 usage（同 `sessionId+seq`）。
    * 差异只报告不自动改账——账本是事实，日志是证据。
@@ -546,6 +576,19 @@ export class UsageService {
     }
     return project;
   }
+}
+
+function turnCostReason(
+  contextTokens: number,
+  coldMiss: number,
+  steps: number,
+  outputTokens: number,
+): UsageTurnCost['reason'] {
+  if (contextTokens >= 500_000) return 'deep_context';
+  if (coldMiss > 0) return 'cold_miss';
+  if (steps >= 5) return 'many_steps';
+  if (outputTokens >= 20_000) return 'output_heavy';
+  return 'normal';
 }
 
 function parse<T>(

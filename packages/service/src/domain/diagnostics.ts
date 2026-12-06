@@ -5,6 +5,7 @@ import type { ApiTokenService } from './api-tokens.js';
 import type { BudgetService } from './budget.js';
 import type { DispatchService } from './dispatch.js';
 import type { ProjectService } from './projects.js';
+import type { UsageService } from './usage.js';
 import type { WorkerService } from './workers.js';
 import type { ExtMetrics } from '../http/ext/metrics.js';
 import { redactValue } from '../http/redact.js';
@@ -12,6 +13,7 @@ import { redactValue } from '../http/redact.js';
 export interface DiagnosticsServiceOptions {
   projects: ProjectService;
   workers: WorkerService;
+  usage: UsageService;
   budget: BudgetService;
   dispatch: DispatchService;
   admin: AdminService;
@@ -60,6 +62,7 @@ export class DiagnosticsService {
       'tokens',
       'audit',
       'counts',
+      'cost',
       'metrics',
     ] as const;
     return sections
@@ -102,6 +105,17 @@ export class DiagnosticsService {
     for (const request of queue.requests) {
       statusCounts[request.status] = (statusCounts[request.status] ?? 0) + 1;
     }
+    const costSince = new Date(this.now() - 24 * 60 * 60_000).toISOString();
+    const costTurns = this.options.usage.turns(project.slug, { since: costSince, limit: 500 });
+    const cost = {
+      windowHours: 24,
+      turns: costTurns.length,
+      costCents: costTurns.reduce((sum, turn) => sum + turn.costCents, 0),
+      steps: costTurns.reduce((sum, turn) => sum + turn.steps, 0),
+      contextPeak: costTurns.reduce((peak, turn) => Math.max(peak, turn.contextTokens), 0),
+      coldMissTurns: costTurns.filter((turn) => turn.coldMiss > 0).length,
+      topTurns: costTurns.slice(0, 10),
+    };
 
     return {
       meta: {
@@ -138,6 +152,7 @@ export class DiagnosticsService {
       })),
       audit: this.options.admin.audit(slug, { limit: auditLimit }),
       counts: tableCounts(store.db),
+      cost,
       metrics: this.options.metrics.snapshot(),
     };
   }
