@@ -5,73 +5,38 @@
  * 由 ui/index.ts 按序拼接进同一个 IIFE（函数声明在同一作用域内提升）。
  */
 export const CLIENT_PROJECTS = `
+  /**
+   * 项目入口（P15）：不再渲染项目详情页，直接跳到「上次访问的频道」；
+   * 没有频道时显示空态 + 新建。项目信息/看板/百科等入口在频道侧栏。
+   */
   function renderDetail(slug) {
+    stopEvents();
     stopChannelPoll();
-    api('/v1/projects/' + encodeURIComponent(slug)).then(function (project) {
-      state.current = project.slug;
-      renderProjects();
-      var view = $('view');
-      clear(view);
-      var section = card(project.name);
-      section.appendChild(text('p', project.slug, 'muted'));
-      section.appendChild(dl([
-        [t('root'), project.rootPath],
-        [t('concurrency'), project.maxConcurrentWorkers],
-        [t('created'), project.createdAt],
-        [t('status'), project.archivedAt ? t('archived') : t('active')]
-      ]));
-      var actions = document.createElement('div');
-      actions.className = 'row';
-      actions.style.marginTop = '10px';
-      var archived = Boolean(project.archivedAt);
-      actions.appendChild(button(archived ? t('restore') : t('archive'), 'ghost', function () {
-        var request = archived
-          ? api('/v1/projects/' + encodeURIComponent(project.slug), { method: 'PATCH', body: JSON.stringify({ archived: false }) })
-          : api('/v1/projects/' + encodeURIComponent(project.slug), { method: 'DELETE' });
-        request.then(function () { loadProjects(); renderDetail(project.slug); }).catch(function (error) { alert(error.message); });
-      }));
-      var channelLink = document.createElement('a');
-      channelLink.className = 'ghost';
-      channelLink.textContent = '频道';
-      channelLink.href = '#/projects/' + encodeURIComponent(project.slug) + '/channels';
-      actions.appendChild(channelLink);
-      var boardLink = document.createElement('a');
-      boardLink.className = 'ghost';
-      boardLink.textContent = '看板';
-      boardLink.href = '#/projects/' + encodeURIComponent(project.slug) + '/boards';
-      actions.appendChild(boardLink);
-      var wikiLink = document.createElement('a');
-      wikiLink.className = 'ghost';
-      wikiLink.textContent = '百科';
-      wikiLink.href = '#/projects/' + encodeURIComponent(project.slug) + '/wiki';
-      actions.appendChild(wikiLink);
-      var workersLink = document.createElement('a');
-      workersLink.className = 'ghost';
-      workersLink.textContent = t('workers');
-      workersLink.href = '#/projects/' + encodeURIComponent(project.slug) + '/workers';
-      actions.appendChild(workersLink);
-      var dispatchLink = document.createElement('a');
-      dispatchLink.className = 'ghost';
-      dispatchLink.textContent = t('dispatch');
-      dispatchLink.href = '#/projects/' + encodeURIComponent(project.slug) + '/dispatch';
-      actions.appendChild(dispatchLink);
-      var logsLink = document.createElement('a');
-      logsLink.className = 'ghost';
-      logsLink.textContent = t('logs');
-      logsLink.href = '#/projects/' + encodeURIComponent(project.slug) + '/logs';
-      actions.appendChild(logsLink);
-      section.appendChild(actions);
-      view.appendChild(section);
-
-      var events = card(t('events'));
-      var list = document.createElement('ul');
-      list.className = 'events';
-      list.id = 'event-list';
-      events.appendChild(list);
-      events.appendChild(text('p', t('noEvents'), 'muted'));
-      view.appendChild(events);
-      subscribeEvents(project.slug);
-      renderWorkerLogs(project.slug, view);
+    state.current = slug;
+    state.page = 'channels';
+    renderProjects();
+    setShell('page', true);
+    renderRailLoading('加载频道…');
+    Promise.all([
+      api('/v1/projects/' + encodeURIComponent(slug)),
+      api('/v1/projects/' + encodeURIComponent(slug) + '/channels?includeArchived=1')
+    ]).then(function (results) {
+      var project = results[0];
+      var channels = results[1].items || [];
+      if (!channels.length) { renderNoChannels(project); return; }
+      var saved = lastChannelOf(slug);
+      var picked = null;
+      var i;
+      for (i = 0; i < channels.length; i += 1) {
+        if (channels[i].id === saved) { picked = channels[i]; break; }
+      }
+      if (!picked) {
+        for (i = 0; i < channels.length; i += 1) {
+          if (channels[i].status !== 'archived') { picked = channels[i]; break; }
+        }
+      }
+      if (!picked) picked = channels[0];
+      location.replace('#/projects/' + encodeURIComponent(slug) + '/channels/' + encodeURIComponent(picked.id));
     }).catch(function (error) {
       var view = $('view');
       clear(view);

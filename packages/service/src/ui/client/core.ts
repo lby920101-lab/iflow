@@ -41,7 +41,13 @@ export const CLIENT_CORE = `
       theme: 'Theme', themeSystem: 'System', themeLight: 'Light', themeDark: 'Dark'
     }
   };
-  var state = { locale: 'zh-CN', projects: [], current: null, eventsAbort: null, channelPoll: null, channelMessages: [], channelHasOlder: false, channelLastSeq: 0, adminPoll: null, queuePoll: null, restartPoll: null };
+  var state = {
+    locale: 'zh-CN', projects: [], current: null, eventsAbort: null, channelPoll: null,
+    channelMessages: [], channelHasOlder: false, channelLastSeq: 0,
+    adminPoll: null, queuePoll: null, restartPoll: null,
+    rail: null, railToken: 0, page: null, channel: null,
+    shellDrawer: null, memberReturn: null, menuDocHandler: null
+  };
   try {
     var saved = localStorage.getItem('iflow.locale');
     if (saved && I18N[saved]) state.locale = saved;
@@ -66,7 +72,10 @@ export const CLIENT_CORE = `
     return el;
   }
   function applyLabels() {
-    $('new-project').textContent = '＋ ' + t('newProject');
+    var newProject = $('new-project');
+    var newProjectLabel = newProject.querySelector('.btn-label');
+    if (newProjectLabel) newProjectLabel.textContent = '＋ ' + t('newProject');
+    else newProject.textContent = '＋ ' + t('newProject');
     $('nav-projects').textContent = t('projects');
     $('nav-status').textContent = t('status');
     document.title = t('title');
@@ -129,6 +138,87 @@ export const CLIENT_CORE = `
     stopQueuePoll();
     stopRestartPoll();
   }
+
+  /**
+   * 外壳模式：只有频道页锁高（data-route="channel"）。
+   * 其它项目页保持文档滚动，但保留频道侧栏；全局页（项目列表/状态/新建）隐藏侧栏。
+   */
+  function setShell(mode, railVisible) {
+    var body = document.body;
+    if (mode === 'channel') body.dataset.route = 'channel';
+    else body.removeAttribute('data-route');
+    body.dataset.rail = railVisible ? 'on' : 'off';
+    var view = $('view');
+    if (view) view.className = mode === 'channel' ? 'view-chat' : '';
+  }
+
+  function focusables(root) {
+    return Array.prototype.slice.call(root.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )).filter(function (el) { return el.offsetParent !== null; });
+  }
+  function trapTab(event, root) {
+    if (event.key !== 'Tab') return;
+    var list = focusables(root);
+    if (!list.length) return;
+    var first = list[0];
+    var last = list[list.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  }
+  /** <900 的左抽屉（项目栏 / 频道栏共用）：遮罩 + Esc + 焦点回触发按钮。 */
+  function openShellDrawer(id, trigger) {
+    var el = $(id);
+    if (!el) return;
+    if (state.shellDrawer && state.shellDrawer.el !== el) closeShellDrawer(false);
+    state.shellDrawer = { el: el, returnTo: trigger || document.activeElement };
+    el.classList.add('open');
+    var overlay = $('shell-overlay');
+    if (overlay) overlay.hidden = false;
+    if (trigger) trigger.setAttribute('aria-expanded', 'true');
+    if (window.matchMedia && window.matchMedia('(max-width: 899.98px)').matches) {
+      // 等样式生效再移入焦点；同步 focus 会落在半隐藏的抽屉上。
+      requestAnimationFrame(function () {
+        if (!el.classList.contains('open')) return;
+        var list = focusables(el);
+        if (list.length) list[0].focus();
+      });
+    }
+  }
+  function closeShellDrawer(restore) {
+    var current = state.shellDrawer;
+    var overlay = $('shell-overlay');
+    if (overlay) overlay.hidden = true;
+    document.querySelectorAll('.topbar-burger[aria-expanded="true"]').forEach(function (buttonEl) {
+      buttonEl.setAttribute('aria-expanded', 'false');
+    });
+    if (!current) return;
+    current.el.classList.remove('open');
+    state.shellDrawer = null;
+    if (restore !== false && current.returnTo && current.returnTo.focus && document.body.contains(current.returnTo)) {
+      current.returnTo.focus();
+    }
+  }
+  $('open-project-rail').addEventListener('click', function (event) {
+    openShellDrawer('project-rail', event.currentTarget);
+  });
+  $('open-channel-rail').addEventListener('click', function (event) {
+    openShellDrawer('channel-rail', event.currentTarget);
+  });
+  $('close-project-rail').addEventListener('click', function () { closeShellDrawer(); });
+  $('shell-overlay').addEventListener('click', function () { closeShellDrawer(); });
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') {
+      if ($('member-drawer')) { closeMembersDrawer(); return; }
+      if (state.shellDrawer) { closeShellDrawer(); return; }
+      closeChatMenu();
+      return;
+    }
+    if (event.key === 'Tab' && state.shellDrawer) trapTab(event, state.shellDrawer.el);
+  });
+  window.addEventListener('resize', function () {
+    if (window.innerWidth >= 900) closeShellDrawer(false);
+  });
   function renderProjects() {
     var list = $('project-list');
     clear(list);
@@ -138,9 +228,14 @@ export const CLIENT_CORE = `
       var item = document.createElement('li');
       var link = document.createElement('a');
       link.href = '#/projects/' + encodeURIComponent(project.slug);
-      link.textContent = project.name + ' (' + project.slug + ')';
+      link.title = project.name + ' · ' + project.slug;
+      link.appendChild(text('span', (project.name || project.slug).charAt(0), 'p-icon'));
+      link.appendChild(text('span', project.name + ' (' + project.slug + ')', 'p-name'));
       if (project.archivedAt) link.className = 'archived';
-      if (state.current === project.slug) link.className = (link.className ? link.className + ' ' : '') + 'active';
+      if (state.current === project.slug) {
+        link.className = (link.className ? link.className + ' ' : '') + 'active';
+        link.setAttribute('aria-current', 'page');
+      }
       item.appendChild(link);
       list.appendChild(item);
     });
@@ -171,6 +266,11 @@ export const CLIENT_CORE = `
     stopEvents();
     stopChannelPoll();
     state.current = null;
+    state.page = null;
+    state.rail = null;
+    state.channel = null;
+    setShell('global', false);
+    clear($('channel-rail'));
     renderProjects();
     var view = $('view');
     clear(view);

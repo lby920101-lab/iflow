@@ -121,6 +121,26 @@ describe('workbench SPA', () => {
     }
   });
 
+  it('ships the persistent three-column shell with one chat scroll and no magic heights', () => {
+    const html = renderWorkbench(model);
+    for (const needle of [
+      'id="project-rail"',
+      'id="channel-rail"',
+      'chat-panel',
+      'body[data-route="channel"]',
+      'function setShell',
+      'function renderRail',
+      'openMembersDrawer',
+      'chat-menu',
+    ]) {
+      expect(html).toContain(needle);
+    }
+    expect(html).not.toMatch(/calc\(100vh\s*-\s*\d+px\)/u);
+    expect(html).not.toMatch(/min-height:\s*(420|360)px/u);
+    expect(html).toContain('.msg-stream');
+    expect(html).toContain('overflow-y: auto');
+  });
+
   it('ships a tri-state theme switch in the topbar with system as the default', () => {
     const html = renderWorkbench(model);
     expect(html).toContain('class="theme-switch"');
@@ -286,6 +306,25 @@ describe('workbench SPA', () => {
     expect(html).toContain('stopRestartPoll');
     expect(html).toContain('3000');
     expect(html).toContain('location.reload');
+  });
+
+  it('ships the P15 three-column shell with a single channel scroll area', () => {
+    const html = renderWorkbench(model);
+    // 三栏：项目栏 + 频道侧栏 + 内容；只有频道路由锁高。
+    expect(html).toContain('id="project-rail"');
+    expect(html).toContain('id="channel-rail"');
+    expect(html).toContain('项目导航');
+    expect(html).toContain('body[data-route="channel"]');
+    expect(html).toContain('body.dataset.rail');
+    expect(html).toContain('rail-person');
+    expect(html).toContain('member-drawer');
+    expect(html).toContain('chat-panel');
+    expect(html).toContain("'复制频道 ID'");
+    // 旧高度魔法数与固定成员栏必须消失。
+    expect(html).not.toContain('calc(100vh -');
+    expect(html).not.toContain('.chat-body');
+    expect(html).not.toContain('.chat-members');
+    expect(html).not.toMatch(/min-height:\s*(420|360)px/u);
   });
 
   it('does not load any external resource', () => {

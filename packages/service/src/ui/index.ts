@@ -47,12 +47,13 @@ ${STYLES}
 </head>
 <body>
 <div class="app">
-  <aside class="sidebar">
+  <aside class="sidebar" id="project-rail" aria-label="项目">
     <div class="brand">
       <span class="brand-mark" aria-hidden="true">◆</span>
       <span class="brand-text"><strong>iflow</strong><span>多 agent 协作台</span></span>
+      <button id="close-project-rail" class="icon-btn drawer-close" type="button" aria-label="关闭项目栏">×</button>
     </div>
-    <button id="new-project" class="primary block">＋ 新建项目</button>
+    <button id="new-project" class="primary block"><span class="btn-label">＋ 新建项目</span></button>
     <div class="side-section">
       <span class="side-label">项目</span>
       <ul id="project-list" class="projects"></ul>
@@ -68,6 +69,8 @@ ${STYLES}
   </aside>
   <div class="main">
     <header class="topbar">
+      <button id="open-project-rail" class="icon-btn topbar-burger" type="button" aria-label="打开项目栏" aria-expanded="false">◆</button>
+      <button id="open-channel-rail" class="icon-btn topbar-burger" type="button" aria-label="打开频道栏" aria-expanded="false">☰</button>
       <nav class="row topnav" aria-label="primary">
         <a class="ghost navlink" href="#/projects" id="nav-projects">项目</a>
         <a class="ghost navlink" href="#/status" id="nav-status">状态</a>
@@ -80,9 +83,11 @@ ${STYLES}
         <button type="button" data-theme-value="dark" aria-pressed="false">深色</button>
       </div>
     </header>
+    <nav class="channel-rail" id="channel-rail" aria-label="频道与项目导航"></nav>
     <main id="view"></main>
   </div>
 </div>
+<div class="shell-overlay" id="shell-overlay" hidden></div>
 <script>
 (function () {
   'use strict';

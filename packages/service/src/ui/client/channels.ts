@@ -1,9 +1,14 @@
 /**
  * 频道列表 / 消息流 / 成员与监听级别 / 检索
  *
- * 由 P5 T5.7 从单文件 ui.ts 拆出；P14 重做频道页（Slack/Teams/Discord 风格）：
- * 按天分隔、同一发件人 5 分钟内合并、悬浮操作（引用/复制）、固定 composer、
- * 未读跳动提示。仍是内联客户端脚本，由 ui/index.ts 拼进同一个 IIFE。
+ * 由 P5 T5.7 从单文件 ui.ts 拆出；P14 重做频道页（Slack/Teams/Discord 风格）；
+ * P15 起是三栏 shell 的频道侧栏 + 单一滚动区频道页：
+ * - 频道侧栏常驻（频道 / 工人 / 人工 / 项目导航），<900 变左抽屉；
+ * - 右侧固定成员栏退役，成员进侧栏 + 头部「成员」抽屉；
+ * - 聊天面板 = head(52) + stream(唯一滚动) + composer(固定底)；
+ * - 未读先用本地 seenMsgCount（Q3 后端游标本阶段不做）。
+ *
+ * 仍是内联客户端脚本，由 ui/index.ts 拼进同一个 IIFE。
  */
 export const CLIENT_CHANNELS = `
   function stopChannelPoll() {
@@ -18,114 +23,602 @@ export const CLIENT_CHANNELS = `
     el.className = 'toast';
     el.textContent = message;
     document.body.appendChild(el);
-    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 1600);
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 1800);
   }
-  function copyText(text) {
+  function copyText(value) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(function () { toast('已复制'); }).catch(function () { window.prompt('复制', text); });
+      navigator.clipboard.writeText(value).then(function () { toast('已复制'); }).catch(function () { window.prompt('复制', value); });
       return;
     }
-    window.prompt('复制', text);
+    window.prompt('复制', value);
   }
 
-  function renderChannelList(slug) {
-    stopEvents();
-    stopChannelPoll();
+  /* ---------- 本地已读 / 上次频道（Q3 前的过渡实现） ---------- */
+  function seenMap(slug) {
+    try {
+      var raw = localStorage.getItem('iflow.read.' + slug);
+      var parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (e) { return {}; }
+  }
+  function seenCount(slug, channelId) {
+    return Number(seenMap(slug)[channelId] || 0);
+  }
+  function markSeen(slug, channelId, count) {
+    try {
+      var map = seenMap(slug);
+      map[channelId] = Math.max(Number(map[channelId] || 0), Number(count || 0));
+      localStorage.setItem('iflow.read.' + slug, JSON.stringify(map));
+    } catch (e) { /* 隐私模式：本会话内不显示未读 */ }
+  }
+  function rememberChannel(slug, channelId) {
+    try { localStorage.setItem('iflow.lastChannel.' + slug, channelId); } catch (e) { /* ignore */ }
+  }
+  function lastChannelOf(slug) {
+    try { return localStorage.getItem('iflow.lastChannel.' + slug); } catch (e) { return null; }
+  }
+
+  /* ---------- 频道侧栏 ---------- */
+  function statusClass(status) {
+    if (status === 'running' || status === 'waiting' || status === 'attention' || status === 'paused' || status === 'idle') return status;
+    return 'idle';
+  }
+  function statusDot(status) {
+    var dot = text('span', '', 'status-dot ' + statusClass(status));
+    dot.title = status || 'idle';
+    return dot;
+  }
+  function projectPeople(workers, humans) {
+    var list = [];
+    (workers || []).forEach(function (worker) {
+      list.push({ id: worker.id, kind: 'worker', name: worker.name, status: worker.status || 'idle' });
+    });
+    (humans || []).forEach(function (human) {
+      list.push({ id: human.id, kind: 'human', name: human.name, status: 'human' });
+    });
+    return list;
+  }
+  function channelPeople(members, humanMembers, workers) {
+    var list = [];
+    (members || []).forEach(function (member) {
+      var status = 'idle';
+      (workers || []).forEach(function (worker) { if (worker.id === member.workerId) status = worker.status || 'idle'; });
+      list.push({ id: member.workerId, kind: 'worker', name: member.workerName, status: status, level: member.listenLevel });
+    });
+    (humanMembers || []).forEach(function (member) {
+      list.push({ id: member.humanId, kind: 'human', name: member.humanName, status: 'human' });
+    });
+    return list;
+  }
+
+  function renderRailLoading(message) {
+    var rail = $('channel-rail');
+    if (!rail) return;
+    clear(rail);
+    rail.appendChild(text('p', message || '加载中…', 'rail-loading'));
+  }
+
+  function railChannelRow(channel, slug, activeId) {
+    var item = document.createElement('li');
+    var link = document.createElement('a');
+    link.className = 'rail-row' + (channel.status === 'archived' ? ' archived' : '');
+    link.href = '#/projects/' + enc(slug) + '/channels/' + enc(channel.id);
+    link.title = channel.name + ' · ' + channel.msgCount + ' / ' + channel.msgLimit + (channel.status === 'archived' ? ' · 已归档' : '');
+    if (channel.id === activeId) {
+      link.classList.add('active');
+      link.setAttribute('aria-current', 'page');
+    }
+    link.appendChild(text('span', '#', 'rail-hash'));
+    link.appendChild(text('span', channel.name, 'rail-name'));
+    var unread = Math.max(0, Number(channel.msgCount || 0) - seenCount(slug, channel.id));
+    if (unread > 0 && channel.id !== activeId) {
+      link.appendChild(text('span', unread > 99 ? '99+' : String(unread), 'rail-badge'));
+    }
+    if (Number(channel.msgCount || 0) >= Number(channel.msgLimit || 0)) {
+      var over = text('span', '', 'rail-over');
+      over.title = '已达消息上限 ' + channel.msgLimit;
+      link.appendChild(over);
+    }
+    item.appendChild(link);
+    return item;
+  }
+
+  function renderRail() {
+    var rail = $('channel-rail');
+    var data = state.rail;
+    if (!rail) return;
+    // 轮询/发送后的重绘不能打断「新建频道」行内输入。
+    if (rail.querySelector('.rail-new-form')) return;
+    clear(rail);
+    if (!data) {
+      rail.appendChild(text('p', '未选择项目', 'rail-loading'));
+      return;
+    }
+    var slug = data.slug;
+    var activeId = data.activeChannelId || null;
+
+    var top = document.createElement('div');
+    top.className = 'rail-top';
+    var projectName = text('span', data.projectName || slug, 'rail-project');
+    projectName.title = (data.projectName || slug) + ' · ' + slug;
+    top.appendChild(projectName);
+    var add = button('＋', 'icon-btn rail-add', function () { startNewChannel(); });
+    add.title = '新建频道';
+    add.setAttribute('aria-label', '新建频道');
+    top.appendChild(add);
+    var close = button('×', 'icon-btn rail-close', function () { closeShellDrawer(); });
+    close.setAttribute('aria-label', '关闭频道栏');
+    top.appendChild(close);
+    rail.appendChild(top);
+
+    var channels = data.channels || [];
+    var activeList = channels.filter(function (channel) { return channel.status !== 'archived'; });
+    var archivedList = channels.filter(function (channel) { return channel.status === 'archived'; });
+
+    var group = document.createElement('div');
+    group.className = 'rail-group';
+    group.dataset.group = 'channels';
+    var groupHead = document.createElement('div');
+    groupHead.className = 'rail-group-head';
+    groupHead.appendChild(text('span', '频道'));
+    groupHead.appendChild(text('span', '(' + activeList.length + ')', 'rail-count'));
+    group.appendChild(groupHead);
+    if (activeList.length) {
+      var list = document.createElement('ul');
+      list.className = 'rail-list';
+      activeList.forEach(function (channel) { list.appendChild(railChannelRow(channel, slug, activeId)); });
+      group.appendChild(list);
+    } else {
+      group.appendChild(text('p', '还没有频道', 'rail-empty'));
+    }
+    var newRow = document.createElement('button');
+    newRow.type = 'button';
+    newRow.className = 'rail-new';
+    newRow.textContent = '＋ 新建频道';
+    newRow.addEventListener('click', function () { startNewChannel(); });
+    group.appendChild(newRow);
+    rail.appendChild(group);
+
+    if (archivedList.length) {
+      var details = document.createElement('details');
+      details.className = 'rail-group rail-details';
+      var summary = document.createElement('summary');
+      summary.className = 'rail-group-head';
+      summary.appendChild(text('span', '已归档'));
+      summary.appendChild(text('span', '(' + archivedList.length + ')', 'rail-count'));
+      details.appendChild(summary);
+      var archivedUl = document.createElement('ul');
+      archivedUl.className = 'rail-list';
+      archivedList.forEach(function (channel) { archivedUl.appendChild(railChannelRow(channel, slug, activeId)); });
+      details.appendChild(archivedUl);
+      rail.appendChild(details);
+    }
+
+    var people = data.people || [];
+    var peopleGroup = document.createElement('div');
+    peopleGroup.className = 'rail-group';
+    var peopleHead = document.createElement('div');
+    peopleHead.className = 'rail-group-head';
+    peopleHead.appendChild(text('span', data.peopleLabel || '成员'));
+    peopleHead.appendChild(text('span', '(' + people.length + ')', 'rail-count'));
+    peopleGroup.appendChild(peopleHead);
+    if (!people.length) {
+      peopleGroup.appendChild(text('p', '暂无成员', 'rail-empty'));
+    } else {
+      var workersShown = false;
+      var humansShown = false;
+      people.forEach(function (person) {
+        if (person.kind === 'worker' && !workersShown) { peopleGroup.appendChild(text('div', '工人', 'rail-sub')); workersShown = true; }
+        if (person.kind === 'human' && !humansShown) { peopleGroup.appendChild(text('div', '人工', 'rail-sub')); humansShown = true; }
+        var row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'rail-person';
+        row.title = person.name + ' · ' + (person.kind === 'human' ? '人工' : (person.status || 'idle')) + (person.level ? ' · ' + person.level : '');
+        row.appendChild(statusDot(person.kind === 'human' ? 'human' : person.status));
+        row.appendChild(text('span', person.name, 'rail-name'));
+        if (person.kind === 'human') row.appendChild(text('span', '人', 'badge human'));
+        else if (person.level) row.appendChild(text('span', person.level, 'rail-level'));
+        row.addEventListener('click', function () { openMembersDrawer(); });
+        peopleGroup.appendChild(row);
+      });
+    }
+    rail.appendChild(peopleGroup);
+
+    var nav = document.createElement('nav');
+    nav.className = 'rail-nav';
+    nav.setAttribute('aria-label', '项目导航');
+    [['boards', '看板'], ['wiki', '百科'], ['workers', '工人'], ['dispatch', '调度'], ['logs', '日志']].forEach(function (pair) {
+      var link = document.createElement('a');
+      link.href = '#/projects/' + enc(slug) + '/' + pair[0];
+      link.textContent = pair[1];
+      if (data.page === pair[0]) link.setAttribute('aria-current', 'page');
+      nav.appendChild(link);
+    });
+    rail.appendChild(nav);
+  }
+
+  function startNewChannel() {
+    var group = document.querySelector('.rail-group[data-group="channels"]');
+    var data = state.rail;
+    if (!group || !data) return;
+    var existing = group.querySelector('.rail-new-form');
+    if (existing) {
+      var field = existing.querySelector('input');
+      if (field) field.focus();
+      return;
+    }
+    var form = document.createElement('div');
+    form.className = 'rail-new-form';
+    var input = document.createElement('input');
+    input.placeholder = '频道名，回车创建';
+    input.setAttribute('aria-label', '新频道名');
+    var error = text('p', '', 'rail-error');
+    error.hidden = true;
+    function fail(message) { error.hidden = false; error.textContent = message; input.focus(); }
+    function submit() {
+      var name = input.value.trim();
+      if (!name) { fail('频道名必填'); return; }
+      input.disabled = true;
+      api('/v1/projects/' + enc(data.slug) + '/channels', { method: 'POST', body: JSON.stringify({ name: name }) })
+        .then(function (channel) {
+          toast('已创建频道');
+          location.hash = '#/projects/' + enc(data.slug) + '/channels/' + enc(channel.id);
+        })
+        .catch(function (err) {
+          input.disabled = false;
+          fail(err.message.indexOf('已存在') >= 0 ? '已存在同名频道' : '创建失败：' + err.message);
+        });
+    }
+    input.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') { event.preventDefault(); submit(); }
+      else if (event.key === 'Escape') { if (form.parentNode) form.parentNode.removeChild(form); }
+    });
+    var row = document.createElement('div');
+    row.className = 'rail-form-row';
+    row.appendChild(input);
+    row.appendChild(button('创建', 'primary mini', submit));
+    row.appendChild(button('取消', 'ghost mini', function () { if (form.parentNode) form.parentNode.removeChild(form); }));
+    form.appendChild(row);
+    form.appendChild(error);
+    group.appendChild(form);
+    input.focus();
+  }
+
+  /**
+   * 非频道路由的频道侧栏：频道 + 工人/人工（项目级）+ 项目导航。
+   * 与频道页共用 renderRail；频道页自己带 channel 成员数据。
+   */
+  function ensureChannelRail(slug, page) {
     state.current = slug;
-    renderProjects();
-    var view = $('view');
-    clear(view);
-    var section = card('频道');
-    section.appendChild(text('p', t('loading'), 'muted'));
-    view.appendChild(section);
+    state.page = page || null;
+    state.channel = null;
+    var rail = $('channel-rail');
+    if (!rail) return;
+    if (state.rail && state.rail.slug === slug) {
+      state.rail.page = state.page;
+      state.rail.activeChannelId = null;
+      renderRail();
+    } else {
+      renderRailLoading('加载频道…');
+    }
+    var token = ++state.railToken;
     Promise.all([
       api('/v1/projects/' + enc(slug)),
-      api('/v1/projects/' + enc(slug) + '/channels?includeArchived=1')
+      api('/v1/projects/' + enc(slug) + '/channels?includeArchived=1'),
+      api('/v1/projects/' + enc(slug) + '/workers'),
+      api('/v1/projects/' + enc(slug) + '/humans')
     ]).then(function (results) {
+      if (token !== state.railToken) return;
       var project = results[0];
       var channels = results[1].items || [];
-      clear(section);
-      section.appendChild(text('h2', '频道 · ' + project.name));
-      section.appendChild(text('p', '建立频道、查看消息流与成员级别；超限会自动中断并归档。', 'muted'));
-
-      var toolbar = document.createElement('div');
-      toolbar.className = 'toolbar';
-      var name = document.createElement('input');
-      name.placeholder = '新频道名（必填）';
-      var topic = document.createElement('input');
-      topic.placeholder = '主题（可选）';
-      var limit = document.createElement('input');
-      limit.type = 'number';
-      limit.min = '1';
-      limit.value = '500';
-      limit.style.width = '90px';
-      limit.title = '消息上限';
-      var create = button('＋ 新建频道', 'primary', function () {
-        var channelName = name.value.trim();
-        if (!channelName) { alert('频道名必填'); return; }
-        api('/v1/projects/' + enc(slug) + '/channels', {
-          method: 'POST',
-          body: JSON.stringify({
-            name: channelName,
-            msgLimit: Number(limit.value) || 500,
-            ...(topic.value.trim() ? { topic: topic.value.trim() } : {})
-          })
-        }).then(function (channel) {
-          location.hash = '#/projects/' + enc(slug) + '/channels/' + enc(channel.id);
-        }).catch(function (error) { alert(error.message); });
-      });
-      toolbar.appendChild(name);
-      toolbar.appendChild(topic);
-      toolbar.appendChild(limit);
-      toolbar.appendChild(create);
-      section.appendChild(toolbar);
-
-      if (!channels.length) {
-        section.appendChild(text('p', '还没有频道，先建一个。', 'empty'));
-        return;
-      }
-      var list = document.createElement('ul');
-      list.className = 'channels';
-      channels.forEach(function (channel) {
-        var li = document.createElement('li');
-        var link = document.createElement('a');
-        link.href = '#/projects/' + enc(slug) + '/channels/' + enc(channel.id);
-        if (channel.status === 'archived') link.className = 'archived';
-        var dot = text('span', '#', 'channel-hash');
-        link.appendChild(dot);
-        var main = document.createElement('div');
-        main.className = 'channel-main';
-        main.appendChild(text('span', channel.name, 'channel-name'));
-        if (channel.topic) main.appendChild(text('span', channel.topic, 'channel-topic'));
-        link.appendChild(main);
-        link.appendChild(text('span', channel.msgCount + ' / ' + channel.msgLimit, 'meta'));
-        var chip = text('span', channel.status === 'archived' ? '已归档' : '进行中', 'chip');
-        if (channel.status === 'archived') chip.className = 'chip bad';
-        link.appendChild(chip);
-        li.appendChild(link);
-        list.appendChild(li);
-      });
-      section.appendChild(list);
+      var workers = results[2].items || [];
+      var humans = results[3].items || [];
+      state.rail = {
+        slug: slug,
+        projectName: project.name,
+        channels: channels,
+        workers: workers,
+        humans: humans,
+        people: projectPeople(workers, humans),
+        peopleLabel: '工人 / 人工',
+        activeChannelId: null,
+        page: page || null
+      };
+      renderRail();
     }).catch(function (error) {
-      clear(section);
-      section.appendChild(text('p', t('error') + ': ' + error.message, 'error'));
+      if (token !== state.railToken) return;
+      var railNow = $('channel-rail');
+      if (!railNow) return;
+      clear(railNow);
+      railNow.appendChild(text('p', '频道栏加载失败：' + error.message, 'rail-loading error'));
     });
   }
 
+  function prepareProjectPage(slug, page) {
+    state.current = slug;
+    state.page = page;
+    renderProjects();
+    setShell('page', true);
+    ensureChannelRail(slug, page);
+  }
+
+  /* ---------- 成员抽屉 ---------- */
+  function closeMembersDrawer() {
+    var drawer = $('member-drawer');
+    var overlay = $('member-overlay');
+    if (drawer && drawer.parentNode) drawer.parentNode.removeChild(drawer);
+    if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    var back = state.memberReturn;
+    state.memberReturn = null;
+    if (back && back.focus && document.body.contains(back)) back.focus();
+  }
+
+  function openMembersDrawer() {
+    if ($('member-drawer')) { closeMembersDrawer(); return; }
+    var data = state.rail;
+    if (!data) return;
+    var chat = state.channel && state.channel.slug === data.slug ? state.channel : null;
+    var count = chat ? chat.members.length + chat.humanMembers.length : (data.people || []).length;
+    var overlay = document.createElement('div');
+    overlay.id = 'member-overlay';
+    overlay.className = 'member-overlay';
+    var drawer = document.createElement('aside');
+    drawer.id = 'member-drawer';
+    drawer.className = 'member-drawer';
+    drawer.setAttribute('role', 'dialog');
+    drawer.setAttribute('aria-modal', 'true');
+    drawer.setAttribute('aria-label', '成员与监听级别');
+    var head = document.createElement('div');
+    head.className = 'member-drawer-head';
+    head.appendChild(text('h2', '成员与监听级别（' + count + '）'));
+    var close = button('×', 'icon-btn', function () { closeMembersDrawer(); });
+    close.setAttribute('aria-label', '关闭成员面板');
+    head.appendChild(close);
+    drawer.appendChild(head);
+    var bodyEl = document.createElement('div');
+    bodyEl.className = 'members';
+    drawer.appendChild(bodyEl);
+    state.memberReturn = document.activeElement;
+    overlay.addEventListener('click', function () { closeMembersDrawer(); });
+    drawer.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') { closeMembersDrawer(); return; }
+      trapTab(event, drawer);
+    });
+    document.body.appendChild(overlay);
+    document.body.appendChild(drawer);
+    renderMemberBody(bodyEl);
+    var list = focusables(drawer);
+    if (list.length) list[0].focus();
+  }
+
+  function memberRow(name, status, level, canEdit, onLevel, onRemove) {
+    var row = document.createElement('div');
+    row.className = 'member-row';
+    var label = document.createElement('span');
+    label.className = 'member-name';
+    label.appendChild(statusDot(status));
+    label.appendChild(text('span', name, 'rail-name'));
+    if (status === 'human') label.appendChild(text('span', '人', 'badge human'));
+    row.appendChild(label);
+    if (level !== null && level !== undefined) {
+      var select = document.createElement('select');
+      ['full', 'mention', 'silent'].forEach(function (value) {
+        var option = document.createElement('option');
+        option.value = value;
+        option.textContent = value;
+        if (level === value) option.selected = true;
+        select.appendChild(option);
+      });
+      select.disabled = !canEdit;
+      select.title = '管理员覆盖；工人 skill 也可自行调整，变更全量审计';
+      select.addEventListener('change', function (event) { onLevel(event.target.value, select); });
+      row.appendChild(select);
+    } else {
+      row.appendChild(text('span', '', 'rail-level'));
+    }
+    if (onRemove) {
+      var remove = button('移除', 'ghost mini', onRemove);
+      remove.disabled = !canEdit;
+      row.appendChild(remove);
+    }
+    return row;
+  }
+
+  function renderMemberBody(container) {
+    clear(container);
+    var data = state.rail;
+    if (!data) return;
+    var chat = state.channel && state.channel.slug === data.slug ? state.channel : null;
+    if (!chat) {
+      container.appendChild(text('p', '工人', 'member-section'));
+      (data.workers || []).forEach(function (worker) {
+        var row = document.createElement('div');
+        row.className = 'member-row';
+        var label = document.createElement('span');
+        label.className = 'member-name';
+        label.appendChild(statusDot(worker.status));
+        label.appendChild(text('span', worker.name, 'rail-name'));
+        row.appendChild(label);
+        row.appendChild(text('span', worker.status || 'idle', 'rail-level'));
+        container.appendChild(row);
+      });
+      if (!(data.workers || []).length) container.appendChild(text('p', '暂无工人。', 'muted'));
+      container.appendChild(text('p', '人工', 'member-section'));
+      (data.humans || []).forEach(function (human) {
+        var row = document.createElement('div');
+        row.className = 'member-row';
+        var label = document.createElement('span');
+        label.className = 'member-name';
+        label.appendChild(statusDot('human'));
+        label.appendChild(text('span', human.name, 'rail-name'));
+        row.appendChild(label);
+        row.appendChild(text('span', '人', 'badge human'));
+        container.appendChild(row);
+      });
+      if (!(data.humans || []).length) container.appendChild(text('p', '暂无人工账号。', 'muted'));
+      container.appendChild(text('p', '打开一个频道后可调整监听级别与增删成员。', 'muted'));
+      return;
+    }
+
+    var slug = chat.slug;
+    var channelId = chat.channel.id;
+    var archived = chat.channel.status === 'archived';
+
+    container.appendChild(text('p', '工人', 'member-section'));
+    chat.members.forEach(function (member) {
+      var status = 'idle';
+      chat.workers.forEach(function (worker) { if (worker.id === member.workerId) status = worker.status || 'idle'; });
+      container.appendChild(memberRow(member.workerName, status, member.listenLevel, !archived,
+        function (value, select) {
+          var previous = member.listenLevel;
+          api(channelPath(slug, channelId, '/members/' + enc(member.workerId)), {
+            method: 'PATCH',
+            body: JSON.stringify({ listenLevel: value, updatedBy: 'user' })
+          }).then(function (updated) {
+            member.listenLevel = updated.listenLevel;
+            (data.people || []).forEach(function (person) {
+              if (person.kind === 'worker' && person.id === member.workerId) person.level = updated.listenLevel;
+            });
+            renderRail();
+            toast('已更新监听级别');
+          }).catch(function (error) {
+            select.value = previous;
+            toast(error.message);
+          });
+        },
+        function () {
+          if (!confirm('确认把该工人移出频道？')) return;
+          api(channelPath(slug, channelId, '/members/' + enc(member.workerId)), { method: 'DELETE' })
+            .then(function () { closeMembersDrawer(); renderChannelDetail(slug, channelId); })
+            .catch(function (error) { toast(error.message); });
+        }));
+    });
+    if (!chat.members.length) container.appendChild(text('p', '暂无工人成员。', 'muted'));
+
+    container.appendChild(text('p', '人工', 'member-section'));
+    chat.humanMembers.forEach(function (member) {
+      container.appendChild(memberRow(member.humanName, 'human', null, !archived, null, function () {
+        if (!confirm('确认把该人工账号移出频道？')) return;
+        api(channelPath(slug, channelId, '/humans/' + enc(member.humanId)), { method: 'DELETE' })
+          .then(function () { closeMembersDrawer(); renderChannelDetail(slug, channelId); })
+          .catch(function (error) { toast(error.message); });
+      }));
+    });
+    if (!chat.humanMembers.length) container.appendChild(text('p', '暂无人工成员。', 'muted'));
+
+    if (archived) {
+      container.appendChild(text('p', '频道已归档：成员操作已禁用。', 'muted'));
+      return;
+    }
+
+    var workerCandidates = chat.workers.filter(function (worker) {
+      return !chat.members.some(function (member) { return member.workerId === worker.id; });
+    });
+    if (workerCandidates.length) {
+      var addRow = document.createElement('div');
+      addRow.className = 'member-row member-add';
+      var picker = document.createElement('select');
+      workerCandidates.forEach(function (worker) {
+        var option = document.createElement('option');
+        option.value = worker.id;
+        option.textContent = worker.name;
+        picker.appendChild(option);
+      });
+      addRow.appendChild(picker);
+      addRow.appendChild(button('加入工人', 'ghost mini', function () {
+        api(channelPath(slug, channelId, '/members'), {
+          method: 'POST',
+          body: JSON.stringify({ workerId: picker.value, listenLevel: 'mention' })
+        }).then(function () { closeMembersDrawer(); renderChannelDetail(slug, channelId); })
+          .catch(function (error) { toast(error.message); });
+      }));
+      container.appendChild(addRow);
+    }
+
+    var humanCandidates = chat.humans.filter(function (human) {
+      return !chat.humanMembers.some(function (member) { return member.humanId === human.id; });
+    });
+    if (humanCandidates.length) {
+      var humanRow = document.createElement('div');
+      humanRow.className = 'member-row member-add';
+      var humanPicker = document.createElement('select');
+      humanCandidates.forEach(function (human) {
+        var option = document.createElement('option');
+        option.value = human.id;
+        option.textContent = human.name;
+        humanPicker.appendChild(option);
+      });
+      humanRow.appendChild(humanPicker);
+      humanRow.appendChild(button('加入人工', 'ghost mini', function () {
+        api(channelPath(slug, channelId, '/humans'), {
+          method: 'POST',
+          body: JSON.stringify({ humanId: humanPicker.value })
+        }).then(function () { closeMembersDrawer(); renderChannelDetail(slug, channelId); })
+          .catch(function (error) { toast(error.message); });
+      }));
+      container.appendChild(humanRow);
+    }
+
+    if (!chat.humans.length) {
+      var registerRow = document.createElement('div');
+      registerRow.className = 'member-row member-add';
+      var nameInput = document.createElement('input');
+      nameInput.placeholder = '登记人工账号（你的名字）';
+      registerRow.appendChild(nameInput);
+      registerRow.appendChild(button('登记', 'ghost mini', function () {
+        var value = nameInput.value.trim();
+        if (!value) { toast('名字必填'); nameInput.focus(); return; }
+        api('/v1/projects/' + enc(slug) + '/humans', {
+          method: 'POST',
+          body: JSON.stringify({ name: value })
+        }).then(function (human) {
+          return api(channelPath(slug, channelId, '/humans'), {
+            method: 'POST',
+            body: JSON.stringify({ humanId: human.id })
+          });
+        }).then(function () { closeMembersDrawer(); renderChannelDetail(slug, channelId); })
+          .catch(function (error) { toast(error.message); });
+      }));
+      container.appendChild(registerRow);
+    }
+
+    container.appendChild(text('p', '默认建议：共享频道用 mention，噪声大的用 silent，核心协作才用 full。', 'muted'));
+  }
+
+  /* ---------- 头部 ⋯ 菜单 ---------- */
+  function closeChatMenu() {
+    var menu = $('chat-menu');
+    if (menu) menu.hidden = true;
+    var trigger = $('chat-more-btn');
+    if (trigger) trigger.setAttribute('aria-expanded', 'false');
+    if (state.menuDocHandler) {
+      document.removeEventListener('click', state.menuDocHandler);
+      state.menuDocHandler = null;
+    }
+  }
+
+  /* ---------- 频道详情（主面板） ---------- */
   function renderChannelDetail(slug, channelId) {
     stopEvents();
     stopChannelPoll();
+    closeMembersDrawer();
+    closeChatMenu();
     state.current = slug;
+    state.page = 'channels';
     renderProjects();
+    setShell('channel', true);
+    renderRailLoading('加载频道…');
     var view = $('view');
     clear(view);
     var section = document.createElement('section');
-    section.className = 'chat';
-    section.appendChild(text('p', t('loading'), 'muted'));
+    section.className = 'chat-panel';
+    section.appendChild(text('p', '加载中…', 'chat-loading'));
     view.appendChild(section);
+
     var pathMessages = channelPath(slug, channelId, '/messages');
     var loadingOlder = false;
     var replyTarget = null;
+    var sending = false;
 
     Promise.all([
       api('/v1/projects/' + enc(slug)),
@@ -134,19 +627,49 @@ export const CLIENT_CHANNELS = `
       api(pathMessages + '?limit=200'),
       api('/v1/projects/' + enc(slug) + '/workers'),
       api('/v1/projects/' + enc(slug) + '/humans'),
-      api(channelPath(slug, channelId, '/humans'))
+      api(channelPath(slug, channelId, '/humans')),
+      api('/v1/projects/' + enc(slug) + '/channels?includeArchived=1')
     ]).then(function (results) {
+      var project = results[0];
       var channel = results[1];
       var members = results[2].items || [];
       var page = results[3];
       var workers = results[4].items || [];
       var humans = results[5].items || [];
       var humanMembers = results[6].items || [];
+      var channels = results[7].items || [];
       state.channelMessages = (page.items || []).slice().reverse();
       state.channelHasOlder = Boolean(page.nextCursor);
       state.channelLastSeq = state.channelMessages.length
         ? state.channelMessages[state.channelMessages.length - 1].seq
         : 0;
+
+      rememberChannel(slug, channelId);
+      var latestSeq = state.channelMessages.length
+        ? state.channelMessages[state.channelMessages.length - 1].seq
+        : 0;
+      markSeen(slug, channelId, Math.max(Number(channel.msgCount || 0), latestSeq));
+      state.channel = {
+        slug: slug,
+        channel: channel,
+        members: members,
+        humanMembers: humanMembers,
+        workers: workers,
+        humans: humans,
+        channels: channels
+      };
+      state.rail = {
+        slug: slug,
+        projectName: project.name,
+        channels: channels,
+        workers: workers,
+        humans: humans,
+        people: channelPeople(members, humanMembers, workers),
+        peopleLabel: '成员',
+        activeChannelId: channelId,
+        page: 'channels'
+      };
+      renderRail();
 
       function nameOf(sender) {
         if (sender === 'user') return '用户';
@@ -187,65 +710,112 @@ export const CLIENT_CHANNELS = `
         if (!message.refs || !message.refs.length) return null;
         var target = messageById(message.refs[0]);
         var label = target ? '#' + target.seq + ' ' + nameOf(target.sender) : '#' + String(message.refs[0]).slice(0, 8);
-        var text = target ? target.body.replace(/\\s+/g, ' ').slice(0, 90) : '';
-        return '↳ 回复 ' + label + (text ? '：' + text : '');
+        var bodyText = target ? target.body.replace(/\\s+/g, ' ').slice(0, 90) : '';
+        return '↳ 回复 ' + label + (bodyText ? '：' + bodyText : '');
       }
 
-      // ---------- 壳 ----------
+      // ---------- 壳：head / 搜索条 / 流 / composer ----------
       clear(section);
-      var head = document.createElement('header');
-      head.className = 'chat-head';
-      var title = document.createElement('div');
-      title.className = 'chat-title';
-      title.appendChild(text('span', '#', 'chat-hash'));
-      title.appendChild(text('h2', channel.name));
-      title.appendChild(text('span', channel.topic || '无主题', 'chat-topic'));
-      head.appendChild(title);
-      var sub = text('span', channel.id + ' · ' + channel.msgCount + ' / ' + channel.msgLimit + ' · ' + (members.length + humanMembers.length) + ' 成员', 'chat-sub');
-      head.appendChild(sub);
-      var actions = document.createElement('div');
-      actions.className = 'chat-actions';
-      var back = document.createElement('a');
-      back.className = 'ghost';
-      back.textContent = '← 频道列表';
-      back.href = '#/projects/' + enc(slug) + '/channels';
-      actions.appendChild(back);
-      var searchToggle = button('搜索', 'ghost', function () {
-        searchBar.hidden = !searchBar.hidden;
-        if (!searchBar.hidden) searchInput.focus();
-      });
-      actions.appendChild(searchToggle);
-      actions.appendChild(button('成员', 'ghost', function () {
-        aside.hidden = !aside.hidden;
-      }));
-      var interruptButton = button('中断全部成员', 'ghost', function () {
-        if (!confirm('确认中断该频道内所有运行中的 turn？')) return;
-        api(channelPath(slug, channelId, '/interrupt'), {
-          method: 'POST',
-          body: JSON.stringify({ reason: '人工中断', actorId: 'user' })
-        }).then(function (response) {
-          toast('已中断 ' + response.interrupted.length + ' 个运行中的成员');
-        }).catch(function (error) { alert(error.message); });
-      });
-      var archiveButton = button('归档频道', 'ghost', function () {
-        if (!confirm('确认归档该频道？归档后只读但历史仍可检索。')) return;
-        api(channelPath(slug, channelId, '/archive'), {
-          method: 'POST',
-          body: JSON.stringify({ actorId: 'user' })
-        }).then(function () { renderChannelDetail(slug, channelId); })
-          .catch(function (error) { alert(error.message); });
-      });
-      actions.appendChild(interruptButton);
-      actions.appendChild(archiveButton);
-      head.appendChild(actions);
-      section.appendChild(head);
 
-      // 搜索条（默认收起）
       var searchBar = document.createElement('div');
       searchBar.className = 'chat-search';
       searchBar.hidden = true;
       var searchInput = document.createElement('input');
       searchInput.placeholder = '检索消息（至少 2 字）';
+      var resultsBox = document.createElement('div');
+      resultsBox.className = 'search-results';
+      resultsBox.hidden = true;
+      var stream = document.createElement('div');
+      stream.className = 'msg-stream';
+      stream.id = 'message-stream';
+      stream.tabIndex = 0;
+
+      var head = document.createElement('header');
+      head.className = 'chat-head';
+      var title = document.createElement('div');
+      title.className = 'chat-title';
+      title.appendChild(text('span', '#', 'chat-hash'));
+      var heading = text('h2', channel.name);
+      heading.title = channel.name;
+      title.appendChild(heading);
+      title.appendChild(text('span', channel.topic || '无主题', 'chat-topic'));
+      head.appendChild(title);
+      var meta = text('span', channel.msgCount + ' / ' + channel.msgLimit + ' · ' + (members.length + humanMembers.length) + ' 成员', 'chat-meta');
+      head.appendChild(meta);
+
+      var actions = document.createElement('div');
+      actions.className = 'chat-actions';
+      actions.appendChild(button('搜索', 'ghost', function () {
+        searchBar.hidden = !searchBar.hidden;
+        if (!searchBar.hidden) {
+          searchInput.focus();
+        } else if (!resultsBox.hidden) {
+          resultsBox.hidden = true;
+          stream.hidden = false;
+          renderMessages();
+        }
+      }));
+      actions.appendChild(button('成员', 'ghost', function () { openMembersDrawer(); }));
+
+      var more = document.createElement('div');
+      more.className = 'chat-more';
+      var moreButton = button('⋯', 'ghost chat-more-btn', function (event) {
+        event.stopPropagation();
+        var menuEl = $('chat-menu');
+        if (!menuEl) return;
+        if (menuEl.hidden) {
+          menuEl.hidden = false;
+          moreButton.setAttribute('aria-expanded', 'true');
+          state.menuDocHandler = function (clickEvent) {
+            if (more.contains(clickEvent.target)) return;
+            closeChatMenu();
+          };
+          document.addEventListener('click', state.menuDocHandler);
+        } else {
+          closeChatMenu();
+        }
+      });
+      moreButton.id = 'chat-more-btn';
+      moreButton.title = '更多操作';
+      moreButton.setAttribute('aria-haspopup', 'menu');
+      moreButton.setAttribute('aria-expanded', 'false');
+      var menu = document.createElement('div');
+      menu.className = 'chat-menu';
+      menu.id = 'chat-menu';
+      menu.hidden = true;
+      menu.setAttribute('role', 'menu');
+
+      function menuItem(label, onClick, danger) {
+        var item = button(label, 'chat-menu-item' + (danger ? ' danger' : ''), function () { closeChatMenu(); onClick(); });
+        item.setAttribute('role', 'menuitem');
+        return item;
+      }
+      menu.appendChild(menuItem('复制频道 ID', function () { copyText(channel.id); }));
+      if (channel.status !== 'archived') {
+        menu.appendChild(menuItem('中断全部成员', function () {
+          if (!confirm('确认中断该频道内所有运行中的 turn？')) return;
+          api(channelPath(slug, channelId, '/interrupt'), {
+            method: 'POST',
+            body: JSON.stringify({ reason: '人工中断', actorId: 'user' })
+          }).then(function (response) {
+            toast('已中断 ' + response.interrupted.length + ' 个运行中的成员');
+          }).catch(function (error) { toast(error.message); });
+        }));
+        menu.appendChild(menuItem('归档频道', function () {
+          if (!confirm('确认归档该频道？归档后只读但历史仍可检索。')) return;
+          api(channelPath(slug, channelId, '/archive'), {
+            method: 'POST',
+            body: JSON.stringify({ actorId: 'user' })
+          }).then(function () { renderChannelDetail(slug, channelId); })
+            .catch(function (error) { toast(error.message); });
+        }, true));
+      }
+      more.appendChild(moreButton);
+      more.appendChild(menu);
+      actions.appendChild(more);
+      head.appendChild(actions);
+      section.appendChild(head);
+
       var searchButton = button('检索', 'primary', function () { runSearch(); });
       var clearSearch = button('清除', 'ghost', function () {
         searchInput.value = '';
@@ -262,26 +832,19 @@ export const CLIENT_CHANNELS = `
       });
 
       if (channel.status === 'archived') {
-        section.appendChild(text('p', '该频道已归档：只读，历史仍可检索。', 'banner'));
-        interruptButton.disabled = true;
-        archiveButton.disabled = true;
+        section.appendChild(text('p', '该频道已归档：只读，历史仍可检索。', 'banner chat-banner'));
       }
 
-      var body = document.createElement('div');
-      body.className = 'chat-body';
-      var main = document.createElement('div');
-      main.className = 'chat-main';
-      var resultsBox = document.createElement('div');
-      resultsBox.className = 'search-results';
-      resultsBox.hidden = true;
-      var stream = document.createElement('div');
-      stream.className = 'msg-stream';
-      stream.id = 'message-stream';
-      main.appendChild(resultsBox);
-      main.appendChild(stream);
-      body.appendChild(main);
+      section.appendChild(resultsBox);
+      section.appendChild(stream);
+      var live = document.createElement('div');
+      live.className = 'sr-only';
+      live.id = 'chat-live';
+      live.setAttribute('aria-live', 'polite');
+      section.appendChild(live);
+      var liveText = function (message) { if (live) live.textContent = message; };
 
-      // ---------- composer ----------
+      // ---------- composer（固定底栏） ----------
       var composer = document.createElement('div');
       composer.className = 'composer';
       var replyBar = document.createElement('div');
@@ -296,20 +859,24 @@ export const CLIENT_CHANNELS = `
         identity = document.createElement('select');
         identity.className = 'composer-identity';
         identity.title = '发言身份（人工账号）';
-        humans.forEach(function (h) {
+        humans.forEach(function (human) {
           var option = document.createElement('option');
-          option.value = h.id;
-          option.textContent = '以 ' + h.name + ' 发言';
-          if (h.id === sendAs) option.selected = true;
+          option.value = human.id;
+          option.textContent = '以 ' + human.name + ' 发言';
+          if (human.id === sendAs) option.selected = true;
           identity.appendChild(option);
         });
         identity.addEventListener('change', function () { sendAs = identity.value; });
+        identity.disabled = channel.status === 'archived';
       } else {
         identity = text('span', '以「用户」发言', 'muted composer-identity');
       }
       var input = document.createElement('textarea');
       input.rows = 1;
-      input.placeholder = channel.status === 'archived' ? '频道已归档，不能发送。' : '发消息…（Enter 发送，Shift+Enter 换行）';
+      var narrowComposer = window.matchMedia && window.matchMedia('(max-width: 639.98px)').matches;
+      input.placeholder = channel.status === 'archived'
+        ? '频道已归档，不能发送。'
+        : (narrowComposer ? '发消息…（Enter 发送）' : '发消息…（Enter 发送，Shift+Enter 换行）');
       input.disabled = channel.status === 'archived';
       var send = button('发送', 'primary', function () { doSend(); });
       send.disabled = channel.status === 'archived';
@@ -317,20 +884,21 @@ export const CLIENT_CHANNELS = `
       composerRow.appendChild(input);
       composerRow.appendChild(send);
       composer.appendChild(composerRow);
-      composer.appendChild(text('div', 'Enter 发送 · Shift+Enter 换行' + (channel.status === 'archived' ? '' : ''), 'composer-hint'));
-      main.appendChild(composer);
-      section.appendChild(body);
+      composer.appendChild(text('div', 'Enter 发送 · Shift+Enter 换行', 'composer-hint'));
+      section.appendChild(composer);
 
-      // 成员栏
-      var aside = document.createElement('aside');
-      aside.className = 'members chat-members';
-      if (window.matchMedia && window.matchMedia('(max-width: 760px)').matches) aside.hidden = true;
-      body.appendChild(aside);
-
-      // 跳到最新
       var jump = button('↓ 有新消息', 'primary jump-latest', function () { scrollToLatest(); });
       jump.hidden = true;
-      main.appendChild(jump);
+      section.appendChild(jump);
+
+      function syncComposerHeight() {
+        if (composer.offsetHeight) section.style.setProperty('--composer-h', composer.offsetHeight + 'px');
+      }
+      if (window.ResizeObserver) {
+        try { new ResizeObserver(syncComposerHeight).observe(composer); } catch (e) { /* ignore */ }
+      }
+      window.addEventListener('resize', syncComposerHeight);
+      syncComposerHeight();
 
       function isNearBottom() {
         return stream.scrollHeight - stream.scrollTop - stream.clientHeight < 90;
@@ -357,17 +925,21 @@ export const CLIENT_CHANNELS = `
 
       function autosize() {
         input.style.height = 'auto';
-        input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+        // textarea 的 scrollHeight 不含 2px 边框；补上边框，单行时 scrollHeight == clientHeight，
+        // 这样 L5 的「全页滚动容器」扫描不会把输入框算成滚动区。
+        var needed = input.scrollHeight + 2;
+        input.style.height = Math.min(needed, 132) + 'px';
+        input.style.overflowY = needed > 132 ? 'auto' : 'hidden';
+        syncComposerHeight();
       }
       input.addEventListener('input', autosize);
+      autosize();
 
       function addActions(container, message) {
         var actionsEl = document.createElement('div');
         actionsEl.className = 'msg-actions';
-        var quote = button('引用', 'ghost mini', function () { setReply(message); });
-        var copy = button('复制', 'ghost mini', function () { copyText(message.body); });
-        actionsEl.appendChild(quote);
-        actionsEl.appendChild(copy);
+        actionsEl.appendChild(button('引用', 'ghost mini', function () { setReply(message); }));
+        actionsEl.appendChild(button('复制', 'ghost mini', function () { copyText(message.body); }));
         container.appendChild(actionsEl);
       }
 
@@ -446,9 +1018,19 @@ export const CLIENT_CHANNELS = `
         if (stick) scrollToLatest(); else stream.scrollTop = scrollTop;
       }
 
+      function refreshMetaCount() {
+        var count = Math.max(Number(channel.msgCount || 0), Number(state.channelLastSeq || 0));
+        channel.msgCount = count;
+        meta.textContent = count + ' / ' + channel.msgLimit + ' · ' + (members.length + humanMembers.length) + ' 成员';
+        markSeen(slug, channelId, count);
+      }
+
       function doSend() {
         var value = input.value.trim();
-        if (!value || channel.status === 'archived') return;
+        if (!value || channel.status === 'archived' || sending) return;
+        sending = true;
+        send.disabled = true;
+        send.textContent = '发送中';
         var payload = { body: value };
         if (sendAs) { payload.sender = sendAs; payload.kind = 'human'; }
         if (replyTarget) payload.refs = [replyTarget.id];
@@ -461,23 +1043,48 @@ export const CLIENT_CHANNELS = `
             searchInput.value = '';
             resultsBox.hidden = true;
             stream.hidden = false;
+            refreshMetaCount();
+            renderRail();
             return loadAfter().then(scrollToLatest);
           })
-          .catch(function (error) { alert(error.message); });
+          .catch(function (error) { toast('发送失败：' + error.message); })
+          .then(function () {
+            sending = false;
+            send.disabled = channel.status === 'archived';
+            send.textContent = '发送';
+            input.focus();
+          });
       }
       input.addEventListener('keydown', function (event) {
-        if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); doSend(); }
+        if (event.key === 'Escape' && replyTarget) {
+          event.preventDefault();
+          replyTarget = null;
+          replyBar.hidden = true;
+          return;
+        }
+        if (event.key === 'Enter' && !event.shiftKey) {
+          if (event.isComposing) return;
+          event.preventDefault();
+          doSend();
+        }
       });
 
       function loadAfter() {
         var last = state.channelLastSeq;
         return api(pathMessages + '?afterSeq=' + last + '&limit=200').then(function (next) {
           var near = isNearBottom();
+          var added = 0;
           (next.items || []).forEach(function (message) {
             if (state.channelMessages.some(function (item) { return item.id === message.id; })) return;
             state.channelMessages.push(message);
             state.channelLastSeq = Math.max(state.channelLastSeq, message.seq);
+            added += 1;
           });
+          if (added > 0) {
+            refreshMetaCount();
+            renderRail();
+            liveText(added === 1 ? '1 条新消息' : added + ' 条新消息');
+          }
           renderMessages();
           if (near) scrollToLatest(); else showJump();
         }).catch(function () { /* 轮询失败静默，下一轮重试 */ });
@@ -517,7 +1124,7 @@ export const CLIENT_CHANNELS = `
           clear(resultsBox);
           resultsBox.hidden = false;
           stream.hidden = true;
-          resultsBox.appendChild(text('p', '检索 “' + q + '” · 模式 ' + body.mode + '（<3 字自动 LIKE 兜底）', 'muted'));
+          resultsBox.appendChild(text('p', '检索 “' + q + '” · 模式 ' + body.mode + '（<3 字自动 LIKE 兜底） · ' + (body.items || []).length + ' 条', 'muted'));
           if (!body.items.length) {
             resultsBox.appendChild(text('p', '没有命中。', 'empty'));
             return;
@@ -536,144 +1143,6 @@ export const CLIENT_CHANNELS = `
         });
       }
 
-      // ---------- 成员面板 ----------
-      function renderMembers() {
-        clear(aside);
-        aside.className = 'members chat-members';
-        aside.appendChild(text('h3', '成员与监听级别（' + (members.length + humanMembers.length) + '）'));
-        aside.appendChild(text('p', '工人', 'member-section'));
-        members.forEach(function (member) {
-          var row = document.createElement('div');
-          row.className = 'member-row';
-          row.appendChild(text('span', member.workerName));
-          var select = document.createElement('select');
-          ['full', 'mention', 'silent'].forEach(function (level) {
-            var option = document.createElement('option');
-            option.value = level;
-            option.textContent = level;
-            if (member.listenLevel === level) option.selected = true;
-            select.appendChild(option);
-          });
-          select.disabled = channel.status === 'archived';
-          select.title = '管理员覆盖；工人 skill 也可自行调整，变更全量审计';
-          select.addEventListener('change', function (event) {
-            api(channelPath(slug, channelId, '/members/' + enc(member.workerId)), {
-              method: 'PATCH',
-              body: JSON.stringify({ listenLevel: event.target.value, updatedBy: 'user' })
-            }).then(function (updated) {
-              member.listenLevel = updated.listenLevel;
-            }).catch(function (error) {
-              alert(error.message);
-              select.value = member.listenLevel;
-            });
-          });
-          row.appendChild(select);
-          var remove = button('移除', 'ghost mini', function () {
-            if (!confirm('确认把该工人移出频道？')) return;
-            api(channelPath(slug, channelId, '/members/' + enc(member.workerId)), { method: 'DELETE' })
-              .then(function () { renderChannelDetail(slug, channelId); })
-              .catch(function (error) { alert(error.message); });
-          });
-          remove.disabled = channel.status === 'archived';
-          row.appendChild(remove);
-          aside.appendChild(row);
-        });
-
-        var humanCandidates = humans.filter(function (human) {
-          return !humanMembers.some(function (member) { return member.humanId === human.id; });
-        });
-        if (humanMembers.length) {
-          aside.appendChild(text('p', '人工', 'member-section'));
-          humanMembers.forEach(function (member) {
-            var row = document.createElement('div');
-            row.className = 'member-row';
-            row.appendChild(text('span', member.humanName + ' · 人'));
-            var remove = button('移除', 'ghost mini', function () {
-              if (!confirm('确认把该人工账号移出频道？')) return;
-              api(channelPath(slug, channelId, '/humans/' + enc(member.humanId)), { method: 'DELETE' })
-                .then(function () { renderChannelDetail(slug, channelId); })
-                .catch(function (error) { alert(error.message); });
-            });
-            remove.disabled = channel.status === 'archived';
-            row.appendChild(remove);
-            aside.appendChild(row);
-          });
-        }
-
-        var candidates = workers.filter(function (worker) {
-          return !members.some(function (member) { return member.workerId === worker.id; });
-        });
-        if (candidates.length && channel.status !== 'archived') {
-          var addRow = document.createElement('div');
-          addRow.className = 'member-row member-add';
-          var picker = document.createElement('select');
-          candidates.forEach(function (worker) {
-            var option = document.createElement('option');
-            option.value = worker.id;
-            option.textContent = worker.name;
-            picker.appendChild(option);
-          });
-          var addButton = button('加入', 'ghost mini', function () {
-            api(channelPath(slug, channelId, '/members'), {
-              method: 'POST',
-              body: JSON.stringify({ workerId: picker.value, listenLevel: 'mention' })
-            }).then(function () { renderChannelDetail(slug, channelId); })
-              .catch(function (error) { alert(error.message); });
-          });
-          addRow.appendChild(picker);
-          addRow.appendChild(addButton);
-          aside.appendChild(addRow);
-        }
-
-        if (humanCandidates.length && channel.status !== 'archived') {
-          var humanAddRow = document.createElement('div');
-          humanAddRow.className = 'member-row member-add';
-          var humanPicker = document.createElement('select');
-          humanCandidates.forEach(function (human) {
-            var option = document.createElement('option');
-            option.value = human.id;
-            option.textContent = human.name;
-            humanPicker.appendChild(option);
-          });
-          var humanAddButton = button('加入人', 'ghost mini', function () {
-            api(channelPath(slug, channelId, '/humans'), {
-              method: 'POST',
-              body: JSON.stringify({ humanId: humanPicker.value })
-            }).then(function () { renderChannelDetail(slug, channelId); })
-              .catch(function (error) { alert(error.message); });
-          });
-          humanAddRow.appendChild(humanPicker);
-          humanAddRow.appendChild(humanAddButton);
-          aside.appendChild(humanAddRow);
-        }
-
-        if (!humans.length && channel.status !== 'archived') {
-          var registerRow = document.createElement('div');
-          registerRow.className = 'member-row member-add';
-          var humanNameInput = document.createElement('input');
-          humanNameInput.placeholder = '登记人工账号（你的名字）';
-          var registerButton = button('登记', 'ghost mini', function () {
-            var value = humanNameInput.value.trim();
-            if (!value) { alert('名字必填'); return; }
-            api('/v1/projects/' + enc(slug) + '/humans', {
-              method: 'POST',
-              body: JSON.stringify({ name: value })
-            }).then(function (human) {
-              return api(channelPath(slug, channelId, '/humans'), {
-                method: 'POST',
-                body: JSON.stringify({ humanId: human.id })
-              });
-            }).then(function () { renderChannelDetail(slug, channelId); })
-              .catch(function (error) { alert(error.message); });
-          });
-          registerRow.appendChild(humanNameInput);
-          registerRow.appendChild(registerButton);
-          aside.appendChild(registerRow);
-        }
-        aside.appendChild(text('p', '默认建议：共享频道用 mention，噪声大的用 silent，核心协作才用 full。', 'muted'));
-      }
-
-      renderMembers();
       renderMessages();
       scrollToLatest();
 
@@ -685,7 +1154,77 @@ export const CLIENT_CHANNELS = `
       }, 2000);
     }).catch(function (error) {
       clear(section);
-      section.appendChild(text('p', t('error') + ': ' + error.message, 'error'));
+      section.appendChild(text('p', t('error') + ': ' + error.message, 'error chat-loading'));
     });
+  }
+
+  /* ---------- 路由：/channels 重定向首个频道 ---------- */
+  function renderChannelList(slug) {
+    stopEvents();
+    stopChannelPoll();
+    state.current = slug;
+    state.page = 'channels';
+    renderProjects();
+    setShell('page', true);
+    renderRailLoading('加载频道…');
+    var view = $('view');
+    clear(view);
+    view.appendChild(text('p', t('loading'), 'muted'));
+    Promise.all([
+      api('/v1/projects/' + enc(slug)),
+      api('/v1/projects/' + enc(slug) + '/channels?includeArchived=1')
+    ]).then(function (results) {
+      var project = results[0];
+      var channels = results[1].items || [];
+      if (!channels.length) { renderNoChannels(project); return; }
+      var first = null;
+      for (var i = 0; i < channels.length; i += 1) {
+        if (channels[i].status !== 'archived') { first = channels[i]; break; }
+      }
+      if (!first) first = channels[0];
+      location.replace('#/projects/' + enc(slug) + '/channels/' + enc(first.id));
+    }).catch(function (error) {
+      clear(view);
+      view.appendChild(text('p', t('error') + ': ' + error.message, 'error'));
+    });
+  }
+
+  function renderNoChannels(project) {
+    setShell('page', true);
+    ensureChannelRail(project.slug, 'channels');
+    var view = $('view');
+    clear(view);
+    var section = card('还没有频道');
+    section.appendChild(text('p', '为项目 “' + project.name + '” 建第一个频道；频道名必填，消息上限默认 500。', 'muted'));
+    var input = document.createElement('input');
+    input.placeholder = '频道名（必填）';
+    var error = text('p', '', 'error');
+    error.hidden = true;
+    var create = button('＋ 新建频道', 'primary', function () {
+      var name = input.value.trim();
+      if (!name) { error.hidden = false; error.textContent = '频道名必填'; input.focus(); return; }
+      create.disabled = true;
+      api('/v1/projects/' + enc(project.slug) + '/channels', {
+        method: 'POST',
+        body: JSON.stringify({ name: name })
+      }).then(function (channel) {
+        location.hash = '#/projects/' + enc(project.slug) + '/channels/' + enc(channel.id);
+      }).catch(function (err) {
+        create.disabled = false;
+        error.hidden = false;
+        error.textContent = err.message.indexOf('已存在') >= 0 ? '已存在同名频道' : '创建失败：' + err.message;
+      });
+    });
+    input.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') { event.preventDefault(); create.click(); }
+    });
+    var row = document.createElement('div');
+    row.className = 'row';
+    row.style.marginTop = '12px';
+    row.appendChild(input);
+    row.appendChild(create);
+    section.appendChild(row);
+    section.appendChild(error);
+    view.appendChild(section);
   }
 `;
