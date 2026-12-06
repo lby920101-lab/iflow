@@ -41,6 +41,7 @@ function page(overrides: Partial<WikiPage> = {}): WikiPage {
     slug: '频道预算',
     currentRev: 2,
     tags: ['预算'],
+    parentId: null,
     status: 'active',
     archivedAt: null,
     createdBy: 'w1',

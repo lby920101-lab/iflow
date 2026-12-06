@@ -18,6 +18,8 @@ export const MAX_WIKI_TAGS = 20;
 export const MAX_WIKI_TAG_CHARS = 40;
 export const MAX_WIKI_SLUG_CHARS = 120;
 export const MAX_WIKI_HISTORY = 200;
+/** C1：树深度上限，根为第 1 层。 */
+export const MAX_WIKI_TREE_DEPTH = 8;
 
 const IsoDateSchema = z.string().datetime({ offset: true });
 
@@ -29,6 +31,8 @@ export const WikiPageSchema = z
     slug: z.string().min(1).max(MAX_WIKI_SLUG_CHARS),
     currentRev: z.number().int().positive(),
     tags: z.array(z.string()),
+    /** 父页面 id；null = 根。C1 起旧页迁移为 null。 */
+    parentId: z.string().min(1).nullable(),
     status: WikiPageStatusSchema,
     archivedAt: IsoDateSchema.nullable(),
     createdBy: z.string().min(1).max(120),
@@ -78,6 +82,8 @@ export const WikiPageCreateSchema = z
     bodyMd: z.string().max(MAX_WIKI_BODY_CHARS).optional(),
     slug: z.string().trim().min(1).max(MAX_WIKI_SLUG_CHARS).optional(),
     tags: z.array(z.string().trim().min(1).max(MAX_WIKI_TAG_CHARS)).max(MAX_WIKI_TAGS).optional(),
+    /** 父页面 id；缺省/null = 根。 */
+    parentId: z.string().min(1).nullable().optional(),
     /** 工具调用时由插件注入；HTTP 人工创建默认 `user`。 */
     author: z.string().min(1).max(120).optional(),
     note: z.string().max(500).optional(),
@@ -92,6 +98,8 @@ export const WikiPagePatchSchema = z
     bodyMd: z.string().max(MAX_WIKI_BODY_CHARS).optional(),
     slug: z.string().trim().min(1).max(MAX_WIKI_SLUG_CHARS).optional(),
     tags: z.array(z.string().trim().min(1).max(MAX_WIKI_TAG_CHARS)).max(MAX_WIKI_TAGS).optional(),
+    /** 移动父级：null = 根；undefined = 不改。 */
+    parentId: z.string().min(1).nullable().optional(),
     archived: z.boolean().optional(),
     author: z.string().min(1).max(120).optional(),
     note: z.string().max(500).optional(),
@@ -117,6 +125,26 @@ export const WikiPageListSchema = z.object({
   nextCursor: z.string().nullable(),
 });
 
+/** C1 百科树：嵌套 page + children，根数组。 */
+export interface WikiTreeNode {
+  page: WikiPage;
+  children: WikiTreeNode[];
+}
+export const WikiTreeNodeSchema: z.ZodType<WikiTreeNode> = z.lazy(() =>
+  z
+    .object({
+      page: WikiPageSchema,
+      children: z.array(WikiTreeNodeSchema),
+    })
+    .strict(),
+) as z.ZodType<WikiTreeNode>;
+
+export const WikiTreeSchema = z
+  .object({
+    items: z.array(WikiTreeNodeSchema),
+  })
+  .strict();
+
 export const WikiHistorySchema = z.object({
   items: z.array(WikiRevisionSummarySchema),
   nextCursor: z.string().nullable(),
@@ -141,6 +169,7 @@ export type WikiPage = z.infer<typeof WikiPageSchema>;
 export type WikiRevision = z.infer<typeof WikiRevisionSchema>;
 export type WikiRevisionSummary = z.infer<typeof WikiRevisionSummarySchema>;
 export type WikiPageDetail = z.infer<typeof WikiPageDetailSchema>;
+export type WikiTree = z.infer<typeof WikiTreeSchema>;
 export type WikiPageCreateInput = z.infer<typeof WikiPageCreateSchema>;
 export type WikiPagePatchInput = z.infer<typeof WikiPagePatchSchema>;
 export type WikiRollbackInput = z.infer<typeof WikiRollbackSchema>;

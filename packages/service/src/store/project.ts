@@ -527,11 +527,19 @@ export const PROJECT_MIGRATIONS: Migration[] = [
   },
   {
     // P16 A3a：实验性 roleplay 配置；旧行补 '{}'，读取时归一为 {enabled:false,style:null}。
-    // C1 的百科树顺延到 v18，避免撞版本。
+    // C1 的百科树顺延到 v18。
     version: 17,
     statements: [
       `ALTER TABLE worker ADD COLUMN roleplay_json TEXT NOT NULL DEFAULT '{}'`,
       `ALTER TABLE worker_template ADD COLUMN roleplay_json TEXT NOT NULL DEFAULT '{}'`,
+    ],
+  },
+  {
+    // P16 C1：百科树。旧页保持 root（NULL）；不重建表，归档语义不变。
+    version: 18,
+    statements: [
+      `ALTER TABLE wiki_page ADD COLUMN parent_id TEXT`,
+      `CREATE INDEX IF NOT EXISTS idx_wiki_page_parent ON wiki_page (project_id, parent_id)`,
     ],
   },
 ];

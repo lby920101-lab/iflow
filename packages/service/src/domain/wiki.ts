@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   MAX_WIKI_HISTORY,
+  MAX_WIKI_TREE_DEPTH,
   WikiArchiveSchema,
   WikiPageCreateSchema,
   WikiPagePatchSchema,
@@ -12,6 +13,8 @@ import {
   type Project,
   type WikiPage,
   type WikiPageDetail,
+  type WikiTree,
+  type WikiTreeNode,
   type WikiRevision,
   type WikiRevisionSummary,
   type WikiSearchResponse,
@@ -70,6 +73,23 @@ export class WikiService {
     const input = parse(WikiPageCreateSchema, raw);
     const author = input.author ?? 'user';
     const tags = dedupeTags(input.tags);
+    const parentId = input.parentId ?? null;
+    if (parentId !== null) {
+      const parent = repo.findPage(parentId);
+      if (!parent) {
+        throw DomainError.badRequest('父页面不存在或不属于当前项目', {
+          code: 'wiki_parent_not_found',
+          parentId,
+        });
+      }
+      if (this.depthOf(repo, parentId) + 1 > MAX_WIKI_TREE_DEPTH) {
+        throw DomainError.badRequest(`百科树深度不能超过 ${MAX_WIKI_TREE_DEPTH} 层`, {
+          code: 'wiki_tree_depth_exceeded',
+          maxDepth: MAX_WIKI_TREE_DEPTH,
+          parentId,
+        });
+      }
+    }
     const baseSlug = input.slug ?? slugifyTitle(input.title);
     const pageSlug = this.uniqueSlug(repo, baseSlug);
     const now = this.nowIso();
@@ -80,6 +100,7 @@ export class WikiService {
         title: input.title,
         slug: pageSlug,
         tags,
+        parentId,
         createdBy: author,
         createdAt: now,
       });
@@ -100,6 +121,7 @@ export class WikiService {
         slug: page.slug,
         title: page.title,
         rev: revision.rev,
+        parentId: page.parentId,
         author,
       });
       return { page, revision, history: repo.listRevisions(page.id, MAX_WIKI_HISTORY) };
@@ -110,6 +132,31 @@ export class WikiService {
 
   list(slug: string, includeArchived = true): WikiPage[] {
     return this.context(slug).repo.listPages(includeArchived);
+  }
+
+  /** C1 树形读取：根数组 + 嵌套 children；归档过滤时子页提升为根，不因父级归档丢失。 */
+  tree(slug: string, includeArchived = false): WikiTree {
+    const pages = this.context(slug).repo.listPages(true);
+    const visible = includeArchived ? pages : pages.filter((page) => page.status === 'active');
+    const byId = new Map(visible.map((page) => [page.id, page]));
+    const children = new Map<string, WikiPage[]>();
+    const roots: WikiPage[] = [];
+    for (const page of visible) {
+      if (page.parentId && byId.has(page.parentId) && page.parentId !== page.id) {
+        const list = children.get(page.parentId) ?? [];
+        list.push(page);
+        children.set(page.parentId, list);
+      } else {
+        roots.push(page);
+      }
+    }
+    const build = (page: WikiPage, seen: Set<string>): WikiTreeNode => {
+      const nextSeen = new Set(seen);
+      nextSeen.add(page.id);
+      const descendants = (children.get(page.id) ?? []).filter((child) => !nextSeen.has(child.id));
+      return { page, children: descendants.map((child) => build(child, nextSeen)) };
+    };
+    return { items: roots.map((page) => build(page, new Set())) };
   }
 
   get(slug: string, pageId: string): WikiPageDetail {
@@ -155,6 +202,8 @@ export class WikiService {
         current: { page, revision: current },
       });
     }
+    const parentChange = input.parentId !== undefined && input.parentId !== page.parentId;
+    if (parentChange) this.validateParentMove(repo, page, input.parentId ?? null);
 
     const next: StoredContent = {
       title: input.title ?? current.title,
@@ -173,7 +222,7 @@ export class WikiService {
       input.archived === undefined || (input.archived ? page.status === 'archived' : page.status === 'active')
         ? undefined
         : input.archived;
-    if (!contentChanged && wantSlug === undefined && archiveChange === undefined) {
+    if (!contentChanged && wantSlug === undefined && archiveChange === undefined && !parentChange) {
       return this.detail(repo, page);
     }
 
@@ -200,6 +249,7 @@ export class WikiService {
             title: next.title,
             tags: next.tags,
             currentRev: nextRev,
+            ...(parentChange ? { parentId: input.parentId ?? null } : {}),
             ...(wantSlug === undefined ? {} : { slug: wantSlug }),
             updatedAt: now,
           }) ?? page;
@@ -212,14 +262,30 @@ export class WikiService {
           note: revision.note,
         });
       } else if (wantSlug !== undefined) {
-        updated = repo.updatePage(page.id, { slug: wantSlug, updatedAt: now }) ?? page;
+        updated =
+          repo.updatePage(page.id, {
+            slug: wantSlug,
+            ...(parentChange ? { parentId: input.parentId ?? null } : {}),
+            updatedAt: now,
+          }) ?? page;
         store.appendEvent('wiki/page_slug_changed', { pageId: page.id, slug: wantSlug, author });
+      } else if (parentChange) {
+        updated = repo.updatePage(page.id, { parentId: input.parentId ?? null, updatedAt: now }) ?? page;
+      }
+      if (parentChange) {
+        store.appendEvent('wiki/page_moved', {
+          pageId: page.id,
+          fromParentId: page.parentId,
+          toParentId: input.parentId ?? null,
+          author,
+        });
       }
       if (archiveChange !== undefined) {
         updated =
           repo.updatePage(page.id, {
             status: archiveChange ? 'archived' : 'active',
             archivedAt: archiveChange ? (page.archivedAt ?? now) : null,
+            ...(parentChange ? { parentId: input.parentId ?? null } : {}),
             updatedAt: now,
           }) ?? updated;
         store.appendEvent(archiveChange ? 'wiki/page_archived' : 'wiki/page_restored', {
@@ -320,6 +386,77 @@ export class WikiService {
   }
 
   /* ---------------- 内部 ---------------- */
+
+  /** 页面到根的层数；根为 1。遇到脏环时截断，避免死循环。 */
+  private depthOf(repo: WikiRepository, pageId: string): number {
+    let depth = 0;
+    let current = repo.findPage(pageId);
+    const seen = new Set<string>();
+    while (current && !seen.has(current.id)) {
+      seen.add(current.id);
+      depth += 1;
+      current = current.parentId ? repo.findPage(current.parentId) : undefined;
+    }
+    return depth;
+  }
+
+  /** 以该页为根的子树高度（叶子为 1），用于移动后深度校验。 */
+  private heightOf(repo: WikiRepository, pageId: string): number {
+    const pages = repo.listPages(true);
+    const children = new Map<string, string[]>();
+    for (const page of pages) {
+      if (!page.parentId) continue;
+      const list = children.get(page.parentId) ?? [];
+      list.push(page.id);
+      children.set(page.parentId, list);
+    }
+    const walk = (id: string, seen: Set<string>): number => {
+      if (seen.has(id)) return 0;
+      const next = new Set(seen);
+      next.add(id);
+      let childHeight = 0;
+      for (const child of children.get(id) ?? []) childHeight = Math.max(childHeight, walk(child, next));
+      return 1 + childHeight;
+    };
+    return walk(pageId, new Set());
+  }
+
+  private validateParentMove(repo: WikiRepository, page: WikiPage, parentId: string | null): void {
+    if (parentId === null) return;
+    const parent = repo.findPage(parentId);
+    if (!parent) {
+      throw DomainError.badRequest('父页面不存在或不属于当前项目', {
+        code: 'wiki_parent_not_found',
+        parentId,
+      });
+    }
+    if (parentId === page.id || this.isDescendant(repo, page.id, parentId)) {
+      throw DomainError.badRequest('不能把页面移动到自身或自己的后代下', {
+        code: 'wiki_tree_cycle',
+        pageId: page.id,
+        parentId,
+      });
+    }
+    if (this.depthOf(repo, parentId) + this.heightOf(repo, page.id) > MAX_WIKI_TREE_DEPTH) {
+      throw DomainError.badRequest(`百科树深度不能超过 ${MAX_WIKI_TREE_DEPTH} 层`, {
+        code: 'wiki_tree_depth_exceeded',
+        maxDepth: MAX_WIKI_TREE_DEPTH,
+        pageId: page.id,
+        parentId,
+      });
+    }
+  }
+
+  private isDescendant(repo: WikiRepository, ancestorId: string, candidateId: string): boolean {
+    let current = repo.findPage(candidateId);
+    const seen = new Set<string>();
+    while (current && !seen.has(current.id)) {
+      if (current.id === ancestorId) return true;
+      seen.add(current.id);
+      current = current.parentId ? repo.findPage(current.parentId) : undefined;
+    }
+    return false;
+  }
 
   private detail(repo: WikiRepository, page: WikiPage): WikiPageDetail {
     return {

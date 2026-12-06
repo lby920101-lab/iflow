@@ -14,6 +14,7 @@ interface PageRow {
   slug: string;
   current_rev: number;
   tags_json: string;
+  parent_id: string | null;
   status: string;
   archived_at: string | null;
   created_by: string;
@@ -46,6 +47,7 @@ export interface NewWikiPage {
   title: string;
   slug: string;
   tags: string[];
+  parentId: string | null;
   createdBy: string;
   createdAt: string;
 }
@@ -84,6 +86,7 @@ function toPage(row: PageRow): WikiPage {
     slug: row.slug,
     currentRev: Number(row.current_rev),
     tags: parseTags(row.tags_json),
+    parentId: row.parent_id ?? null,
     status: row.status === 'archived' ? 'archived' : 'active',
     archivedAt: row.archived_at,
     createdBy: row.created_by,
@@ -130,6 +133,7 @@ export interface WikiRepository {
       title?: string;
       slug?: string;
       tags?: string[];
+      parentId?: string | null;
       currentRev?: number;
       status?: 'active' | 'archived';
       archivedAt?: string | null;
@@ -161,14 +165,15 @@ export function createWikiRepository(db: DatabaseSync, projectId: string): WikiR
     insertPage: (page) => {
       db.prepare(
         `INSERT INTO wiki_page (
-           id, project_id, title, slug, current_rev, tags_json, status, archived_at, created_by, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, 1, ?, 'active', NULL, ?, ?, ?)`,
+           id, project_id, title, slug, current_rev, tags_json, parent_id, status, archived_at, created_by, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, 1, ?, ?, 'active', NULL, ?, ?, ?)`,
       ).run(
         page.id,
         projectId,
         page.title,
         page.slug,
         JSON.stringify(page.tags),
+        page.parentId,
         page.createdBy,
         page.createdAt,
         page.createdAt,
@@ -210,6 +215,10 @@ export function createWikiRepository(db: DatabaseSync, projectId: string): WikiR
       if (patch.tags !== undefined) {
         sets.push('tags_json = ?');
         values.push(JSON.stringify(patch.tags));
+      }
+      if (patch.parentId !== undefined) {
+        sets.push('parent_id = ?');
+        values.push(patch.parentId);
       }
       if (patch.currentRev !== undefined) {
         sets.push('current_rev = ?');

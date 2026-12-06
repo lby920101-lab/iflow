@@ -93,7 +93,7 @@ describe('roleplay config + migration (P16 A3a)', () => {
          VALUES ('t-old', 'p1', '旧模板', '2026-01-01T00:00:00.000Z')`,
       ).run();
 
-      expect(runMigrations(db, PROJECT_MIGRATIONS)).toBe(17);
+      expect(runMigrations(db, PROJECT_MIGRATIONS)).toBe(18);
       const workerColumns = db.prepare(`PRAGMA table_info(worker)`).all() as unknown as Array<{ name: string }>;
       const templateColumns = db.prepare(`PRAGMA table_info(worker_template)`).all() as unknown as Array<{ name: string }>;
       expect(workerColumns.map((column) => column.name)).toContain('roleplay_json');

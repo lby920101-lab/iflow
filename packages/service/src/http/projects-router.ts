@@ -853,6 +853,12 @@ export function createProjectsRouter(
   });
 
   // 百科（P5 T5.4/T5.5）：页面 / 版本 / 回滚 / 检索。保存即新增 revision，回滚也是新增。
+  router.add('GET', '/v1/projects/:slug/wiki/tree', ({ res, params, url }) => {
+    const includeArchived =
+      url.searchParams.get('includeArchived') === '1' || url.searchParams.get('includeArchived') === 'true';
+    sendJson(res, 200, wiki.tree(params.slug ?? '', includeArchived));
+  });
+
   router.add('GET', '/v1/projects/:slug/wiki/pages', ({ res, params, url }) => {
     const includeArchived = url.searchParams.get('includeArchived') === '1' || url.searchParams.get('includeArchived') === 'true';
     sendJson(res, 200, { items: wiki.list(params.slug ?? '', includeArchived), nextCursor: null });
