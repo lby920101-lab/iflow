@@ -205,6 +205,16 @@ export interface MentionCandidate {
   name: string;
 }
 
+/**
+ * 是否包含频道广播提及：`@all` / `@所有人`（大小写不敏感）。
+ *
+ * 只认词边界，避免把邮箱或 `@alliance` 当广播；`@所有人` 后接标点/空白才算，
+ * 与单成员提及的边界规则保持一致。
+ */
+export function hasMentionAll(body: string): boolean {
+  return /(^|[^\p{L}\p{N}_])@(all|所有人)(?![\p{L}\p{N}_])/iu.test(body);
+}
+
 interface MentionCandidateIndex {
   byId: Map<string, MentionCandidate>;
   byName: Map<string, MentionCandidate[]>;

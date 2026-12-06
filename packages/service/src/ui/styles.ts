@@ -603,6 +603,7 @@ const RAW_STYLES = `
   .day-divider::before, .day-divider::after { content: ''; height: 1px; background: var(--line); flex: 1; }
 
   .composer {
+    position: relative;
     flex: 0 0 auto;
     border-top: 1px solid var(--line);
     padding: 8px 14px max(8px, env(safe-area-inset-bottom));
@@ -617,6 +618,20 @@ const RAW_STYLES = `
   .reply-bar .reply-text { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .composer-row { display: flex; gap: 8px; align-items: flex-end; }
   .composer-identity { max-width: 160px; font-size: 11.5px; padding: 5px 6px; align-self: center; }
+  .mention-pop {
+    position: absolute; left: 14px; right: 14px; bottom: calc(100% - 4px);
+    max-height: 260px; overflow: auto; z-index: 40;
+    padding: 4px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--surface); box-shadow: 0 10px 30px rgba(0, 0, 0, .18);
+  }
+  .mention-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    width: 100%; min-height: 36px; padding: 6px 9px; border: 0; border-radius: 8px;
+    background: transparent; color: var(--fg); text-align: left; font-size: 13px;
+  }
+  .mention-item:hover, .mention-item.active { background: var(--surface-2); }
+  .mention-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mention-meta { flex: none; color: var(--muted); font-size: 11px; }
   .composer-row textarea { flex: 1; min-width: 0; resize: none; min-height: 38px; max-height: 132px; border-radius: 10px; overflow-y: hidden; }
   .composer-hint { font-size: 10.5px; color: var(--muted); margin-top: 4px; text-align: right; }
   .jump-latest {
@@ -1023,6 +1038,7 @@ const RAW_STYLES = `
     .msg-gutter { width: 32px; }
     .composer-identity { max-width: 96px; font-size: 10.5px; padding: 4px; }
     .composer-hint { display: none; }
+    .mention-pop { left: 8px; right: 8px; max-height: 46vh; }
     .card { padding: 16px; }
     dd { word-break: break-all; }
     .queue-row { grid-template-columns: 84px 64px 56px minmax(0, 1fr); }

@@ -11,6 +11,7 @@ import {
   SYSTEM_SENDER,
   USER_SENDER,
   channelOverflowWarning,
+  hasMentionAll,
   messageSearchMode,
   resolveMentions,
   shouldDeliver,
@@ -410,10 +411,19 @@ export class ChannelService {
       }
     }
 
-    const mentioned = resolveMentions(input.body, [
-      ...this.deps.workers.list(slug).map((worker) => ({ id: worker.id, name: worker.name })),
-      ...humanRepo.list().map((human) => ({ id: human.id, name: human.name })),
-    ]);
+    const mentionAll = hasMentionAll(input.body);
+    const broadcastIds = mentionAll
+      ? repo.listMembers(channelId).map((member) => member.workerId).filter((id) => id !== sender)
+      : [];
+    const mentioned = [
+      ...new Set([
+        ...broadcastIds,
+        ...resolveMentions(input.body, [
+          ...this.deps.workers.list(slug).map((worker) => ({ id: worker.id, name: worker.name })),
+          ...humanRepo.list().map((human) => ({ id: human.id, name: human.name })),
+        ]),
+      ]),
+    ];
     const now = this.nowIso();
     const outcome = withTransaction(store.db, () => {
       const current = repo.findChannel(channelId);

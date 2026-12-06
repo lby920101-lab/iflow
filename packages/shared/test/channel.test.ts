@@ -3,6 +3,7 @@ import {
   ChannelCreateSchema,
   MessageSendSchema,
   channelOverflowWarning,
+  hasMentionAll,
   resolveMentions,
   shouldDeliver,
 } from '../src/channel.js';
@@ -57,6 +58,16 @@ describe('频道/消息契约（T3.1）', () => {
     expect(resolveMentions('@Alice Smith 看一下', [alice, aliceSmith])).toEqual(['w-alice-smith']);
     expect(resolveMentions('@Alice, 看一下', [alice, aliceSmith])).toEqual(['w-alice']);
     expect(resolveMentions('@AliceSmith 不算', [alice, aliceSmith])).toEqual([]);
+  });
+
+  it('detects @all / @所有人 broadcast mentions with boundaries', () => {
+    expect(hasMentionAll('@all 开会')).toBe(true);
+    expect(hasMentionAll('请 @ALL 看一下')).toBe(true);
+    expect(hasMentionAll('请 @所有人 看一下')).toBe(true);
+    expect(hasMentionAll('a@all.com')).toBe(false);
+    expect(hasMentionAll('@alliance')).toBe(false);
+    expect(hasMentionAll('@Alice')).toBe(false);
+    expect(hasMentionAll('@所有人注意')).toBe(false);
   });
 
   it('keeps occurrences in body order and deduplicates', () => {

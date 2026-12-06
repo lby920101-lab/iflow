@@ -376,6 +376,40 @@ describe('发送路径与监听级别（T3.2/T3.3）', () => {
     expect(carolPayload.roleplayStyle).toBeNull();
   });
 
+  it('broadcasts @all to worker members with interactive priority but keeps silent silent', async () => {
+    const home = tempHome();
+    const service = await start(home);
+    await createProject(service);
+    const alice = await createWorker(service, 'Alice');
+    const bob = await createWorker(service, 'Bob');
+    const carol = await createWorker(service, 'Carol');
+    const dave = await createWorker(service, 'Dave');
+    const channel = await createChannel(service, {
+      name: '广播',
+      createdBy: alice.id,
+      memberIds: [bob.id, carol.id, dave.id],
+    });
+    await patchMember(service, channel.id, carol.id, 'mention');
+    await patchMember(service, channel.id, dave.id, 'silent');
+
+    const sent = await send(service, channel.id, { body: '@all 开会了', sender: alice.id });
+    expect(sent.status).toBe(201);
+    const sentBody = (await sent.json()) as { message: Message; deliveredTo: string[] };
+    expect(sentBody.message.mentions.sort()).toEqual([bob.id, carol.id, dave.id].sort());
+    expect(sentBody.deliveredTo.sort()).toEqual([bob.id, carol.id].sort());
+
+    const view = await queue(service);
+    const requests = view.requests.filter((request) => request.sourceRef === sentBody.message.id);
+    expect(requests.map((request) => request.workerId).sort()).toEqual([bob.id, carol.id].sort());
+    expect(requests.every((request) => request.priority === 'interactive')).toBe(true);
+
+    const aliased = await send(service, channel.id, { body: '@所有人 再提醒一次', sender: alice.id });
+    expect(aliased.status).toBe(201);
+    const aliasedBody = (await aliased.json()) as { message: Message; deliveredTo: string[] };
+    expect(aliasedBody.message.mentions.sort()).toEqual([bob.id, carol.id, dave.id].sort());
+    expect(aliasedBody.deliveredTo.sort()).toEqual([bob.id, carol.id].sort());
+  });
+
   it('keeps silent messages searchable but never pushes them', async () => {
     const home = tempHome();
     const service = await start(home);

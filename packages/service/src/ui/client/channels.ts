@@ -960,6 +960,12 @@ export const CLIENT_CHANNELS = `
       composerRow.appendChild(input);
       composerRow.appendChild(send);
       composer.appendChild(composerRow);
+      var mentionBox = document.createElement('div');
+      mentionBox.className = 'mention-pop';
+      mentionBox.hidden = true;
+      mentionBox.setAttribute('role', 'listbox');
+      mentionBox.setAttribute('aria-label', '提及成员');
+      composer.appendChild(mentionBox);
       composer.appendChild(text('div', 'Enter 发送 · Shift+Enter 换行', 'composer-hint'));
       section.appendChild(composer);
 
@@ -1008,7 +1014,114 @@ export const CLIENT_CHANNELS = `
         input.style.overflowY = needed > 132 ? 'auto' : 'hidden';
         syncComposerHeight();
       }
-      input.addEventListener('input', autosize);
+      var mention = { open: false, items: [], active: 0, start: 0, end: 0 };
+      function mentionCandidateList() {
+        var list = [{ name: '所有人', kind: 'all', token: '@all', status: 'all' }];
+        var counts = {};
+        members.forEach(function (member) {
+          counts[member.workerName] = (counts[member.workerName] || 0) + 1;
+        });
+        humanMembers.forEach(function (member) {
+          counts[member.humanName] = (counts[member.humanName] || 0) + 1;
+        });
+        members.forEach(function (member) {
+          var status = 'idle';
+          workers.forEach(function (worker) { if (worker.id === member.workerId) status = worker.status || 'idle'; });
+          list.push({ name: member.workerName, kind: 'worker', id: member.workerId, status: status, token: '@' + member.workerName });
+        });
+        humanMembers.forEach(function (member) {
+          list.push({ name: member.humanName, kind: 'human', id: member.humanId, status: 'human', token: '@' + member.humanName });
+        });
+        // 重名成员无法按名字解析，自动插入 @id。
+        list.forEach(function (item) {
+          if (item.id && counts[item.name] > 1) item.token = '@' + item.id;
+        });
+        return list;
+      }
+      function currentMention() {
+        if (input.selectionStart === null || input.selectionStart !== input.selectionEnd) return null;
+        var pos = input.selectionStart;
+        var text = input.value.slice(0, pos);
+        var at = text.lastIndexOf('@');
+        if (at < 0) return null;
+        var before = at === 0 ? '' : text.charAt(at - 1);
+        if (before && !/[\\s(（【,，]/.test(before)) return null;
+        var query = text.slice(at + 1);
+        if (/[\\s\\n]/.test(query) || query.length > 40) return null;
+        return { start: at, end: pos, query: query };
+      }
+      function mentionMeta(item) {
+        if (item.kind === 'all') return '@all · 频道内工人';
+        if (item.kind === 'human') return '人工';
+        return '工人 · ' + item.status;
+      }
+      function renderMention() {
+        while (mentionBox.firstChild) mentionBox.removeChild(mentionBox.firstChild);
+        mention.items.forEach(function (item, index) {
+          var row = document.createElement('button');
+          row.type = 'button';
+          row.className = 'mention-item' + (index === mention.active ? ' active' : '');
+          row.setAttribute('role', 'option');
+          row.setAttribute('aria-selected', index === mention.active ? 'true' : 'false');
+          row.appendChild(text('span', item.name, 'mention-name'));
+          row.appendChild(text('span', mentionMeta(item), 'mention-meta'));
+          row.addEventListener('mousedown', function (event) { event.preventDefault(); });
+          row.addEventListener('click', function () { pickMention(index); });
+          mentionBox.appendChild(row);
+        });
+      }
+      function closeMention() {
+        if (!mention.open && mentionBox.hidden) return;
+        mention.open = false;
+        mention.items = [];
+        mention.active = 0;
+        mentionBox.hidden = true;
+        input.setAttribute('aria-expanded', 'false');
+        input.removeAttribute('aria-activedescendant');
+      }
+      function openMention() {
+        var current = currentMention();
+        if (!current) { closeMention(); return; }
+        var q = current.query.toLowerCase();
+        var items = mentionCandidateList().filter(function (item) {
+          if (!q) return true;
+          return item.name.toLowerCase().indexOf(q) >= 0 || item.token.toLowerCase().indexOf(q) >= 0;
+        }).slice(0, 8);
+        if (!items.length) { closeMention(); return; }
+        mention.open = true;
+        mention.items = items;
+        mention.active = 0;
+        mention.start = current.start;
+        mention.end = current.end;
+        renderMention();
+        mentionBox.hidden = false;
+        input.setAttribute('aria-expanded', 'true');
+      }
+      function syncMention() {
+        if (input.disabled) { closeMention(); return; }
+        if (currentMention()) openMention();
+        else closeMention();
+      }
+      function pickMention(index) {
+        var item = mention.items[index];
+        if (!item) return;
+        var value = input.value;
+        var next = value.slice(0, mention.start) + item.token + ' ' + value.slice(mention.end);
+        input.value = next;
+        var caret = mention.start + item.token.length + 1;
+        closeMention();
+        input.focus();
+        input.setSelectionRange(caret, caret);
+        autosize();
+      }
+      input.addEventListener('input', function () { autosize(); syncMention(); });
+      input.addEventListener('keyup', function (event) {
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Home' || event.key === 'End') syncMention();
+      });
+      input.addEventListener('click', syncMention);
+      input.addEventListener('blur', function () { setTimeout(closeMention, 120); });
+      input.setAttribute('aria-autocomplete', 'list');
+      input.setAttribute('aria-expanded', 'false');
       autosize();
 
       function addActions(container, message) {
@@ -1148,6 +1261,25 @@ export const CLIENT_CHANNELS = `
           });
       }
       input.addEventListener('keydown', function (event) {
+        if (mention.open && !event.isComposing) {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            var delta = event.key === 'ArrowDown' ? 1 : -1;
+            mention.active = (mention.active + delta + mention.items.length) % mention.items.length;
+            renderMention();
+            return;
+          }
+          if (event.key === 'Enter' || event.key === 'Tab') {
+            event.preventDefault();
+            pickMention(mention.active);
+            return;
+          }
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            closeMention();
+            return;
+          }
+        }
         if (event.key === 'Escape' && replyTarget) {
           event.preventDefault();
           replyTarget = null;
