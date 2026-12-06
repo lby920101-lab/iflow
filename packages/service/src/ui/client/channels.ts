@@ -1018,11 +1018,13 @@ export const CLIENT_CHANNELS = `
       function mentionCandidateList() {
         var list = [{ name: '所有人', kind: 'all', token: '@all', status: 'all' }];
         var counts = {};
-        members.forEach(function (member) {
-          counts[member.workerName] = (counts[member.workerName] || 0) + 1;
+        // 重名判定用全项目名单：服务端 resolveMentions 也是全项目候选，
+        // 只按频道成员计数会让“频道外同名”时插入 @name 后解析失败。
+        workers.forEach(function (worker) {
+          counts[worker.name] = (counts[worker.name] || 0) + 1;
         });
-        humanMembers.forEach(function (member) {
-          counts[member.humanName] = (counts[member.humanName] || 0) + 1;
+        humans.forEach(function (human) {
+          counts[human.name] = (counts[human.name] || 0) + 1;
         });
         members.forEach(function (member) {
           var status = 'idle';
@@ -1045,7 +1047,7 @@ export const CLIENT_CHANNELS = `
         var at = text.lastIndexOf('@');
         if (at < 0) return null;
         var before = at === 0 ? '' : text.charAt(at - 1);
-        if (before && !/[\\s(（【,，]/.test(before)) return null;
+        if (before && !/[\\s(（【,，。：！？、；]/.test(before)) return null;
         var query = text.slice(at + 1);
         if (/[\\s\\n]/.test(query) || query.length > 40) return null;
         return { start: at, end: pos, query: query };
@@ -1061,6 +1063,7 @@ export const CLIENT_CHANNELS = `
           var row = document.createElement('button');
           row.type = 'button';
           row.className = 'mention-item' + (index === mention.active ? ' active' : '');
+          row.id = 'mention-option-' + index;
           row.setAttribute('role', 'option');
           row.setAttribute('aria-selected', index === mention.active ? 'true' : 'false');
           row.appendChild(text('span', item.name, 'mention-name'));
@@ -1096,6 +1099,7 @@ export const CLIENT_CHANNELS = `
         renderMention();
         mentionBox.hidden = false;
         input.setAttribute('aria-expanded', 'true');
+        input.setAttribute('aria-activedescendant', 'mention-option-' + mention.active);
       }
       function syncMention() {
         if (input.disabled) { closeMention(); return; }
@@ -1267,6 +1271,7 @@ export const CLIENT_CHANNELS = `
             var delta = event.key === 'ArrowDown' ? 1 : -1;
             mention.active = (mention.active + delta + mention.items.length) % mention.items.length;
             renderMention();
+            input.setAttribute('aria-activedescendant', 'mention-option-' + mention.active);
             return;
           }
           if (event.key === 'Enter' || event.key === 'Tab') {
