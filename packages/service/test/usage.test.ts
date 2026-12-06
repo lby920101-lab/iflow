@@ -278,7 +278,8 @@ describe('usage ledger (T4.1/T4.2)', () => {
 
     const response = await api(service, '/v1/projects/demo/usage/reconcile', {
       method: 'POST',
-      body: JSON.stringify({ from: '2026-12-05T00:00:00.000Z', to: '2026-12-06T00:00:00.000Z' }),
+      // 会话由 API 在「现在」创建，区间必须覆盖到当前时刻；样例时间仍是固定的 2026-12-05。
+      body: JSON.stringify({ from: '2026-12-05T00:00:00.000Z', to: new Date(Date.now() + 86_400_000).toISOString() }),
     });
     expect(response.status).toBe(200);
     const report = (await response.json()) as UsageReconcileReport;
