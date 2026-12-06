@@ -21,7 +21,24 @@ export const CLIENT_CORE = `
       confirmRestart: '确认重启该工人？', budgetPrompt: '输入总额度（分，留空=不限）', audit: '审计流水',
       restartService: '重启服务', restarting: '正在重启…',
       restartHint: '服务会在原地重启；页面每 3 秒探测一次，恢复后自动刷新。数据存在本地库，不会丢。',
-      theme: '主题', themeSystem: '跟随系统', themeLight: '浅色', themeDark: '深色'
+      theme: '主题', themeSystem: '跟随系统', themeLight: '浅色', themeDark: '深色',
+      workerDetail: '工人详情', pause: '暂停', resume: '恢复', deleteWorker: '删除工人',
+      workerNotFound: '工人不存在（可能已删除，或属于其他项目）',
+      persona: '人设', tools: '工具', permissions: '权限', skills: '技能',
+      listenLevel: '监听级别', budget: '预算', usage: '用量', sessions: '会话', cards: '名下卡', channels: '频道',
+      kindLabel: '类型', presetLabel: '预置', modelLabel: '模型', sourceLabel: '来源', notConfigured: '未配置',
+      declaredSkills: 'persona 声明（启发式）', availableSkills: 'skills/ 目录', derivationLabel: '推导',
+      toolsSnapshot: '快照', toolsSnapshotNote: '旧工人的工具配置可能只能显示 worker 快照。',
+      noBudget: '没有预算记录', noSessions: '暂无会话', noCards: '暂无卡', noChannels: '未加入频道',
+      sessionOpen: '进行中', sessionEnded: '已结束', archivedBoard: '归档板', archivedChannel: '已归档',
+      perTask: '单任务', period: '周期', spent: '已花', week: '本周',
+      deleteWorkerTitle: '删除工人',
+      deleteWorkerBody: '删除后会清理会话、租约、未完成卡、频道成员、预算，并删除该工人的工作区。此操作不可逆。',
+      deleteWorkerHint: '输入工人名「{name}」以确认', confirm: '确认',
+      deleteWorkerBusy: '工人仍在运行，中断尚未确认',
+      deleteWorkerBusyHint: '请先暂停/重启该工人，等当前 turn 结束后再删除；不要重复提交。',
+      deleteSuccess: '已删除工人', actionFailed: '操作失败', retry: '重试', working: '处理中…',
+      toolsNote: '工具裁剪以 shared workerToolPolicy 为准。'
     },
     en: {
       title: 'iflow workbench', projects: 'Projects', status: 'Status', newProject: 'New project', slug: 'Slug',
@@ -38,7 +55,24 @@ export const CLIENT_CORE = `
       confirmRestart: 'Restart this worker?', budgetPrompt: 'Total budget in cents (blank = unlimited)', audit: 'Audit',
       restartService: 'Restart service', restarting: 'Restarting…',
       restartHint: 'The service restarts in place. The page probes every 3 seconds and reloads when it is back. Local data is kept.',
-      theme: 'Theme', themeSystem: 'System', themeLight: 'Light', themeDark: 'Dark'
+      theme: 'Theme', themeSystem: 'System', themeLight: 'Light', themeDark: 'Dark',
+      workerDetail: 'Worker detail', pause: 'Pause', resume: 'Resume', deleteWorker: 'Delete worker',
+      workerNotFound: 'Worker not found (deleted or in another project)',
+      persona: 'Persona', tools: 'Tools', permissions: 'Permissions', skills: 'Skills',
+      listenLevel: 'Listen level', budget: 'Budget', usage: 'Usage', sessions: 'Sessions', cards: 'Cards', channels: 'Channels',
+      kindLabel: 'Kind', presetLabel: 'Preset', modelLabel: 'Model', sourceLabel: 'Source', notConfigured: 'Not configured',
+      declaredSkills: 'Declared in persona (heuristic)', availableSkills: 'skills/ directory', derivationLabel: 'Derivation',
+      toolsSnapshot: 'Snapshot', toolsSnapshotNote: 'Older workers may only expose the worker tool snapshot.',
+      noBudget: 'No budget record', noSessions: 'No sessions', noCards: 'No cards', noChannels: 'Not in any channel',
+      sessionOpen: 'open', sessionEnded: 'ended', archivedBoard: 'archived board', archivedChannel: 'archived',
+      perTask: 'Per task', period: 'Period', spent: 'Spent', week: 'Week',
+      deleteWorkerTitle: 'Delete worker',
+      deleteWorkerBody: 'Deleting clears sessions, leases, open cards, channel memberships and budget, then removes the worker workspace. This cannot be undone.',
+      deleteWorkerHint: 'Type the worker name “{name}” to confirm', confirm: 'Confirm',
+      deleteWorkerBusy: 'Worker is still running; interrupt is not acknowledged',
+      deleteWorkerBusyHint: 'Pause or restart the worker first and wait for the current turn to end; do not resubmit.',
+      deleteSuccess: 'Worker deleted', actionFailed: 'Action failed', retry: 'Retry', working: 'Working…',
+      toolsNote: 'Tool trimming follows shared workerToolPolicy.'
     }
   };
   var state = {

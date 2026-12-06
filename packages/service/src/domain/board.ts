@@ -305,6 +305,7 @@ export class BoardService {
     const { project, store, repo } = this.writableContext(slug);
     const board = this.requireActiveBoard(repo, boardId);
     const input = parse(CardCreateSchema, raw);
+    assertDetailEncoding(input.detail);
     const actor = input.actor ?? 'user';
     const columns = repo.listColumns(boardId);
     if (columns.length === 0) {
@@ -369,6 +370,7 @@ export class BoardService {
     const { project, store, repo } = this.writableContext(slug);
     const board = this.requireActiveBoard(repo, boardId);
     const input = parse(CardUpdateSchema, raw);
+    assertDetailEncoding(input.detail);
     const actor = input.actor ?? 'user';
     const current = this.requireCard(repo, boardId, cardId);
     this.requireRev(current, input.rev);
@@ -834,6 +836,15 @@ export class BoardService {
 
   private nowIso(): string {
     return new Date(this.now()).toISOString();
+  }
+}
+
+function assertDetailEncoding(detail: string | undefined): void {
+  if (detail === undefined) return;
+  if (detail.includes('\uFFFD')) {
+    throw DomainError.validation('卡片 detail 含替换字符 U+FFFD（疑似非 UTF-8 编码损坏），已拒绝写入', {
+      code: 'detail_encoding_invalid',
+    });
   }
 }
 

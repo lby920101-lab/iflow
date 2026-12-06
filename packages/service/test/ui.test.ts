@@ -246,6 +246,41 @@ describe('workbench SPA', () => {
     expect(html).toContain('LIKE 兜底');
   });
 
+  it('ships the worker detail route, sections, delete confirm gate and 404 state', () => {
+    const html = renderWorkbench(model);
+    for (const needle of [
+      'workerDetailMatch',
+      'renderWorkerDetail',
+      '/overview',
+      'worker-detail',
+      'worker-head',
+      'worker-grid',
+      'worker-section',
+      'worker-actions',
+      'worker-perm',
+      'toolsSnapshot',
+      'delete-worker-dialog',
+      'delete-worker-name',
+      'delete-worker-confirm',
+      'deleteWorkerHint',
+      'deleteWorkerBusy',
+      'deleteWorkerBusyHint',
+      'workerNotFound',
+      "t('pause')",
+      "t('resume')",
+      "t('deleteWorker')",
+      '工人详情',
+      'Worker detail',
+    ]) {
+      expect(html).toContain(needle);
+    }
+    // 删除确认门禁：输入名匹配前按钮 disabled；重试/404 走页面错误态，不 alert。
+    expect(html).toContain('input.value !== worker.name');
+    expect(html).toContain('deleteWorkerHint');
+    expect(html).toContain('aria-modal');
+    expect(html).toContain('trapTab');
+  });
+
   it('ships the admin workers and dispatch views (T4.5/T4.12)', () => {
     const html = renderWorkbench(model);
     expect(html).toContain('/admin/workers');

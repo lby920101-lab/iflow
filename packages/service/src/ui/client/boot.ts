@@ -24,6 +24,7 @@ export const CLIENT_BOOT = `
     stopRestartPoll();
     var channelMatch = /^#\\/projects\\/([^/]+)\\/channels\\/([^/]+)$/.exec(hash);
     var channelsMatch = /^#\\/projects\\/([^/]+)\\/channels$/.exec(hash);
+    var workerDetailMatch = /^#\\/projects\\/([^/]+)\\/workers\\/([^/]+)$/.exec(hash);
     var adminMatch = /^#\\/projects\\/([^/]+)\\/workers$/.exec(hash);
     var dispatchMatch = /^#\\/projects\\/([^/]+)\\/dispatch$/.exec(hash);
     var logsMatch = /^#\\/projects\\/([^/]+)\\/logs$/.exec(hash);
@@ -36,6 +37,10 @@ export const CLIENT_BOOT = `
       renderChannelDetail(decodeURIComponent(channelMatch[1]), decodeURIComponent(channelMatch[2]));
     } else if (channelsMatch) {
       renderChannelList(decodeURIComponent(channelsMatch[1]));
+    } else if (workerDetailMatch) {
+      var workerSlug = decodeURIComponent(workerDetailMatch[1]);
+      prepareProjectPage(workerSlug, 'workers');
+      renderWorkerDetail(workerSlug, decodeURIComponent(workerDetailMatch[2]));
     } else if (adminMatch) {
       var adminSlug = decodeURIComponent(adminMatch[1]);
       prepareProjectPage(adminSlug, 'workers');

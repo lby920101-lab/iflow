@@ -148,6 +148,29 @@ describe('看板与卡片 CAS（T5.1/T5.2）', () => {
     expect(second.order).toBe(ORDER_INITIAL + ORDER_STEP);
   });
 
+  it('拒绝含 U+FFFD 的 card detail（编码损坏防护）', async () => {
+    const service = await start(tempHome());
+    await createProject(service);
+    const board = await createBoard(service);
+
+    const badCreate = await api(service, `/v1/projects/demo/boards/${board.id}/cards`, {
+      method: 'POST',
+      body: JSON.stringify({ title: '坏编码', detail: '工人\uFFFD' }),
+    });
+    expect(badCreate.status).toBe(400);
+    const createError = (await badCreate.json()) as { error: { details: { code: string } } };
+    expect(createError.error.details.code).toBe('detail_encoding_invalid');
+
+    const card = await createCard(service, board.id, { title: '好卡', detail: '工人' });
+    const badPatch = await patchCard(service, board.id, card.id, { rev: 1, detail: '工人\uFFFD' });
+    expect(badPatch.status).toBe(400);
+    const patchError = (await badPatch.json()) as { error: { details: { code: string } } };
+    expect(patchError.error.details.code).toBe('detail_encoding_invalid');
+
+    const after = await boardDetail(service, board.id);
+    expect(after.cards.find((item) => item.id === card.id)?.detail).toBe('工人');
+  });
+
   it('后提交者拿到 409 与最新值，不丢更新', async () => {
     const service = await start(tempHome());
     await createProject(service);
