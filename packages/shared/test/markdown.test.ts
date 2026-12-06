@@ -17,6 +17,26 @@ describe('Markdown 白名单渲染（T5.4）', () => {
     expect(html).toContain('<pre><code>const a = 1;</code></pre>');
   });
 
+  it('渲染 GFM 表格与任务列表', () => {
+    const table = renderMarkdown(['| 名称 | 状态 |', '| :--- | ---: |', '| dev | 空闲 |', '| qa | 运行 |'].join('\n'));
+    expect(table).toContain('<div class="md-table"><table>');
+    expect(table).toContain('<th class="md-left">名称</th>');
+    expect(table).toContain('<th class="md-right">状态</th>');
+    expect(table).toContain('<td class="md-left">dev</td>');
+    expect(table).toContain('<td class="md-right">空闲</td>');
+
+    const tasks = renderMarkdown('- [ ] 未做\n- [x] 已做');
+    expect(tasks).toContain('<ul class="md-tasks">');
+    expect(tasks).toContain('type="checkbox" disabled');
+    expect(tasks).toContain('checked');
+    expect(tasks).toContain('未做');
+    expect(tasks).toContain('已做');
+
+    const unsafe = renderMarkdown('| a |\n| --- |\n| <script>alert(1)</script> |');
+    expect(unsafe).not.toContain('<script>');
+    expect(unsafe).toContain('&lt;script&gt;');
+  });
+
   it('禁 raw HTML：标签原样转义，不产生可执行节点', () => {
     const html = renderMarkdown('<script>alert(1)</script>\n\n<img src=x onerror="alert(2)">');
     expect(html).not.toContain('<script');

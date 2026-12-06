@@ -106,6 +106,71 @@ export const CLIENT_MARKDOWN = String.raw`
     }
     return out;
   }
+  function mdSplitTableRow(line) {
+    var value = String(line).trim();
+    if (value.charAt(0) === '|') value = value.slice(1);
+    if (value.charAt(value.length - 1) === '|' && value.slice(-2) !== '\\|') value = value.slice(0, -1);
+    var cells = [];
+    var current = '';
+    var index = 0;
+    while (index < value.length) {
+      var character = value.charAt(index);
+      if (character === '\\' && index + 1 < value.length) {
+        current += character + value.charAt(index + 1);
+        index += 2;
+        continue;
+      }
+      if (character === '|') {
+        cells.push(current.trim());
+        current = '';
+        index += 1;
+        continue;
+      }
+      current += character;
+      index += 1;
+    }
+    cells.push(current.trim());
+    return cells;
+  }
+  function mdIsTableDelimiter(line) {
+    var cells = mdSplitTableRow(line);
+    if (!cells.length) return false;
+    for (var index = 0; index < cells.length; index += 1) {
+      if (!/^:?-{3,}:?$/u.test(cells[index])) return false;
+    }
+    return true;
+  }
+  function mdTableAlign(cell) {
+    var left = cell.charAt(0) === ':';
+    var right = cell.charAt(cell.length - 1) === ':';
+    if (left && right) return 'center';
+    if (right) return 'right';
+    if (left) return 'left';
+    return '';
+  }
+  function mdRenderTable(header, aligns, rows) {
+    function cellClass(index) { return aligns[index] ? ' class="md-' + aligns[index] + '"' : ''; }
+    var head = '';
+    for (var index = 0; index < header.length; index += 1) {
+      head += '<th' + cellClass(index) + '>' + mdRenderInline(header[index] || '') + '</th>';
+    }
+    var body = '';
+    for (var rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+      var row = rows[rowIndex];
+      body += '<tr>';
+      for (var cellIndex = 0; cellIndex < header.length; cellIndex += 1) {
+        body += '<td' + cellClass(cellIndex) + '>' + mdRenderInline(row[cellIndex] || '') + '</td>';
+      }
+      body += '</tr>';
+    }
+    return '<div class="md-table"><table><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>';
+  }
+  function mdRenderListItem(item) {
+    var task = /^\[([ xX])\]\s+(.*)$/u.exec(item);
+    if (!task) return '<li>' + mdRenderInline(item) + '</li>';
+    var checked = (task[1] || '').toLowerCase() === 'x' ? ' checked' : '';
+    return '<li class="md-task"><input type="checkbox" disabled' + checked + '> ' + mdRenderInline(task[2] || '') + '</li>';
+  }
   function renderMarkdownSafe(source) {
     var lines = String(source || '').replace(/\r\n?/gu, '\n').split('\n');
     var html = [];
@@ -135,16 +200,34 @@ export const CLIENT_MARKDOWN = String.raw`
         html.push('<blockquote>' + renderMarkdownSafe(quote.join('\n')) + '</blockquote>');
         continue;
       }
+      if (line.indexOf('|') >= 0 && index + 1 < lines.length && mdIsTableDelimiter(lines[index + 1])) {
+        var tableHeader = mdSplitTableRow(line);
+        var tableDelimiter = mdSplitTableRow(lines[index + 1]);
+        if (tableHeader.length > 0 && tableHeader.length === tableDelimiter.length) {
+          index += 2;
+          var tableRows = [];
+          while (index < lines.length) {
+            var rowLine = lines[index];
+            if (mdIsBlank(rowLine) || rowLine.indexOf('|') < 0) break;
+            tableRows.push(mdSplitTableRow(rowLine));
+            index += 1;
+          }
+          html.push(mdRenderTable(tableHeader, tableDelimiter.map(mdTableAlign), tableRows));
+          continue;
+        }
+      }
       if (/^\s*[-*+]\s+/u.test(line)) {
         var items = [];
         while (index < lines.length && /^\s*[-*+]\s+/u.test(lines[index])) { items.push(lines[index].replace(/^\s*[-*+]\s+/u, '')); index += 1; }
-        html.push('<ul>' + items.map(function (item) { return '<li>' + mdRenderInline(item) + '</li>'; }).join('') + '</ul>');
+        var taskList = items.some(function (item) { return /^\[([ xX])\]\s+/u.test(item); });
+        html.push('<ul' + (taskList ? ' class="md-tasks"' : '') + '>' + items.map(mdRenderListItem).join('') + '</ul>');
         continue;
       }
       if (/^\s*\d+[.)]\s+/u.test(line)) {
         var ordered = [];
         while (index < lines.length && /^\s*\d+[.)]\s+/u.test(lines[index])) { ordered.push(lines[index].replace(/^\s*\d+[.)]\s+/u, '')); index += 1; }
-        html.push('<ol>' + ordered.map(function (item) { return '<li>' + mdRenderInline(item) + '</li>'; }).join('') + '</ol>');
+        var taskOrdered = ordered.some(function (item) { return /^\[([ xX])\]\s+/u.test(item); });
+        html.push('<ol' + (taskOrdered ? ' class="md-tasks"' : '') + '>' + ordered.map(mdRenderListItem).join('') + '</ol>');
         continue;
       }
       var paragraph = [line];

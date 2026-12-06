@@ -543,6 +543,19 @@ export const STYLES = `
   }
   .msg-text hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
   .msg-text a { color: var(--accent); text-decoration: underline; }
+  .md-table { margin: 6px 0; max-width: 100%; overflow-x: auto; }
+  .md-table table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .md-table th, .md-table td {
+    padding: 4px 8px; border: 1px solid var(--line);
+    text-align: left; vertical-align: top;
+  }
+  .md-table th { background: var(--surface-2); font-weight: 600; }
+  .md-table .md-center { text-align: center; }
+  .md-table .md-right { text-align: right; }
+  .md-table .md-left { text-align: left; }
+  .md-tasks { list-style: none; padding-left: 0; }
+  .md-task { display: flex; gap: 6px; align-items: flex-start; }
+  .md-task input { margin: 4px 0 0; accent-color: var(--accent); flex: none; }
   .msg-quote {
     border-left: 3px solid var(--accent-border); padding: 2px 8px; margin: 2px 0 4px;
     color: var(--muted); font-size: 12px; background: var(--surface-2); border-radius: 4px;

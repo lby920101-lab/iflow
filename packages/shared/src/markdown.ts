@@ -2,13 +2,13 @@
  * Markdown 白名单渲染（P5 T5.4）——服务端与 SPA 共用同一套规则的纯函数。
  *
  * 安全约束（p5 §7 风险表）：
- * - **禁 raw HTML**：所有文本先转义，只输出固定标签集（h1–h6/p/ul/ol/li/pre/code/blockquote/hr/strong/em/a）；
+ * - **禁 raw HTML**：所有文本先转义，只输出固定标签集（h1–h6/p/ul/ol/li/pre/code/blockquote/hr/strong/em/a/table/div/input）；
  * - **链接协议白名单**：只允许 http/https/mailto 与相对路径；`javascript:`、`data:`、`vbscript:`、
  *   协议相对 `//host` 一律降级为纯文本；
  * - 不渲染图片（无图片上传，`![]()` 按文本处理）。
  *
- * 支持子集：ATX 标题、段落、围栏代码、引用、有序/无序列表、分隔线、行内代码、粗体、斜体、链接。
- * 刻意不实现表格/HTML/脚注，保持白名单可人工审计。
+ * 支持子集：ATX 标题、段落、围栏代码、引用、有序/无序列表、任务列表、GFM 表格、分隔线、行内代码、粗体、斜体、链接。
+ * 刻意不实现 raw HTML/脚注/嵌套列表，保持白名单可人工审计。
  */
 
 const ESCAPES: Readonly<Record<string, string>> = {
@@ -135,6 +135,69 @@ function renderInline(raw: string): string {
   return out;
 }
 
+/**
+ * 切 GFM 表格行：支持有无首尾 `|`，`\|` 不当作分隔符。
+ * 返回的单元格保留反斜杠，交给 renderInline 处理转义。
+ */
+function splitTableRow(line: string): string[] {
+  let value = line.trim();
+  if (value.startsWith('|')) value = value.slice(1);
+  if (value.endsWith('|') && !value.endsWith('\\|')) value = value.slice(0, -1);
+  const cells: string[] = [];
+  let current = '';
+  let index = 0;
+  while (index < value.length) {
+    const character = value[index] ?? '';
+    if (character === '\\' && index + 1 < value.length) {
+      current += character + (value[index + 1] ?? '');
+      index += 2;
+      continue;
+    }
+    if (character === '|') {
+      cells.push(current.trim());
+      current = '';
+      index += 1;
+      continue;
+    }
+    current += character;
+    index += 1;
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function isTableDelimiter(line: string): boolean {
+  const cells = splitTableRow(line);
+  return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/u.test(cell));
+}
+
+function tableAlign(cell: string): string {
+  const left = cell.startsWith(':');
+  const right = cell.endsWith(':');
+  if (left && right) return 'center';
+  if (right) return 'right';
+  if (left) return 'left';
+  return '';
+}
+
+function renderTable(header: string[], aligns: string[], rows: string[][]): string {
+  const cellClass = (index: number): string => (aligns[index] ? ` class="md-${aligns[index]}"` : '');
+  const head = header
+    .map((cell, index) => `<th${cellClass(index)}>${renderInline(cell)}</th>`)
+    .join('');
+  const body = rows
+    .map((row) => `<tr>${header.map((_, index) => `<td${cellClass(index)}>${renderInline(row[index] ?? '')}</td>`).join('')}</tr>`)
+    .join('');
+  return `<div class="md-table"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+function renderListItem(item: string): string {
+  const task = /^\[([ xX])\]\s+(.*)$/u.exec(item);
+  if (!task) return `<li>${renderInline(item)}</li>`;
+  const checked = (task[1] ?? '').toLowerCase() === 'x' ? ' checked' : '';
+  return `<li class="md-task"><input type="checkbox" disabled${checked}> ${renderInline(task[2] ?? '')}</li>`;
+}
+
 /** 白名单渲染入口：输入 Markdown，输出安全 HTML（无 raw HTML、无危险协议）。 */
 export function renderMarkdown(source: string): string {
   const lines = source.replace(/\r\n?/gu, '\n').split('\n');
@@ -184,13 +247,32 @@ export function renderMarkdown(source: string): string {
       continue;
     }
 
+    // GFM 表格：表头行 + 分隔行（| --- | :---: |）才算，避免把普通含 | 的段落误判。
+    if (line.includes('|') && index + 1 < lines.length && isTableDelimiter(lines[index + 1] ?? '')) {
+      const header = splitTableRow(line);
+      const delimiter = splitTableRow(lines[index + 1] ?? '');
+      if (header.length > 0 && header.length === delimiter.length) {
+        index += 2;
+        const rows: string[][] = [];
+        while (index < lines.length) {
+          const rowLine = lines[index] ?? '';
+          if (isBlank(rowLine) || !rowLine.includes('|')) break;
+          rows.push(splitTableRow(rowLine));
+          index += 1;
+        }
+        html.push(renderTable(header, delimiter.map(tableAlign), rows));
+        continue;
+      }
+    }
+
     if (/^\s*[-*+]\s+/u.test(line)) {
       const items: string[] = [];
       while (index < lines.length && /^\s*[-*+]\s+/u.test(lines[index] ?? '')) {
         items.push((lines[index] ?? '').replace(/^\s*[-*+]\s+/u, ''));
         index += 1;
       }
-      html.push(`<ul>${items.map((item) => `<li>${renderInline(item)}</li>`).join('')}</ul>`);
+      const tasks = items.some((item) => /^\[([ xX])\]\s+/u.test(item));
+      html.push(`<ul${tasks ? ' class="md-tasks"' : ''}>${items.map(renderListItem).join('')}</ul>`);
       continue;
     }
 
@@ -200,7 +282,8 @@ export function renderMarkdown(source: string): string {
         items.push((lines[index] ?? '').replace(/^\s*\d+[.)]\s+/u, ''));
         index += 1;
       }
-      html.push(`<ol>${items.map((item) => `<li>${renderInline(item)}</li>`).join('')}</ol>`);
+      const tasks = items.some((item) => /^\[([ xX])\]\s+/u.test(item));
+      html.push(`<ol${tasks ? ' class="md-tasks"' : ''}>${items.map(renderListItem).join('')}</ol>`);
       continue;
     }
 

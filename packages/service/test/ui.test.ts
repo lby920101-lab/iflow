@@ -310,6 +310,11 @@ describe('workbench SPA', () => {
       '[x](https://a.test/"onmouseover=alert(1))',
       '行内 <b>标签</b> 应被转义',
       'emoji 😀 与中文标点（测试）',
+      '| a | b |\n| --- | ---: |\n| 1 | 2 |',
+      '| 名称 | 状态 |\n| :---: | --- |\n| dev | 空闲 |',
+      '- [ ] 未做\n- [x] 已做',
+      '1. [ ] 一\n2. [x] 二',
+      '- 普通项\n- [x] 任务项',
     ];
     for (const source of corpus) {
       expect(render(source)).toBe(renderMarkdown(source));
