@@ -4,6 +4,9 @@ const RAW_HOME = `
     try {
       localStorage.setItem('iflow.lastProject', slug);
       localStorage.setItem('iflow.lastAt', new Date().toISOString());
+      // 切项目后旧项目的频道不应再作为「继续上次」目标。
+      localStorage.removeItem('iflow.lastChannelId');
+      localStorage.removeItem('iflow.lastChannelName');
     } catch (e) { /* ignore */ }
   }
   function homeStorage(key) {
@@ -107,10 +110,12 @@ const RAW_HOME = `
     archived.checked = state.homeIncludeArchived === true;
     archived.addEventListener('change', function () {
       state.homeIncludeArchived = archived.checked;
+      archivedText.textContent = archived.checked ? t('homeHideArchived') : t('homeShowArchived');
       renderHome();
     });
     archivedLabel.appendChild(archived);
-    archivedLabel.appendChild(text('span', t('homeShowArchived')));
+    var archivedText = text('span', archived.checked ? t('homeHideArchived') : t('homeShowArchived'));
+    archivedLabel.appendChild(archivedText);
     var newProject = button(t('homeNewProject'), 'primary', function () { renderNewProject(); });
     newProject.id = 'home-new-project';
     actions.appendChild(refresh);

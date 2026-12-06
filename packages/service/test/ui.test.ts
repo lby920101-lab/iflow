@@ -383,6 +383,7 @@ describe('workbench SPA', () => {
 
   it('ships the B2b home dashboard with real loading/empty/error states', () => {
     const html = renderWorkbench(model);
+    expect(html).not.toContain('\uFEFF');
     for (const needle of [
       'function renderHome',
       'homeIsEmpty',
@@ -394,6 +395,8 @@ describe('workbench SPA', () => {
       'home-activity',
       'home-alerts',
       'home-show-archived',
+      'homeHideArchived',
+      'homeShowArchived',
       'home-refresh',
       'iflow.lastProject',
       'iflow.lastChannelId',
@@ -417,6 +420,23 @@ describe('workbench SPA', () => {
     expect(isEmpty({ projects: [{}, {}, {}] })).toBe(false);
     expect(short('x'.repeat(100), 80)).toHaveLength(80);
     expect(short('short', 80)).toBe('short');
+
+    // 切项目必须清掉旧项目的 lastChannel，避免「继续上次」错配。
+    const storage = new Map<string, string>();
+    storage.set('iflow.lastChannelId', 'old-channel');
+    storage.set('iflow.lastChannelName', 'old-channel-name');
+    const rememberContext = vm.createContext({
+      localStorage: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+        removeItem: (key: string) => storage.delete(key),
+      },
+    }) as Record<string, unknown>;
+    new vm.Script(CLIENT_HOME).runInContext(rememberContext);
+    (rememberContext.rememberProject as (slug: string) => void)('next-project');
+    expect(storage.get('iflow.lastProject')).toBe('next-project');
+    expect(storage.has('iflow.lastChannelId')).toBe(false);
+    expect(storage.has('iflow.lastChannelName')).toBe(false);
   });
 
   it('ships the C2 wiki tree: sorting, breadcrumb, archive toggle, create/move and no innerHTML', () => {
