@@ -421,8 +421,9 @@ describe('workbench SPA', () => {
     expect(short('x'.repeat(100), 80)).toHaveLength(80);
     expect(short('short', 80)).toBe('short');
 
-    // 切项目必须清掉旧项目的 lastChannel，避免「继续上次」错配。
+    // 同项目浏览保留频道；真正切项目才清 lastChannel。
     const storage = new Map<string, string>();
+    storage.set('iflow.lastProject', 'project-a');
     storage.set('iflow.lastChannelId', 'old-channel');
     storage.set('iflow.lastChannelName', 'old-channel-name');
     const rememberContext = vm.createContext({
@@ -433,8 +434,12 @@ describe('workbench SPA', () => {
       },
     }) as Record<string, unknown>;
     new vm.Script(CLIENT_HOME).runInContext(rememberContext);
-    (rememberContext.rememberProject as (slug: string) => void)('next-project');
-    expect(storage.get('iflow.lastProject')).toBe('next-project');
+    const remember = rememberContext.rememberProject as (slug: string) => void;
+    remember('project-a');
+    expect(storage.get('iflow.lastChannelId')).toBe('old-channel');
+    expect(storage.get('iflow.lastChannelName')).toBe('old-channel-name');
+    remember('project-b');
+    expect(storage.get('iflow.lastProject')).toBe('project-b');
     expect(storage.has('iflow.lastChannelId')).toBe(false);
     expect(storage.has('iflow.lastChannelName')).toBe(false);
   });

@@ -1,12 +1,16 @@
 const RAW_HOME = `
   /** 记住最近项目/频道，供首页「继续上次」使用（隐私模式失败则忽略）。 */
   function rememberProject(slug) {
+    var previous = null;
+    try { previous = localStorage.getItem('iflow.lastProject'); } catch (e) { /* ignore */ }
     try {
       localStorage.setItem('iflow.lastProject', slug);
       localStorage.setItem('iflow.lastAt', new Date().toISOString());
-      // 切项目后旧项目的频道不应再作为「继续上次」目标。
-      localStorage.removeItem('iflow.lastChannelId');
-      localStorage.removeItem('iflow.lastChannelName');
+      // 只有真正切项目才清频道；同项目浏览看板/百科/工人不应丢掉「继续上次」。
+      if (previous && previous !== slug) {
+        localStorage.removeItem('iflow.lastChannelId');
+        localStorage.removeItem('iflow.lastChannelName');
+      }
     } catch (e) { /* ignore */ }
   }
   function homeStorage(key) {
@@ -110,7 +114,6 @@ const RAW_HOME = `
     archived.checked = state.homeIncludeArchived === true;
     archived.addEventListener('change', function () {
       state.homeIncludeArchived = archived.checked;
-      archivedText.textContent = archived.checked ? t('homeHideArchived') : t('homeShowArchived');
       renderHome();
     });
     archivedLabel.appendChild(archived);
