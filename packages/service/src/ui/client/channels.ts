@@ -761,6 +761,70 @@ export const CLIENT_CHANNELS = `
         }
         return null;
       }
+      var mentionTokens = (function () {
+        var list = ['@all', '@ALL', '@All', '@所有人'];
+        workers.forEach(function (worker) { list.push('@' + worker.name, '@' + worker.id); });
+        humans.forEach(function (human) { list.push('@' + human.name, '@' + human.id); });
+        list.sort(function (a, b) { return b.length - a.length; });
+        return list;
+      })();
+      function selfMentionTokens() {
+        var id = sendAs || (humans[0] && humans[0].id);
+        for (var i = 0; i < humans.length; i += 1) {
+          if (humans[i].id === id) return ['@' + humans[i].name, '@' + humans[i].id];
+        }
+        return [];
+      }
+      function isWordChar(ch) {
+        return ch ? /[\\p{L}\\p{N}_]/u.test(ch) : false;
+      }
+      function decorateMentions(root) {
+        if (!mentionTokens.length) return;
+        var selfTokens = selfMentionTokens();
+        var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+        var nodes = [];
+        var current;
+        while ((current = walker.nextNode())) {
+          var parent = current.parentNode;
+          var skip = false;
+          while (parent && parent !== root) {
+            if (parent.tagName === 'CODE' || parent.tagName === 'PRE' || parent.tagName === 'A') { skip = true; break; }
+            parent = parent.parentNode;
+          }
+          if (!skip) nodes.push(current);
+        }
+        nodes.forEach(function (node) {
+          var text = node.nodeValue || '';
+          var frag = document.createDocumentFragment();
+          var i = 0;
+          var plainStart = 0;
+          var changed = false;
+          while (i < text.length) {
+            if (text.charAt(i) !== '@') { i += 1; continue; }
+            if (isWordChar(text.charAt(i - 1))) { i += 1; continue; }
+            var hit = null;
+            for (var t = 0; t < mentionTokens.length; t += 1) {
+              var token = mentionTokens[t];
+              if (!text.startsWith(token, i)) continue;
+              if (isWordChar(text.charAt(i + token.length))) continue;
+              hit = token;
+              break;
+            }
+            if (!hit) { i += 1; continue; }
+            if (i > plainStart) frag.appendChild(document.createTextNode(text.slice(plainStart, i)));
+            var span = document.createElement('span');
+            span.className = 'mention' + (hit === selfTokens[0] || hit === selfTokens[1] ? ' mention-self' : '');
+            span.textContent = hit;
+            frag.appendChild(span);
+            changed = true;
+            i += hit.length;
+            plainStart = i;
+          }
+          if (!changed) return;
+          if (plainStart < text.length) frag.appendChild(document.createTextNode(text.slice(plainStart)));
+          node.parentNode.replaceChild(frag, node);
+        });
+      }
       function ts(iso) {
         return new Date(iso).toLocaleTimeString(state.locale, { hour: '2-digit', minute: '2-digit' });
       }
@@ -942,7 +1006,7 @@ export const CLIENT_CHANNELS = `
           if (human.id === sendAs) option.selected = true;
           identity.appendChild(option);
         });
-        identity.addEventListener('change', function () { sendAs = identity.value; });
+        identity.addEventListener('change', function () { sendAs = identity.value; renderMessages(); });
         identity.disabled = channel.status === 'archived';
       } else {
         identity = text('span', '以「用户」发言', 'muted composer-identity');
@@ -1176,6 +1240,7 @@ export const CLIENT_CHANNELS = `
         var body = document.createElement('div');
         body.className = 'msg-text';
         body.innerHTML = renderMarkdownSafe(message.body);
+        decorateMentions(body);
         Array.prototype.forEach.call(body.querySelectorAll('a[href]'), function (link) {
           link.target = '_blank';
           link.rel = 'noreferrer noopener';

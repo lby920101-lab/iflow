@@ -26,6 +26,8 @@ const RAW_STYLES = `
     --accent-soft: rgba(79, 107, 237, .10);
     --accent-border: rgba(79, 107, 237, .28);
     --accent-ring: rgba(79, 107, 237, .18);
+    --mention: #2563eb;
+    --mention-self: #dc2626;
     --ok: #12805c;
     --bad: #c0362c;
     --bubble: #f2f4f7;
@@ -54,6 +56,8 @@ const RAW_STYLES = `
       --accent-soft: rgba(124, 156, 255, .14);
       --accent-border: rgba(124, 156, 255, .35);
       --accent-ring: rgba(124, 156, 255, .25);
+    --mention: #93c5fd;
+    --mention-self: #f87171;
       --ok: #4ade80;
       --bad: #f87171;
       --bubble: #1d212a;
@@ -75,6 +79,8 @@ const RAW_STYLES = `
     --accent-soft: rgba(124, 156, 255, .14);
     --accent-border: rgba(124, 156, 255, .35);
     --accent-ring: rgba(124, 156, 255, .25);
+    --mention: #93c5fd;
+    --mention-self: #f87171;
     --ok: #4ade80;
     --bad: #f87171;
     --bubble: #1d212a;
@@ -549,6 +555,8 @@ const RAW_STYLES = `
   .msg-time { font-size: 11px; color: var(--muted); }
   .msg-seq { font-size: 11px; color: var(--muted); opacity: .6; }
   .msg-text { white-space: normal; overflow-wrap: anywhere; word-break: break-word; font-size: 13.5px; line-height: 1.6; margin-top: 2px; }
+  .msg-text .mention { color: var(--mention); font-weight: 700; }
+  .msg-text .mention-self { color: var(--mention-self); }
   .msg-text p { margin: 0 0 6px; }
   .msg-text p:last-child { margin-bottom: 0; }
   .msg-text ul, .msg-text ol { margin: 4px 0 6px; padding-left: 20px; }
