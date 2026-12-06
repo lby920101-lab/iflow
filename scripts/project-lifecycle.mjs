@@ -26,7 +26,7 @@ function usage() {
   console.log(`用法:
   node scripts/project-lifecycle.mjs audit --slug <slug> [--json]
   node scripts/project-lifecycle.mjs start --slug <slug> [--apply] [--create] [--name <name>] [--root <path>]
-  node scripts/project-lifecycle.mjs close --slug <slug> [--apply] [--keep-channels] [--archive-project]
+  node scripts/project-lifecycle.mjs close --slug <slug> [--apply] [--keep-channels] [--keep-cards] [--archive-project]
                                              [--obsolete <slug>]... [--summary <text>]
 
 选项:
@@ -36,6 +36,7 @@ function usage() {
   --name <name>       创建项目时的显示名（默认 slug）
   --root <path>       创建项目时的 rootPath（默认当前目录）
   --keep-channels     close 时不归档频道（仍写收尾页）
+  --keep-cards        close 时不归档已完成卡（默认归档，完成卡从活跃看板隐藏）
   --channels <names>  close 只处理这些频道（逗号分隔；默认所有活跃频道）
   --cards <ids>       close 只要求/收尾这些卡片（逗号分隔；默认全部卡片）
   --closure-slug <s>  收尾页 slug（默认 project-closure）
@@ -59,6 +60,7 @@ function parseArgs(argv) {
     name: null,
     root: process.cwd(),
     keepChannels: false,
+    keepCards: false,
     channels: [],
     cards: [],
     closureSlug: 'project-closure',
@@ -89,6 +91,7 @@ function parseArgs(argv) {
       case '--name': options.name = value(); break;
       case '--root': options.root = path.resolve(value()); break;
       case '--keep-channels': options.keepChannels = true; break;
+      case '--keep-cards': options.keepCards = true; break;
       case '--channels': options.channels = value().split(',').map((item) => item.trim()).filter(Boolean); break;
       case '--cards': options.cards = value().split(',').map((item) => item.trim()).filter(Boolean); break;
       case '--closure-slug': options.closureSlug = value(); break;
@@ -205,6 +208,7 @@ function analyze(state, options) {
   const boards = [];
   const openCards = [];
   const misplacedDone = [];
+  const doneCards = [];
   const cardScope = new Set(options.cards);
   const foundCardIds = new Set();
   for (const board of state.boards) {
@@ -242,6 +246,11 @@ function analyze(state, options) {
     for (const card of misplaced) {
       misplacedDone.push({ id: card.id, title: card.title, board: board.name, from: cardLocation(board, card), rev: card.rev });
     }
+    for (const card of cards) {
+      if (card.status === 'done' && !card.archivedAt) {
+        doneCards.push({ id: card.id, title: card.title, boardId: board.id, board: board.name, column: cardLocation(board, card), rev: card.rev });
+      }
+    }
   }
   const missingCards = cardScope.size > 0 ? [...cardScope].filter((id) => !foundCardIds.has(id)) : [];
   const activeChannels = state.channels.filter((channel) => channel.status !== 'archived');
@@ -260,6 +269,7 @@ function analyze(state, options) {
     boards,
     openCards,
     misplacedDone,
+    doneCards,
     channels: {
       active: activeChannels.map((channel) => ({ id: channel.id, name: channel.name, msgCount: channel.msgCount })),
       archived: archivedChannels.map((channel) => ({ id: channel.id, name: channel.name })),
@@ -309,8 +319,8 @@ function buildClosureBody(analysis, obsolete, channelSummary, options) {
     `# ${options.title}（${date}）`,
     '',
     options.phase
-      ? `> 状态：**${phaseLabel}收尾**；项目本身仍 \`active\`，未归档。`
-      : '> 状态：已收尾。看板任务全部完成；频道与失效 wiki 页已归档；历史仍可检索。',
+      ? `> 状态：**${phaseLabel}收尾**；完成卡已归档（archived=true），项目本身仍 \`active\`，未归档。`
+      : '> 状态：已收尾。看板任务全部完成并归档；频道与失效 wiki 页已归档；历史仍可检索。',
     '',
   ];
   if (options.cards.length) {
@@ -323,6 +333,10 @@ function buildClosureBody(analysis, obsolete, channelSummary, options) {
     lines.push(`- **${board.name}**：${board.done}/${board.total} 完成，${board.open} 未完成，${board.misplacedDone} 张 done 卡在非完成列`);
     lines.push('');
     lines.push(markdownTable(board.cards.filter((card) => card.status === 'done')));
+    lines.push('');
+  }
+  if (!options.keepCards && analysis.doneCards.length) {
+    lines.push(`- 完成卡归档：**${analysis.doneCards.length}** 张已置 \`archived=true\`，从活跃看板隐藏；收尾页仍保留完整清单。`);
     lines.push('');
   }
   lines.push('## 频道', '');
@@ -438,6 +452,7 @@ async function close(client, options) {
     ? state.channels.filter((channel) => options.channels.includes(channel.name))
     : state.channels.filter((channel) => channel.status !== 'archived');
   const archiveChannels = options.keepChannels ? [] : requestedChannels.filter((channel) => channel.status !== 'archived');
+  const archiveDoneCards = options.keepCards ? [] : analysis.doneCards;
   const channelSummary = requestedChannels.map((channel) => ({
     name: channel.name,
     status: channel.status === 'archived' || archiveChannels.some((item) => item.id === channel.id) ? 'archived' : 'active',
@@ -445,6 +460,7 @@ async function close(client, options) {
   const closurePage = state.pages.find((page) => page.slug === options.closureSlug);
   const actions = [
     ...analysis.misplacedDone.map((card) => ({ action: 'move-card-to-done', cardId: card.id, title: card.title })),
+    ...archiveDoneCards.map((card) => ({ action: 'archive-card', cardId: card.id, title: card.title, board: card.board })),
     ...obsolete.map((page) => ({ action: 'archive-wiki', slug: page.slug, reason: page.reason })),
     { action: closurePage ? 'update-wiki' : 'create-wiki', slug: options.closureSlug },
     ...archiveChannels.map((channel) => ({ action: 'post-and-archive-channel', name: channel.name })),
@@ -461,23 +477,40 @@ async function close(client, options) {
   }
 
   // 1) done 卡归位。
+  const movedRevs = new Map();
   for (const card of analysis.misplacedDone) {
     const board = state.boards.find((item) => (item.cards ?? []).some((itemCard) => itemCard.id === card.id));
     const done = board ? doneColumnOf(board) : null;
     if (!board || !done) continue;
-    await client.post(`${boardPath(options.slug, board.id)}/cards/${encodeURIComponent(card.id)}/move`, {
+    const moved = await client.post(`${boardPath(options.slug, board.id)}/cards/${encodeURIComponent(card.id)}/move`, {
       rev: card.rev,
       columnId: done.id,
       actor: 'lifecycle',
     });
+    if (moved && typeof moved.rev === 'number') movedRevs.set(card.id, moved.rev);
   }
 
-  // 2) 失效 wiki 归档。
+  // 2) 完成卡归档：收尾后活跃看板不再堆 done 卡；归档卡仍可在审计/收尾页追溯。
+  const archivedCards = [];
+  const failures = [];
+  for (const card of archiveDoneCards) {
+    try {
+      await client.post(`${boardPath(options.slug, card.boardId)}/cards/${encodeURIComponent(card.id)}/archive`, {
+        rev: movedRevs.get(card.id) ?? card.rev,
+        actor: 'lifecycle',
+      });
+      archivedCards.push(card);
+    } catch (error) {
+      failures.push(`归档卡 ${card.id} 失败: ${error.message}`);
+    }
+  }
+
+  // 3) 失效 wiki 归档。
   for (const page of obsolete) {
     await client.post(`${wikiPath(options.slug, page.id)}/archive`, { author: 'lifecycle' });
   }
 
-  // 3) 收尾页先写（频道归档后仍可读）。
+  // 4) 收尾页先写（频道归档后仍可读）。
   const body = buildClosureBody(analysis, obsolete, channelSummary, options);
   if (closurePage) {
     await client.patch(wikiPath(options.slug, closurePage.id), {
@@ -500,7 +533,6 @@ async function close(client, options) {
 
   // 4) 频道先发收尾通知，再归档；只处理本次选中的频道。
   const human = state.humans[0] ?? null;
-  const failures = [];
   const doneTotal = analysis.boards.reduce((sum, board) => sum + board.done, 0);
   const total = analysis.boards.reduce((sum, board) => sum + board.total, 0);
   for (const channel of archiveChannels) {
@@ -527,7 +559,7 @@ async function close(client, options) {
     await client.patch(projectPath(options.slug), { archived: true });
   }
 
-  return { command: 'close', applied: true, closeReady: true, analysis, obsolete, actions, failures };
+  return { command: 'close', applied: true, closeReady: true, analysis, obsolete, actions, archivedCards, failures };
 }
 
 function humanAudit(result) {
