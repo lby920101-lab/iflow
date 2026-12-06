@@ -128,6 +128,7 @@ describe('workbench SPA', () => {
       'id="channel-rail"',
       'chat-panel',
       'body[data-route="channel"]',
+      'skip-link',
       'function setShell',
       'function renderRail',
       'openMembersDrawer',

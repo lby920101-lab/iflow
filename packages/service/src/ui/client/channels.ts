@@ -13,6 +13,7 @@
 export const CLIENT_CHANNELS = `
   function stopChannelPoll() {
     if (state.channelPoll) { clearInterval(state.channelPoll); state.channelPoll = null; }
+    if (state.railPoll) { clearInterval(state.railPoll); state.railPoll = null; }
   }
   function enc(value) { return encodeURIComponent(value); }
   function channelPath(slug, channelId, suffix) {
@@ -129,6 +130,8 @@ export const CLIENT_CHANNELS = `
     if (!rail) return;
     // 轮询/发送后的重绘不能打断「新建频道」行内输入。
     if (rail.querySelector('.rail-new-form')) return;
+    var focus = document.activeElement;
+    var focusHref = focus && rail.contains(focus) && focus.getAttribute ? focus.getAttribute('href') : null;
     clear(rail);
     if (!data) {
       rail.appendChild(text('p', '未选择项目', 'rail-loading'));
@@ -235,6 +238,10 @@ export const CLIENT_CHANNELS = `
       nav.appendChild(link);
     });
     rail.appendChild(nav);
+    if (focusHref) {
+      var again = rail.querySelector('a[href="' + focusHref + '"]');
+      if (again) again.focus();
+    }
   }
 
   function startNewChannel() {
@@ -348,6 +355,8 @@ export const CLIENT_CHANNELS = `
     var overlay = $('member-overlay');
     if (drawer && drawer.parentNode) drawer.parentNode.removeChild(drawer);
     if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    var app = document.querySelector('.app');
+    if (app) app.inert = false;
     var back = state.memberReturn;
     state.memberReturn = null;
     if (back && back.focus && document.body.contains(back)) back.focus();
@@ -381,11 +390,13 @@ export const CLIENT_CHANNELS = `
     state.memberReturn = document.activeElement;
     overlay.addEventListener('click', function () { closeMembersDrawer(); });
     drawer.addEventListener('keydown', function (event) {
-      if (event.key === 'Escape') { closeMembersDrawer(); return; }
+      if (event.key === 'Escape') { event.stopPropagation(); closeMembersDrawer(); return; }
       trapTab(event, drawer);
     });
     document.body.appendChild(overlay);
     document.body.appendChild(drawer);
+    var app = document.querySelector('.app');
+    if (app) app.inert = true;
     renderMemberBody(bodyEl);
     var list = focusables(drawer);
     if (list.length) list[0].focus();
@@ -603,6 +614,8 @@ export const CLIENT_CHANNELS = `
     stopChannelPoll();
     closeMembersDrawer();
     closeChatMenu();
+    var detailToken = (state.detailToken || 0) + 1;
+    state.detailToken = detailToken;
     state.current = slug;
     state.page = 'channels';
     renderProjects();
@@ -630,6 +643,7 @@ export const CLIENT_CHANNELS = `
       api(channelPath(slug, channelId, '/humans')),
       api('/v1/projects/' + enc(slug) + '/channels?includeArchived=1')
     ]).then(function (results) {
+      if (detailToken !== state.detailToken) return;
       var project = results[0];
       var channel = results[1];
       var members = results[2].items || [];
@@ -1082,7 +1096,6 @@ export const CLIENT_CHANNELS = `
           });
           if (added > 0) {
             refreshMetaCount();
-            renderRail();
             liveText(added === 1 ? '1 条新消息' : added + ' 条新消息');
           }
           renderMessages();
@@ -1152,7 +1165,16 @@ export const CLIENT_CHANNELS = `
         if (stream.hidden) return;
         loadAfter();
       }, 2000);
+      state.railPoll = setInterval(function () {
+        if (document.hidden || !state.rail || state.rail.slug !== slug) return;
+        api('/v1/projects/' + enc(slug) + '/channels?includeArchived=1').then(function (body) {
+          if (!state.rail || state.rail.slug !== slug) return;
+          state.rail.channels = body.items || [];
+          renderRail();
+        }).catch(function () { /* 侧栏刷新失败静默，下一轮重试 */ });
+      }, 15000);
     }).catch(function (error) {
+      if (detailToken !== state.detailToken) return;
       clear(section);
       section.appendChild(text('p', t('error') + ': ' + error.message, 'error chat-loading'));
     });

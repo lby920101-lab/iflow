@@ -46,6 +46,7 @@ ${STYLES}
 </style>
 </head>
 <body>
+<a class="skip-link" href="#message-stream">跳到消息流</a>
 <div class="app">
   <aside class="sidebar" id="project-rail" aria-label="项目">
     <div class="brand">

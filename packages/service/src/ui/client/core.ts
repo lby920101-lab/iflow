@@ -167,12 +167,24 @@ export const CLIENT_CORE = `
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
   }
   /** <900 的左抽屉（项目栏 / 频道栏共用）：遮罩 + Esc + 焦点回触发按钮。 */
+  function setShellInert(on, except) {
+    var topbar = document.querySelector('.topbar');
+    var view = $('view');
+    var projectRail = $('project-rail');
+    [topbar, view, projectRail].forEach(function (node) {
+      if (!node || node === except || (except && node.contains(except))) return;
+      node.inert = on;
+    });
+  }
   function openShellDrawer(id, trigger) {
     var el = $(id);
     if (!el) return;
     if (state.shellDrawer && state.shellDrawer.el !== el) closeShellDrawer(false);
     state.shellDrawer = { el: el, returnTo: trigger || document.activeElement };
     el.classList.add('open');
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    setShellInert(true, el);
     var overlay = $('shell-overlay');
     if (overlay) overlay.hidden = false;
     if (trigger) trigger.setAttribute('aria-expanded', 'true');
@@ -194,6 +206,9 @@ export const CLIENT_CORE = `
     });
     if (!current) return;
     current.el.classList.remove('open');
+    current.el.removeAttribute('role');
+    current.el.removeAttribute('aria-modal');
+    setShellInert(false);
     state.shellDrawer = null;
     if (restore !== false && current.returnTo && current.returnTo.focus && document.body.contains(current.returnTo)) {
       current.returnTo.focus();
