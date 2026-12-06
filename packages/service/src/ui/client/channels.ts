@@ -1000,7 +1000,14 @@ export const CLIENT_CHANNELS = `
           gutter.appendChild(text('span', ts(message.createdAt), 'msg-time-hover'));
           row.appendChild(gutter);
         }
-        content.appendChild(text('div', message.body, 'msg-text'));
+        var body = document.createElement('div');
+        body.className = 'msg-text';
+        body.innerHTML = renderMarkdownSafe(message.body);
+        Array.prototype.forEach.call(body.querySelectorAll('a[href]'), function (link) {
+          link.target = '_blank';
+          link.rel = 'noreferrer noopener';
+        });
+        content.appendChild(body);
         addActions(content, message);
         row.appendChild(content);
         return row;

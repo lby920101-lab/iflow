@@ -30,13 +30,14 @@ updated: 2026-12-06
 - 频道页：head 52、单滚动 `msg-stream`、composer 固定；删两处 `calc(100vh - N)` 与 `min-height:420/360`；成员改抽屉（`aria-modal` + `inert`）。
 - 路由：项目详情 → 上次频道；`/channels` → 首个频道；无频道空态 + 新建。
 - 可访问性：skip-link 改为按钮（避免 hash 路由误跳）、`detailToken` 防切频道竞态、侧栏刷新保留焦点/展开态/滚动。
+- 消息 Markdown：频道消息走 `renderMarkdownSafe` 白名单渲染（禁 raw HTML、链接 `_blank`），列表/代码/引用/标题/行内代码有独立样式；搜索命中仍显示纯文本 snippet。
 - 评审：reviewer 两轮，P0（skip-link 误跳）已修并 CDP 验证；P1 6 条已处理。
 
 提交：`bb3223d`（会话唯一 id）、`622e9c2`（实现）、`f0916a8`（评审修复）、`9fca5b0`（P0/宽度/skip-link），已 ff-only 合入 `main`。
 
 ## 4. 验收
 
-- `npm run check`：428 passed / 1 skipped。
+- `npm run check`：429 passed / 1 skipped。
 - CDP：1280×800 / 1024×768 / 390×844 三档均 `docScrollHeight == innerHeight`、无横向溢出、composer 在视口内、`msg-stream` 唯一滚动；面板宽 984 / 728 / 390。
 - 截图：`.cache/accept-{1280x800,1024x768,390x844}.png`（临时证据，不入库）。
 

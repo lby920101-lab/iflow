@@ -121,6 +121,18 @@ describe('workbench SPA', () => {
     }
   });
 
+  it('renders message Markdown through the whitelist renderer', () => {
+    const context = vm.createContext({});
+    const output = vm.runInContext(
+      `${CLIENT_MARKDOWN}\nrenderMarkdownSafe('**bold**\\n\\n- item\\n\\n<script>alert(1)</script>')`,
+      context,
+    ) as string;
+    expect(output).toContain('<strong>bold</strong>');
+    expect(output).toContain('<ul><li>item</li></ul>');
+    expect(output).toContain('&lt;script&gt;');
+    expect(output).not.toContain('<script>');
+  });
+
   it('ships the persistent three-column shell with one chat scroll and no magic heights', () => {
     const html = renderWorkbench(model);
     for (const needle of [
@@ -141,6 +153,8 @@ describe('workbench SPA', () => {
     expect(html).toContain('class="skip-link" type="button"');
     expect(html).not.toContain('href="#message-stream"');
     expect(html).toContain("querySelector('.skip-link')");
+    expect(html).toContain('renderMarkdownSafe(message.body)');
+    expect(html).toContain('.msg-text p');
     expect(html).toContain('.msg-stream');
     expect(html).toContain('overflow-y: auto');
   });

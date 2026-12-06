@@ -519,7 +519,30 @@ export const STYLES = `
   .msg-sender { font-weight: 600; font-size: 13px; }
   .msg-time { font-size: 11px; color: var(--muted); }
   .msg-seq { font-size: 11px; color: var(--muted); opacity: .6; }
-  .msg-text { white-space: pre-wrap; word-break: break-word; font-size: 13.5px; line-height: 1.6; margin-top: 2px; }
+  .msg-text { white-space: normal; overflow-wrap: anywhere; word-break: break-word; font-size: 13.5px; line-height: 1.6; margin-top: 2px; }
+  .msg-text p { margin: 0 0 6px; }
+  .msg-text p:last-child { margin-bottom: 0; }
+  .msg-text ul, .msg-text ol { margin: 4px 0 6px; padding-left: 20px; }
+  .msg-text li { margin: 1px 0; }
+  .msg-text blockquote {
+    margin: 6px 0; padding: 2px 10px;
+    border-left: 3px solid var(--line-strong); color: var(--muted);
+  }
+  .msg-text pre {
+    margin: 6px 0; padding: 8px 10px;
+    border: 1px solid var(--line); border-radius: 8px;
+    background: var(--surface-2); overflow-x: auto;
+  }
+  .msg-text code {
+    padding: 1px 4px; border-radius: 4px;
+    background: var(--accent-soft); font: 12px var(--mono);
+  }
+  .msg-text pre code { padding: 0; background: transparent; font-size: 12px; }
+  .msg-text h1, .msg-text h2, .msg-text h3, .msg-text h4 {
+    margin: 8px 0 4px; font-size: 15px; line-height: 1.35;
+  }
+  .msg-text hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
+  .msg-text a { color: var(--accent); text-decoration: underline; }
   .msg-quote {
     border-left: 3px solid var(--accent-border); padding: 2px 8px; margin: 2px 0 4px;
     color: var(--muted); font-size: 12px; background: var(--surface-2); border-radius: 4px;
