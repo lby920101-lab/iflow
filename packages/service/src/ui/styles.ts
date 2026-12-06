@@ -773,6 +773,50 @@ const RAW_STYLES = `
   .drawer select { padding: 7px 9px; }
 
   /* 百科 */
+  /* 百科树（P16 C2） */
+  .wiki-shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .wiki-tree-host { min-width: 0; }
+  .wiki-tree-pane {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 10px; min-width: 0;
+  }
+  .wiki-tree-summary {
+    display: none; cursor: pointer; font-weight: 600; font-size: 13px; padding: 4px 2px;
+    list-style: none;
+  }
+  .wiki-tree-summary::-webkit-details-marker { display: none; }
+  .wiki-tree-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+  .wiki-tree-archived { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); }
+  .wiki-tree-archived input { width: auto; }
+  .wiki-tree { list-style: none; margin: 0; padding: 0; min-width: 0; }
+  .wiki-tree-children { list-style: none; margin: 0; padding-left: 12px; min-width: 0; }
+  .wiki-tree-row {
+    display: grid; grid-template-columns: 22px minmax(0, 1fr) auto auto; gap: 4px;
+    align-items: center; min-height: 32px; border-radius: 7px; padding: 1px 2px;
+  }
+  .wiki-tree-row:hover { background: var(--surface-2); }
+  .wiki-tree-node.active > .wiki-tree-row { background: var(--accent-soft); }
+  .wiki-tree-toggle {
+    width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px;
+    background: transparent; color: var(--muted); font-size: 12px;
+  }
+  .wiki-tree-toggle:disabled { opacity: .4; }
+  .wiki-tree-link {
+    color: var(--fg); text-decoration: none; font-size: 12.5px;
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .wiki-tree-link.archived { color: var(--muted); text-decoration: line-through; }
+  .wiki-tree-node.active > .wiki-tree-row .wiki-tree-link { color: var(--accent); font-weight: 600; }
+  .wiki-tree-action { width: 24px; height: 24px; font-size: 11px; }
+  .wiki-breadcrumb {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+    margin: 0 0 10px; font-size: 12px; color: var(--muted); min-width: 0;
+  }
+  .wiki-breadcrumb a { color: var(--accent); text-decoration: none; }
+  .wiki-breadcrumb a:hover { text-decoration: underline; }
+  .wiki-breadcrumb [aria-current="page"] { color: var(--fg); font-weight: 600; overflow-wrap: anywhere; }
+  .wiki-breadcrumb-sep { color: var(--line-strong); }
+  .wiki-modal select { width: 100%; }
   .wiki-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; margin-top: 14px; align-items: start; }
   .wiki-body {
     background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
@@ -903,6 +947,7 @@ const RAW_STYLES = `
   }
   @media (max-width: 1199.98px) {
     .wiki-layout { grid-template-columns: 1fr; }
+    .wiki-shell { grid-template-columns: 200px minmax(0, 1fr); }
     .home-main { grid-template-columns: minmax(0, 1fr); }
   }
   @media (max-width: 899.98px) {
@@ -953,6 +998,8 @@ const RAW_STYLES = `
     .composer { padding-left: 10px; padding-right: 10px; }
     .worker-grid { grid-template-columns: 1fr; }
     .worker-head { padding: 16px; }
+    .wiki-shell { grid-template-columns: minmax(0, 1fr); }
+    .wiki-tree-summary { display: block; }
     .home-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .home-archived-count { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; border-left: 0; border-top: 1px solid var(--line); }
   }
@@ -985,6 +1032,7 @@ const RAW_STYLES = `
     .rail-row, .rail-nav a, .rail-person, .member-row, .admin-row, .queue-row,
     details.rail-details > summary.rail-group-head { min-height: 44px; }
     .home-actions button, .home-action, .home-continue, .home-alert { min-height: 44px; }
+    .wiki-tree-toggle, .wiki-tree-action { min-height: 44px; min-width: 44px; }
   }
   @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; animation: none !important; }

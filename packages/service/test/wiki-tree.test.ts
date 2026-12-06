@@ -221,6 +221,30 @@ describe('wiki tree (P16 C1)', () => {
     });
     expect(archived.status).toBe(200);
 
+    // 归档页不能作为新页/移动父级
+    const createUnderArchived = await api(service, '/v1/projects/archive/wiki/pages', {
+      method: 'POST',
+      body: JSON.stringify({ title: 'Under archived', parentId: child.id }),
+    });
+    expect(createUnderArchived.status).toBe(400);
+    expect(((await createUnderArchived.json()) as { error: { details: { code: string } } }).error.details.code).toBe(
+      'wiki_parent_archived',
+    );
+    const moveUnderArchived = await api(service, `/v1/projects/archive/wiki/pages/${root.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ parentId: child.id }),
+    });
+    expect(moveUnderArchived.status).toBe(400);
+    expect(((await moveUnderArchived.json()) as { error: { details: { code: string } } }).error.details.code).toBe(
+      'wiki_parent_archived',
+    );
+
+    const tooLong = await api(service, '/v1/projects/archive/wiki/pages', {
+      method: 'POST',
+      body: JSON.stringify({ title: 'Long parent', parentId: 'x'.repeat(121) }),
+    });
+    expect(tooLong.status).toBe(400);
+
     const activeTree = await tree(service, 'archive');
     expect(titles(activeTree.items).sort()).toEqual(['Grandchild', 'Root']);
     const activeRoot = activeTree.items.find((node) => node.page.id === root.id);

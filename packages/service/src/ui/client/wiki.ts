@@ -18,6 +18,303 @@ export const CLIENT_WIKI = String.raw`
     }
     return null;
   }
+  function wikiTreeKey(slug, pageId) {
+    return slug + '::' + pageId;
+  }
+  function wikiIncludeArchived(slug) {
+    return state.wikiIncludeArchived[slug] === true;
+  }
+  function wikiTreeExpanded(slug, pageId, depth) {
+    var key = wikiTreeKey(slug, pageId);
+    return state.wikiExpanded[key] === undefined ? depth === 0 : state.wikiExpanded[key] === true;
+  }
+  function wikiSortTree(nodes) {
+    (nodes || []).sort(function (a, b) {
+      var byTitle = String(a.page.title).localeCompare(String(b.page.title), 'zh-CN', { numeric: true });
+      if (byTitle !== 0) return byTitle;
+      return String(a.page.slug || a.page.id).localeCompare(String(b.page.slug || b.page.id), 'zh-CN', { numeric: true });
+    });
+    (nodes || []).forEach(function (node) { wikiSortTree(node.children); });
+    return nodes;
+  }
+  function wikiLoadTree(slug) {
+    var suffix = '/tree?includeArchived=' + (wikiIncludeArchived(slug) ? '1' : '0');
+    return api(wikiPath(slug, suffix)).then(function (body) { return wikiSortTree(body.items || []); });
+  }
+  function wikiTreeHref(slug, pageId) {
+    return '#/projects/' + enc(slug) + '/wiki/' + enc(pageId);
+  }
+  function wikiFindPath(nodes, pageId, trail) {
+    var path = trail || [];
+    for (var i = 0; i < (nodes || []).length; i += 1) {
+      var node = nodes[i];
+      var next = path.concat([node]);
+      if (node.page.id === pageId) return next;
+      var found = wikiFindPath(node.children || [], pageId, next);
+      if (found) return found;
+    }
+    return null;
+  }
+  function wikiSubtreeIds(node, result) {
+    var ids = result || {};
+    ids[node.page.id] = true;
+    (node.children || []).forEach(function (child) { wikiSubtreeIds(child, ids); });
+    return ids;
+  }
+  function wikiExpandPath(slug, path) {
+    (path || []).slice(0, -1).forEach(function (node) {
+      state.wikiExpanded[wikiTreeKey(slug, node.page.id)] = true;
+    });
+  }
+  function wikiFlatten(nodes, depth, output) {
+    var result = output || [];
+    (nodes || []).forEach(function (node) {
+      result.push({ node: node, depth: depth });
+      wikiFlatten(node.children, depth + 1, result);
+    });
+    return result;
+  }
+  function wikiBreadcrumb(slug, tree, pageId, reload) {
+    var nav = document.createElement('nav');
+    nav.className = 'wiki-breadcrumb';
+    nav.setAttribute('aria-label', t('wikiBreadcrumb'));
+    var root = document.createElement('a');
+    root.href = '#/projects/' + enc(slug) + '/wiki';
+    root.textContent = t('wikiBreadcrumb');
+    nav.appendChild(root);
+    var path = wikiFindPath(tree, pageId) || [];
+    path.forEach(function (node) {
+      nav.appendChild(text('span', '›', 'wiki-breadcrumb-sep'));
+      if (node.page.id === pageId) {
+        var current = text('span', node.page.title);
+        current.setAttribute('aria-current', 'page');
+        nav.appendChild(current);
+      } else {
+        var link = document.createElement('a');
+        link.href = wikiTreeHref(slug, node.page.id);
+        link.textContent = node.page.title;
+        nav.appendChild(link);
+      }
+    });
+    return nav;
+  }
+  function wikiModal(title, body, onClose) {
+    var overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    var dialog = document.createElement('div');
+    dialog.className = 'modal-card wiki-modal';
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.appendChild(text('h2', title));
+    dialog.appendChild(body);
+    overlay.appendChild(dialog);
+    function close() {
+      document.removeEventListener('keydown', onKey);
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      if (onClose) onClose();
+    }
+    function onKey(event) { if (event.key === 'Escape') { event.preventDefault(); close(); } }
+    overlay.addEventListener('click', function (event) { if (event.target === overlay) close(); });
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(overlay);
+    return { close: close, dialog: dialog };
+  }
+  function wikiOpenCreate(slug, parentId, parentTitle, reload) {
+    var form = document.createElement('form');
+    form.className = 'stack';
+    var label = document.createElement('label');
+    label.appendChild(text('span', t('wikiTitle')));
+    var input = document.createElement('input');
+    input.required = true;
+    label.appendChild(input);
+    form.appendChild(label);
+    if (parentId) form.appendChild(text('p', '父级：' + parentTitle, 'muted'));
+    var errorEl = text('p', '', 'error');
+    var actions = document.createElement('div');
+    actions.className = 'modal-actions';
+    var modal = wikiModal(t('wikiNewChild'), form);
+    actions.appendChild(button(t('cancel'), 'ghost', function () { modal.close(); }));
+    var submit = document.createElement('button');
+    submit.type = 'submit';
+    submit.className = 'primary';
+    submit.textContent = t('wikiCreate');
+    actions.appendChild(submit);
+    form.appendChild(errorEl);
+    form.appendChild(actions);
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var title = input.value.trim();
+      if (!title) return;
+      submit.disabled = true;
+      api(wikiPath(slug, '/pages'), {
+        method: 'POST',
+        body: JSON.stringify({ title: title, parentId: parentId || null, author: 'user', note: '创建页面' })
+      }).then(function (detail) {
+        modal.close();
+        if (reload) reload(detail);
+        else location.hash = wikiTreeHref(slug, detail.page.id);
+      }).catch(function (error) {
+        submit.disabled = false;
+        errorEl.textContent = error.message;
+      });
+    });
+    setTimeout(function () { input.focus(); }, 0);
+  }
+  function wikiOpenMove(slug, tree, node, reload) {
+    var blocked = wikiSubtreeIds(node);
+    var flat = wikiFlatten(tree, 0);
+    var form = document.createElement('form');
+    form.className = 'stack';
+    var label = document.createElement('label');
+    label.appendChild(text('span', t('wikiTarget')));
+    var select = document.createElement('select');
+    var root = document.createElement('option');
+    root.value = '';
+    root.textContent = t('wikiMoveRoot');
+    select.appendChild(root);
+    flat.forEach(function (entry) {
+      var page = entry.node.page;
+      if (blocked[page.id] || page.status === 'archived') return;
+      var option = document.createElement('option');
+      option.value = page.id;
+      option.textContent = '　'.repeat(entry.depth) + page.title + (page.status === 'archived' ? ' (归档)' : '');
+      select.appendChild(option);
+    });
+    select.value = node.page.parentId || '';
+    if (![...select.options].some(function (option) { return option.value === select.value; })) select.value = '';
+    label.appendChild(select);
+    form.appendChild(label);
+    var errorEl = text('p', '', 'error');
+    var actions = document.createElement('div');
+    actions.className = 'modal-actions';
+    var modal = wikiModal(t('wikiMove'), form);
+    actions.appendChild(button(t('cancel'), 'ghost', function () { modal.close(); }));
+    var submit = document.createElement('button');
+    submit.type = 'submit';
+    submit.className = 'primary';
+    submit.textContent = t('confirm');
+    actions.appendChild(submit);
+    form.appendChild(errorEl);
+    form.appendChild(actions);
+    form.addEventListener('submit', function (event) {
+      event.preventDefault();
+      submit.disabled = true;
+      api(wikiPath(slug, '/pages/' + enc(node.page.id)), {
+        method: 'PATCH',
+        body: JSON.stringify({ parentId: select.value || null, author: 'user' })
+      }).then(function () {
+        modal.close();
+        if (reload) reload();
+      }).catch(function (error) {
+        submit.disabled = false;
+        errorEl.textContent = error.message;
+      });
+    });
+    setTimeout(function () { select.focus(); }, 0);
+  }
+  function wikiTreePane(slug, tree, selectedId, reload) {
+    var pane = document.createElement('details');
+    pane.className = 'wiki-tree-pane';
+    pane.open = window.innerWidth >= 900;
+    var summary = document.createElement('summary');
+    summary.className = 'wiki-tree-summary';
+    summary.textContent = t('wikiTree');
+    pane.appendChild(summary);
+    var controls = document.createElement('div');
+    controls.className = 'wiki-tree-controls';
+    var addRoot = button('＋ ' + t('wikiNewRoot'), 'ghost mini', function () {
+      wikiOpenCreate(slug, null, null, reload);
+    });
+    controls.appendChild(addRoot);
+    var archivedLabel = document.createElement('label');
+    archivedLabel.className = 'wiki-tree-archived';
+    var archived = document.createElement('input');
+    archived.type = 'checkbox';
+    archived.checked = wikiIncludeArchived(slug);
+    archived.addEventListener('change', function () {
+      state.wikiIncludeArchived[slug] = archived.checked;
+      if (reload) reload();
+    });
+    archivedLabel.appendChild(archived);
+    archivedLabel.appendChild(text('span', t('wikiShowArchived')));
+    controls.appendChild(archivedLabel);
+    pane.appendChild(controls);
+
+    var treeList = document.createElement('ul');
+    treeList.className = 'wiki-tree';
+    if (!tree.length) treeList.appendChild(text('li', t('wikiNoPages'), 'muted'));
+    var forcedOpen = {};
+    (wikiFindPath(tree, selectedId) || []).slice(0, -1).forEach(function (node) {
+      forcedOpen[node.page.id] = true;
+      state.wikiExpanded[wikiTreeKey(slug, node.page.id)] = true;
+    });
+    function renderNodes(nodes, depth) {
+      var fragment = [];
+      nodes.forEach(function (node) {
+        var item = document.createElement('li');
+        item.className = 'wiki-tree-node' + (node.page.id === selectedId ? ' active' : '');
+        var row = document.createElement('div');
+        row.className = 'wiki-tree-row';
+        var hasChildren = node.children && node.children.length > 0;
+        var expanded = forcedOpen[node.page.id] === true || wikiTreeExpanded(slug, node.page.id, depth);
+        var toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'wiki-tree-toggle';
+        toggle.textContent = hasChildren ? (expanded ? '▾' : '▸') : '·';
+        toggle.disabled = !hasChildren;
+        toggle.setAttribute('aria-expanded', hasChildren ? String(expanded) : 'false');
+        toggle.setAttribute('aria-label', hasChildren ? (expanded ? t('wikiCollapse') : t('wikiExpand')) : node.page.title);
+        if (hasChildren) {
+          toggle.addEventListener('click', function (event) {
+            event.preventDefault();
+            event.stopPropagation();
+            state.wikiExpanded[wikiTreeKey(slug, node.page.id)] = !expanded;
+            renderPane();
+          });
+        }
+        row.appendChild(toggle);
+        var link = document.createElement('a');
+        link.className = 'wiki-tree-link' + (node.page.status === 'archived' ? ' archived' : '');
+        link.href = wikiTreeHref(slug, node.page.id);
+        link.textContent = node.page.title;
+        if (node.page.id === selectedId) link.setAttribute('aria-current', 'page');
+        row.appendChild(link);
+        if (node.page.status === 'archived') row.appendChild(text('span', t('archived'), 'chip bad'));
+        if (node.page.status !== 'archived') {
+          var add = button('＋', 'icon-btn wiki-tree-action', function () {
+            wikiOpenCreate(slug, node.page.id, node.page.title, reload);
+          });
+          add.title = t('wikiNewChild');
+          add.setAttribute('aria-label', t('wikiNewChild'));
+          row.appendChild(add);
+          var move = button('↕', 'icon-btn wiki-tree-action', function () {
+            wikiOpenMove(slug, tree, node, reload);
+          });
+          move.title = t('wikiMove');
+          move.setAttribute('aria-label', t('wikiMove'));
+          row.appendChild(move);
+        }
+        item.appendChild(row);
+        if (hasChildren) {
+          var childList = document.createElement('ul');
+          childList.className = 'wiki-tree-children';
+          childList.hidden = !expanded;
+          renderNodes(node.children, depth + 1).forEach(function (child) { childList.appendChild(child); });
+          item.appendChild(childList);
+        }
+        fragment.push(item);
+      });
+      return fragment;
+    }
+    function renderPane() {
+      clear(treeList);
+      if (!tree.length) treeList.appendChild(text('li', t('wikiNoPages'), 'muted'));
+      else renderNodes(tree, 0).forEach(function (node) { treeList.appendChild(node); });
+    }
+    renderPane();
+    pane.appendChild(treeList);
+    return pane;
+  }
   function highlightNode(value, tagName) {
     var node = document.createElement(tagName || 'span');
     var parts = String(value || '').split(/(\[[^\]]*\])/g);
@@ -111,6 +408,30 @@ export const CLIENT_WIKI = String.raw`
     api('/v1/projects/' + enc(slug)).then(function (project) {
       var view = $('view');
       clear(view);
+      var shell = document.createElement('div');
+      shell.className = 'wiki-shell';
+      var treeHost = document.createElement('div');
+      treeHost.className = 'wiki-tree-host';
+      treeHost.appendChild(text('p', t('loading'), 'muted'));
+      var content = document.createElement('div');
+      content.className = 'wiki-content';
+      shell.appendChild(treeHost);
+      shell.appendChild(content);
+      view.appendChild(shell);
+      var reload = function (detail) {
+        if (detail && detail.page) {
+          location.hash = wikiTreeHref(slug, detail.page.id);
+          return;
+        }
+        renderWikiList(slug);
+      };
+      wikiLoadTree(slug).then(function (tree) {
+        clear(treeHost);
+        treeHost.appendChild(wikiTreePane(slug, tree, null, reload));
+      }).catch(function (error) {
+        clear(treeHost);
+        treeHost.appendChild(text('p', t('error') + ': ' + error.message, 'error'));
+      });
       var section = document.createElement('section');
       section.className = 'card';
       section.appendChild(text('h2', '百科 · ' + project.name));
@@ -184,8 +505,8 @@ export const CLIENT_WIKI = String.raw`
       var list = document.createElement('ul');
       list.className = 'channels';
       section.appendChild(list);
-      view.appendChild(section);
-      api(wikiPath(slug, '/pages?includeArchived=1')).then(function (body) {
+      content.appendChild(section);
+      api(wikiPath(slug, '/pages?includeArchived=' + (wikiIncludeArchived(slug) ? '1' : '0'))).then(function (body) {
         if (!body.items.length) { section.appendChild(text('p', '还没有页面，先建一个。', 'empty')); return; }
         body.items.forEach(function (page) {
           var item = document.createElement('li');
@@ -215,13 +536,39 @@ export const CLIENT_WIKI = String.raw`
     renderProjects();
     var view = $('view');
     clear(view);
+    var shell = document.createElement('div');
+    shell.className = 'wiki-shell';
+    var treeHost = document.createElement('div');
+    treeHost.className = 'wiki-tree-host';
+    treeHost.appendChild(text('p', t('loading'), 'muted'));
+    var content = document.createElement('div');
+    content.className = 'wiki-content';
+    shell.appendChild(treeHost);
+    shell.appendChild(content);
+    view.appendChild(shell);
     var section = document.createElement('section');
     section.className = 'card';
     section.appendChild(text('p', t('loading'), 'muted'));
-    view.appendChild(section);
+    content.appendChild(section);
+    function reload(detail) {
+      if (detail && detail.page) {
+        location.hash = wikiTreeHref(slug, detail.page.id);
+        return;
+      }
+      renderWikiPage(slug, pageId);
+    }
 
     function load() {
-      return api(wikiPath(slug, '/pages/' + enc(pageId))).then(function (detail) {
+      return Promise.all([api(wikiPath(slug, '/pages/' + enc(pageId))), wikiLoadTree(slug)]).then(function (results) {
+        var detail = results[0];
+        var tree = results[1];
+        var path = wikiFindPath(tree, pageId);
+        wikiExpandPath(slug, path);
+        clear(treeHost);
+        treeHost.appendChild(wikiTreePane(slug, tree, pageId, reload));
+        var oldCrumb = content.querySelector('.wiki-breadcrumb');
+        if (oldCrumb) oldCrumb.parentNode.removeChild(oldCrumb);
+        content.insertBefore(wikiBreadcrumb(slug, tree, pageId, reload), section);
         var page = detail.page;
         var archived = page.status === 'archived';
         clear(section);

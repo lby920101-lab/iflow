@@ -62,7 +62,11 @@ export const CLIENT_CORE = `
       noAlerts: '没有告警', noActivity: '暂无活动', lastMessage: '最后消息', noMessages: '暂无消息',
       homeNewProject: '＋ 新建项目', serviceDegraded: '服务健康检查失败', generatedAt: '更新于',
       homeLoading: '正在加载工作台…', homeError: '工作台加载失败',
-      alertWorkerAttention: '工人待人工', alertBudget: '预算耗尽', alertOverflow: '频道超限归档'
+      alertWorkerAttention: '工人待人工', alertBudget: '预算耗尽', alertOverflow: '频道超限归档',
+      wikiTree: '百科目录', wikiNewRoot: '新建根页', wikiNewChild: '新建子页', wikiMove: '移动父级',
+      wikiMoveRoot: '移到根', wikiCreate: '创建', wikiTitle: '标题', wikiTarget: '目标父级',
+      wikiNoPages: '还没有页面', wikiShowArchived: '显示归档', wikiBreadcrumb: '百科',
+      wikiCollapse: '收起目录', wikiExpand: '展开目录'
     },
     en: {
       title: 'iflow workbench', projects: 'Projects', status: 'Status', newProject: 'New project', slug: 'Slug',
@@ -120,7 +124,11 @@ export const CLIENT_CORE = `
       noAlerts: 'No alerts', noActivity: 'No activity', lastMessage: 'Last message', noMessages: 'No messages',
       homeNewProject: '＋ New project', serviceDegraded: 'Health check failed', generatedAt: 'Updated',
       homeLoading: 'Loading workbench…', homeError: 'Workbench failed to load',
-      alertWorkerAttention: 'Worker needs attention', alertBudget: 'Budget exhausted', alertOverflow: 'Channel overflow archived'
+      alertWorkerAttention: 'Worker needs attention', alertBudget: 'Budget exhausted', alertOverflow: 'Channel overflow archived',
+      wikiTree: 'Wiki tree', wikiNewRoot: 'New root page', wikiNewChild: 'New child page', wikiMove: 'Move page',
+      wikiMoveRoot: 'Move to root', wikiCreate: 'Create', wikiTitle: 'Title', wikiTarget: 'Parent page',
+      wikiNoPages: 'No pages yet', wikiShowArchived: 'Show archived', wikiBreadcrumb: 'Wiki',
+      wikiCollapse: 'Collapse tree', wikiExpand: 'Expand tree'
     }
   };
   var state = {
@@ -130,7 +138,8 @@ export const CLIENT_CORE = `
     adminPoll: null, queuePoll: null, restartPoll: null,
     rail: null, railToken: 0, page: null, channel: null,
     shellDrawer: null, memberReturn: null, menuDocHandler: null,
-    home: null, homeToken: 0, homeIncludeArchived: false, health: null
+    home: null, homeToken: 0, homeIncludeArchived: false, health: null,
+    wikiExpanded: {}, wikiIncludeArchived: {}
   };
   try {
     var saved = localStorage.getItem('iflow.locale');

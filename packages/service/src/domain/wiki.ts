@@ -82,6 +82,12 @@ export class WikiService {
           parentId,
         });
       }
+      if (parent.status === 'archived') {
+        throw DomainError.badRequest('归档页不能作为父级', {
+          code: 'wiki_parent_archived',
+          parentId,
+        });
+      }
       if (this.depthOf(repo, parentId) + 1 > MAX_WIKI_TREE_DEPTH) {
         throw DomainError.badRequest(`百科树深度不能超过 ${MAX_WIKI_TREE_DEPTH} 层`, {
           code: 'wiki_tree_depth_exceeded',
@@ -427,6 +433,12 @@ export class WikiService {
     if (!parent) {
       throw DomainError.badRequest('父页面不存在或不属于当前项目', {
         code: 'wiki_parent_not_found',
+        parentId,
+      });
+    }
+    if (parent.status === 'archived') {
+      throw DomainError.badRequest('归档页不能作为父级', {
+        code: 'wiki_parent_archived',
         parentId,
       });
     }

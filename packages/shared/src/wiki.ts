@@ -32,7 +32,7 @@ export const WikiPageSchema = z
     currentRev: z.number().int().positive(),
     tags: z.array(z.string()),
     /** 父页面 id；null = 根。C1 起旧页迁移为 null。 */
-    parentId: z.string().min(1).nullable(),
+    parentId: z.string().min(1).max(120).nullable(),
     status: WikiPageStatusSchema,
     archivedAt: IsoDateSchema.nullable(),
     createdBy: z.string().min(1).max(120),
@@ -83,7 +83,7 @@ export const WikiPageCreateSchema = z
     slug: z.string().trim().min(1).max(MAX_WIKI_SLUG_CHARS).optional(),
     tags: z.array(z.string().trim().min(1).max(MAX_WIKI_TAG_CHARS)).max(MAX_WIKI_TAGS).optional(),
     /** 父页面 id；缺省/null = 根。 */
-    parentId: z.string().min(1).nullable().optional(),
+    parentId: z.string().min(1).max(120).nullable().optional(),
     /** 工具调用时由插件注入；HTTP 人工创建默认 `user`。 */
     author: z.string().min(1).max(120).optional(),
     note: z.string().max(500).optional(),
@@ -99,7 +99,7 @@ export const WikiPagePatchSchema = z
     slug: z.string().trim().min(1).max(MAX_WIKI_SLUG_CHARS).optional(),
     tags: z.array(z.string().trim().min(1).max(MAX_WIKI_TAG_CHARS)).max(MAX_WIKI_TAGS).optional(),
     /** 移动父级：null = 根；undefined = 不改。 */
-    parentId: z.string().min(1).nullable().optional(),
+    parentId: z.string().min(1).max(120).nullable().optional(),
     archived: z.boolean().optional(),
     author: z.string().min(1).max(120).optional(),
     note: z.string().max(500).optional(),

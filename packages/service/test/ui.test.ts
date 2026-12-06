@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { CLIENT_MARKDOWN } from '../src/ui/client/markdown.js';
 import { CLIENT_THEME } from '../src/ui/client/theme.js';
 import { CLIENT_HOME } from '../src/ui/client/home.js';
+import { CLIENT_WIKI } from '../src/ui/client/wiki.js';
 import { renderWorkbench } from '../src/ui/index.js';
 import { renderMarkdown } from '@iflow/shared';
 
@@ -416,6 +417,45 @@ describe('workbench SPA', () => {
     expect(isEmpty({ projects: [{}, {}, {}] })).toBe(false);
     expect(short('x'.repeat(100), 80)).toHaveLength(80);
     expect(short('short', 80)).toBe('short');
+  });
+
+  it('ships the C2 wiki tree: sorting, breadcrumb, archive toggle, create/move and no innerHTML', () => {
+    const html = renderWorkbench(model);
+    for (const needle of [
+      'wikiTreePane',
+      'wikiBreadcrumb',
+      'wikiSortTree',
+      'wikiFindPath',
+      'wikiExpandPath',
+      'wikiTreeHref',
+      'wikiOpenCreate',
+      'wikiOpenMove',
+      'wikiIncludeArchived',
+      'wikiSubtreeIds',
+      'wiki-tree-pane',
+      'wiki-tree-toggle',
+      'wiki-tree-children',
+      'wiki-breadcrumb',
+      'wiki-tree-archived',
+      'aria-current',
+      "localeCompare(String(b.page.title), 'zh-CN', { numeric: true })",
+    ]) {
+      expect(html).toContain(needle);
+    }
+    // 树代码不拼 innerHTML；只信任 children，不用 parentId 重嵌。
+    expect(html).not.toContain('wikiTree.innerHTML');
+    expect(html).not.toContain('wikiBreadcrumb.innerHTML');
+    expect(html).toContain('wikiFlatten(tree, 0)');
+    expect(html).toContain('page.status === \'archived\'');
+    const context = vm.createContext({}) as Record<string, unknown>;
+    new vm.Script(CLIENT_WIKI).runInContext(context);
+    const sort = context.wikiSortTree as (nodes: Array<{ page: { title: string; slug: string }; children: unknown[] }>) => Array<{ page: { title: string } }>;
+    const sorted = sort([
+      { page: { title: '页面 10', slug: 'p10' }, children: [] },
+      { page: { title: '页面 2', slug: 'p2' }, children: [] },
+      { page: { title: '页面 2', slug: 'p1' }, children: [] },
+    ]);
+    expect(sorted.map((node) => node.page.slug)).toEqual(['p1', 'p2', 'p10']);
   });
 
   it('ships the admin workers and dispatch views (T4.5/T4.12)', () => {
