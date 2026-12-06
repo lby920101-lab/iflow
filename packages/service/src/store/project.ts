@@ -560,6 +560,8 @@ export interface ProjectStore {
   /** 追加一条事件；`project_id` 由闭包绑定，调用方无法越权写入别的项目（R8）。 */
   appendEvent(type: string, payload: unknown): EventRecord;
   listEvents(since: number, limit: number): EventRecord[];
+  /** 尾部事件（最新在前），按 `(project_id, seq)` 索引倒序取，避免顺序扫全表。 */
+  recentEvents(limit: number): EventRecord[];
   /**
    * 审计流水（默认 admin/* + budget/* + ext/*），最新在前。
    * 数字参数等价于 `{ limit }`（兼容 P4 调用）。
@@ -592,6 +594,22 @@ export function openProjectStore(file: string, projectId: string): ProjectStore 
            ORDER BY seq ASC LIMIT ?`,
         )
         .all(projectId, since, limit) as unknown as EventRow[];
+      return rows.map((row) => ({
+        seq: row.seq,
+        type: row.type,
+        payload: JSON.parse(row.payload_json) as unknown,
+        at: row.at,
+      }));
+    },
+    recentEvents: (limit) => {
+      const n = Math.min(Math.max(1, Math.trunc(limit)), 5_000);
+      const rows = db
+        .prepare(
+          `SELECT seq, type, payload_json, at FROM event_log
+           WHERE project_id = ?
+           ORDER BY seq DESC LIMIT ?`,
+        )
+        .all(projectId, n) as unknown as EventRow[];
       return rows.map((row) => ({
         seq: row.seq,
         type: row.type,

@@ -15,6 +15,7 @@ import { DomainError } from '../domain/errors.js';
 import type { ProjectService } from '../domain/projects.js';
 import type { WorkerService } from '../domain/workers.js';
 import type { WorkerOverviewService } from '../domain/worker-overview.js';
+import type { OverviewService } from '../domain/overview.js';
 import type { UsageService } from '../domain/usage.js';
 import type { BudgetService } from '../domain/budget.js';
 import type { AccountService } from '../domain/account.js';
@@ -93,11 +94,26 @@ export function createProjectsRouter(
   wiki: WikiService,
   apiTokens: ApiTokenService,
   diagnostics: DiagnosticsService,
+  homeOverview: OverviewService,
   options: ProjectsRouterOptions = {},
 ): Router {
   const pollMs = options.pollMs ?? DEFAULT_EVENT_POLL_MS;
   const heartbeatMs = options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
   const router = new Router();
+
+  router.add('GET', '/v1/overview', ({ res, url }) => {
+    const includeArchived = url.searchParams.get('includeArchived') === '1' || url.searchParams.get('includeArchived') === 'true';
+    const rawLimit = url.searchParams.get('activityLimit');
+    let activityLimit = 20;
+    if (rawLimit !== null && rawLimit.length > 0) {
+      const parsed = queryInt(url, 'activityLimit');
+      if (parsed === undefined || parsed < 1 || parsed > 50) {
+        throw DomainError.badRequest('activityLimit 必须在 1–50 之间', { activityLimit: rawLimit });
+      }
+      activityLimit = parsed;
+    }
+    sendJson(res, 200, homeOverview.get({ includeArchived, activityLimit }));
+  });
 
   router.add('GET', '/v1/projects', ({ res, url }) => {
     const includeArchived = url.searchParams.get('includeArchived') === '1' || url.searchParams.get('includeArchived') === 'true';
