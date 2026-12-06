@@ -299,6 +299,48 @@ export const WorkerSessionEndSchema = z
   })
   .strict();
 
+/**
+ * 删除工人（P16 A1）：第二确认名必须与 `worker.name` 完全一致。
+ * 端点额外做工作区白名单校验；校验失败不产生任何删除副作用。
+ */
+export const WorkerDeleteSchema = z
+  .object({
+    confirmName: z.string().min(1).max(120),
+    actor: z.string().min(1).max(120).optional(),
+  })
+  .strict();
+
+export const WorkerDeleteCountsSchema = z
+  .object({
+    sessionsEnded: z.number().int().nonnegative(),
+    sessionsDeleted: z.number().int().nonnegative(),
+    leasesSettled: z.number().int().nonnegative(),
+    leasesDeleted: z.number().int().nonnegative(),
+    requestsCancelled: z.number().int().nonnegative(),
+    requestsDeleted: z.number().int().nonnegative(),
+    commandsDeleted: z.number().int().nonnegative(),
+    schedulesDeleted: z.number().int().nonnegative(),
+    cardsUnassigned: z.number().int().nonnegative(),
+    channelMembersRemoved: z.number().int().nonnegative(),
+    budgetsDeleted: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export const WorkerDeleteResultSchema = z
+  .object({
+    ok: z.literal(true),
+    workerId: z.string().min(1),
+    name: z.string().min(1),
+    workspacePath: z.string().min(1),
+    workspaceRemoved: z.boolean(),
+    counts: WorkerDeleteCountsSchema,
+  })
+  .strict();
+
+export type WorkerDeleteInput = z.infer<typeof WorkerDeleteSchema>;
+export type WorkerDeleteCounts = z.infer<typeof WorkerDeleteCountsSchema>;
+export type WorkerDeleteResult = z.infer<typeof WorkerDeleteResultSchema>;
+
 export type Worker = z.infer<typeof WorkerSchema>;
 export type WorkerCreateInput = z.infer<typeof WorkerCreateSchema>;
 export type WorkerPatchInput = z.infer<typeof WorkerPatchSchema>;

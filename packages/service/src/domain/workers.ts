@@ -7,6 +7,7 @@ import {
   IFLOW_PROJECT_WORKSPACES,
   createInitialWorkerStatus,
   WorkerCreateSchema,
+  WorkerDeleteSchema,
   WorkerPatchSchema,
   WorkerSessionCreateSchema,
   WorkerSessionEndSchema,
@@ -14,6 +15,8 @@ import {
   type AttentionReason,
   type Project,
   type Worker,
+  type WorkerDeleteCounts,
+  type WorkerDeleteResult,
   type WorkerPatchInput,
   type WorkerSession,
   type WorkerStatusUpdate,
@@ -33,6 +36,11 @@ export interface WorkerBudgetPort {
   update(slug: string, workerId: string, raw: unknown, operator?: string): unknown;
 }
 
+/** 删除运行中工人前先中断（由 server 装配到 AdminService，避免域之间循环依赖）。 */
+export interface WorkerInterruptPort {
+  interrupt(slug: string, workerId: string, reason: string): void;
+}
+
 export interface WorkerServiceOptions {
   projects: ProjectService;
   logger: Logger;
@@ -50,6 +58,7 @@ export interface WorkerStatusResult {
  */
 export class WorkerService {
   private budgetPort: WorkerBudgetPort | undefined;
+  private interruptPort: WorkerInterruptPort | undefined;
 
   constructor(private readonly options: WorkerServiceOptions) {
     this.budgetPort = options.budget;
@@ -58,6 +67,11 @@ export class WorkerService {
   /** server 在预算域构造后注入（模板 defaultBudget 落库用）。 */
   setBudgetPort(port: WorkerBudgetPort): void {
     this.budgetPort = port;
+  }
+
+  /** server 在后台管理域构造后注入（删除运行中工人前先走统一中断通道）。 */
+  setInterruptPort(port: WorkerInterruptPort): void {
+    this.interruptPort = port;
   }
 
   list(slug: string): Worker[] {
@@ -320,6 +334,149 @@ export class WorkerService {
     return repo.listSessions(workerId);
   }
 
+  /**
+   * 删除工人（P16 A1）：第二确认名 + 工作区白名单 + 单事务清理。
+   *
+   * 安全不变量：
+   * 1. 确认名不一致 / 工作区不在 `<root>/.iflow/workspaces/<workerId>` → 直接报错，**零副作用**；
+   * 2. 运行中先走统一中断通道；中断失败返回 `worker_busy`，不做任何删除；
+   * 3. DB 清理和一个 `fs.rmSync` 都在同一事务回调里：任何一步失败整体回滚；
+   * 4. 只删除该工人的工作区；项目根、`.iflow` 根、其他工人工作区一律不碰。
+   *
+   * 历史取舍：`worker_session` / `work_request` / `dispatch_lease` / `dispatch_command`
+   * / `schedule` 都有 `REFERENCES worker(id)`，删 worker 前必须删掉；卡与 usage 记录
+   * 保留（done 卡保留 assignee，usage 作为历史账）。
+   */
+  dispose(slug: string, workerId: string, raw: unknown): WorkerDeleteResult {
+    const { project, store, repo } = this.writableContext(slug);
+    const worker = this.findOrThrow(repo, workerId);
+    const input = parse(WorkerDeleteSchema, raw);
+    if (input.confirmName !== worker.name) {
+      throw DomainError.validation('确认名与工人名不一致，未删除', {
+        code: 'worker_name_mismatch',
+        workerId,
+        expectedName: worker.name,
+      });
+    }
+    const workspacePath = resolveDisposableWorkspace(project, worker);
+
+    if (worker.status === 'running') {
+      if (!this.interruptPort) {
+        throw DomainError.conflict('工人正在运行，中断通道不可用，未删除', { code: 'worker_busy', workerId });
+      }
+      try {
+        this.interruptPort.interrupt(slug, workerId, 'worker_deleted');
+      } catch (error) {
+        this.options.logger.warn('worker delete interrupt failed', {
+          project: slug,
+          workerId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        throw DomainError.conflict('工人正在运行，中断失败，未删除', { code: 'worker_busy', workerId });
+      }
+    }
+
+    const now = new Date().toISOString();
+    const actor = input.actor ?? 'owner';
+    const counts = withTransaction(store.db, (): WorkerDeleteCounts => {
+      const sessions = repo.listSessions(workerId);
+      let sessionsEnded = 0;
+      for (const session of sessions) {
+        if (session.endedAt !== null) continue;
+        repo.endSession(workerId, session.sessionId, { exitReason: 'disposed' }, now);
+        sessionsEnded += 1;
+      }
+      const sessionsDeleted = countChanges(
+        store.db.prepare(`DELETE FROM worker_session WHERE project_id = ? AND worker_id = ?`).run(project.id, workerId),
+      );
+      const leasesSettled = countChanges(
+        store.db
+          .prepare(
+            `UPDATE dispatch_lease SET status = 'settled'
+              WHERE project_id = ? AND worker_id = ? AND status = 'active'`,
+          )
+          .run(project.id, workerId),
+      );
+      const requestsCancelled = countChanges(
+        store.db
+          .prepare(
+            `UPDATE work_request
+                SET status = 'dead', settled_at = ?, defer_reason = 'worker_deleted'
+              WHERE project_id = ? AND worker_id = ?
+                AND status IN ('queued','deferred','leased','running')`,
+          )
+          .run(now, project.id, workerId),
+      );
+      const leasesDeleted = countChanges(
+        store.db.prepare(`DELETE FROM dispatch_lease WHERE project_id = ? AND worker_id = ?`).run(project.id, workerId),
+      );
+      const requestsDeleted = countChanges(
+        store.db.prepare(`DELETE FROM work_request WHERE project_id = ? AND worker_id = ?`).run(project.id, workerId),
+      );
+      const commandsDeleted = countChanges(
+        store.db.prepare(`DELETE FROM dispatch_command WHERE project_id = ? AND worker_id = ?`).run(project.id, workerId),
+      );
+      const schedulesDeleted = countChanges(
+        store.db.prepare(`DELETE FROM schedule WHERE project_id = ? AND worker_id = ?`).run(project.id, workerId),
+      );
+      const cardsUnassigned = countChanges(
+        store.db
+          .prepare(
+            `UPDATE card
+                SET assignee = NULL, rev = rev + 1, updated_at = ?
+              WHERE project_id = ? AND assignee = ? AND status != 'done'`,
+          )
+          .run(now, project.id, workerId),
+      );
+      const channelMembersRemoved = countChanges(
+        store.db.prepare(`DELETE FROM channel_member WHERE worker_id = ?`).run(workerId),
+      );
+      const budgetsDeleted = countChanges(
+        store.db.prepare(`DELETE FROM worker_budget WHERE project_id = ? AND worker_id = ?`).run(project.id, workerId),
+      );
+      const workerDeleted = countChanges(
+        store.db.prepare(`DELETE FROM worker WHERE id = ? AND project_id = ?`).run(workerId, project.id),
+      );
+      if (workerDeleted !== 1) {
+        throw DomainError.conflict('工人在清理期间被并发删除', { code: 'worker_conflict', workerId });
+      }
+      // 文件系统不可回滚，但放在事务末尾：删除失败会回滚上面的 DB 清理。
+      fs.rmSync(workspacePath, { recursive: true, force: true });
+      const result: WorkerDeleteCounts = {
+        sessionsEnded,
+        sessionsDeleted,
+        leasesSettled,
+        leasesDeleted,
+        requestsCancelled,
+        requestsDeleted,
+        commandsDeleted,
+        schedulesDeleted,
+        cardsUnassigned,
+        channelMembersRemoved,
+        budgetsDeleted,
+      };
+      store.appendEvent('worker/deleted', {
+        workerId,
+        name: worker.name,
+        kind: worker.kind,
+        actor,
+        workspacePath,
+        counts: result,
+      });
+      return result;
+    });
+
+    this.options.logger.info('worker deleted', { project: slug, workerId, name: worker.name, counts });
+    return {
+      ok: true,
+      workerId,
+      name: worker.name,
+      workspacePath,
+      workspaceRemoved: true,
+      counts,
+    };
+  }
+
   private context(slug: string): { project: Project; store: ProjectStore; repo: WorkerRepository } {
     const project = this.options.projects.get(slug);
     const store = this.options.projects.projectStore(project);
@@ -346,6 +503,52 @@ export class WorkerService {
       throw DomainError.notFound(`账户不存在: ${accountId}`, { accountId });
     }
   }
+}
+
+function countChanges(result: { changes: number | bigint }): number {
+  return Number(result.changes);
+}
+
+function samePath(a: string, b: string): boolean {
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+/**
+ * 删除白名单：目标必须精确等于 `<project.rootPath>/.iflow/workspaces/<workerId>`。
+ * 拒绝项目根、`.iflow` 根、workspaces 根与任何越界路径（含自定义 workspacePath）。
+ */
+function resolveDisposableWorkspace(project: Project, worker: Worker): string {
+  const reject = (reason: string): never => {
+    throw DomainError.conflict('工人工作区不在允许删除的白名单内，未删除', {
+      code: 'workspace_outside_allowlist',
+      reason,
+      workerId: worker.id,
+      workspacePath: worker.workspacePath,
+      allowlistPath: path.join(path.resolve(project.rootPath, IFLOW_PROJECT_WORKSPACES), '<workerId>'),
+    });
+  };
+  if (worker.id === '.' || worker.id === '..' || worker.id.includes('/') || worker.id.includes('\\')) {
+    throw DomainError.conflict('工人 id 不能包含路径分隔符', {
+      code: 'workspace_outside_allowlist',
+      workerId: worker.id,
+      workspacePath: worker.workspacePath,
+    });
+  }
+  const projectRoot = path.resolve(project.rootPath);
+  const iflowRoot = path.resolve(projectRoot, '.iflow');
+  const workspacesRoot = path.resolve(projectRoot, IFLOW_PROJECT_WORKSPACES);
+  const target = path.resolve(worker.workspacePath);
+  const expected = path.join(workspacesRoot, worker.id);
+  const relativeRoot = path.relative(projectRoot, workspacesRoot);
+  const forbidden = [projectRoot, iflowRoot, workspacesRoot];
+  if (relativeRoot === '..' || relativeRoot.startsWith(`..${path.sep}`) || path.isAbsolute(relativeRoot)) {
+    reject('workspaces_root_outside_project');
+  }
+  if (forbidden.some((candidate) => samePath(candidate, target))) reject('target_is_protected_root');
+  if (!samePath(target, expected)) reject('target_not_allowlisted');
+  if (!samePath(path.basename(target), worker.id)) reject('target_basename_mismatch');
+  if (!samePath(path.dirname(target), workspacesRoot)) reject('target_parent_mismatch');
+  return target;
 }
 
 function statusError(result: Extract<WorkerStatusUpdate, { ok: false }>, workerId: string): DomainError {

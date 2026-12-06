@@ -370,6 +370,12 @@ export function createProjectsRouter(
     sendJson(res, 200, admin.dispatchNow(params.slug ?? '', params.workerId ?? '', body));
   });
 
+  // 删除工人（P16 A1）：确认名 + 工作区白名单 + 事务清理；失败不产生任何删除副作用。
+  router.add('DELETE', '/v1/projects/:slug/admin/workers/:workerId', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, workers.dispose(params.slug ?? '', params.workerId ?? '', body));
+  });
+
   router.add('GET', '/v1/projects/:slug/admin/audit', ({ res, params, url }) => {
     const limit = queryInt(url, 'limit') ?? 100;
     const type = url.searchParams.get('type');

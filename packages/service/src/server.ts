@@ -241,6 +241,12 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   });
   const schedules = new ScheduleService({ projects, dispatch, logger, ...clock });
   const admin = new AdminService({ projects, workers, usage, budget, dispatch, commands, logger, ...clock });
+  // 删除运行中工人前先走后台中断（指令通道 + paused），避免绕过统一停 turn 路径。
+  workers.setInterruptPort({
+    interrupt: (slug, workerId, reason) => {
+      admin.interrupt(slug, workerId, { actor: 'owner', reason });
+    },
+  });
   const apiTokens = new ApiTokenService({ projects, logger, ...clock });
   const extMetrics = new ExtMetrics();
   const extLimiter = new ExtTokenBucketLimiter({ ...(options.rateLimit?.ext ?? {}), ...clock });
