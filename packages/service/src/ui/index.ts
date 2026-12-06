@@ -75,7 +75,7 @@ ${STYLES}
       <button id="open-project-rail" class="icon-btn topbar-burger" type="button" aria-label="打开项目栏" aria-expanded="false">◆</button>
       <button id="open-channel-rail" class="icon-btn topbar-burger" type="button" aria-label="打开频道栏" aria-expanded="false">☰</button>
       <nav class="row topnav" aria-label="primary">
-        <a class="ghost navlink" href="#/projects" id="nav-projects">项目</a>
+        <a class="ghost navlink" href="#/projects" id="nav-projects">Dashboard</a>
         <a class="ghost navlink" href="#/status" id="nav-status">状态</a>
       </nav>
       <span class="spacer"></span>

@@ -147,9 +147,15 @@ export const CLIENT_ADMIN = `
       (item.attentionReason ? ' (' + item.attentionReason + ')' : '') +
       (item.waitReason ? ' (' + item.waitReason + ')' : '') +
       ' · ' + (item.model || '-');
+    var detailHref = '#/projects/' + enc(slug) + '/workers/' + enc(item.workerId);
     var titleLine = document.createElement('div');
     titleLine.className = 'admin-title';
-    titleLine.appendChild(avatarFor(item.name, 'md'));
+    var avatarLink = document.createElement('a');
+    avatarLink.className = 'admin-avatar-link';
+    avatarLink.href = detailHref;
+    avatarLink.title = t('workerDetail');
+    avatarLink.appendChild(avatarFor(item.name, 'md'));
+    titleLine.appendChild(avatarLink);
     titleLine.appendChild(statusDot(item.status));
     titleLine.appendChild(text('span', title, 'admin-title-text'));
     info.appendChild(titleLine);
@@ -169,6 +175,11 @@ export const CLIENT_ADMIN = `
 
     var actions = document.createElement('div');
     actions.className = 'admin-actions';
+    var detail = document.createElement('a');
+    detail.className = 'ghost';
+    detail.textContent = t('details');
+    detail.href = detailHref;
+    actions.appendChild(detail);
     actions.appendChild(button(t('interrupt'), 'ghost', function () {
       openSimpleConfirm({
         title: t('interrupt'),

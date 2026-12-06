@@ -7,7 +7,7 @@
 export const CLIENT_CORE = `
   var I18N = {
     'zh-CN': {
-      title: 'iflow 工作台', projects: '项目', status: '状态', newProject: '新建项目', slug: '标识（slug）',
+      title: 'iflow 工作台', navHome: 'Dashboard', details: '详情', projects: '项目', status: '状态', newProject: '新建项目', slug: '标识（slug）',
       name: '名称', create: '创建', cancel: '取消', loading: '加载中…', empty: '还没有项目，先建一个。',
       error: '出错了', health: '服务健康', unknown: '未知', archive: '归档', restore: '取消归档',
       archived: '已归档', active: '进行中', root: '根目录', concurrency: '并发上限', created: '创建时间',
@@ -69,7 +69,7 @@ export const CLIENT_CORE = `
       wikiCollapse: '收起目录', wikiExpand: '展开目录'
     },
     en: {
-      title: 'iflow workbench', projects: 'Projects', status: 'Status', newProject: 'New project', slug: 'Slug',
+      title: 'iflow workbench', navHome: 'Dashboard', details: 'Details', projects: 'Projects', status: 'Status', newProject: 'New project', slug: 'Slug',
       name: 'Name', create: 'Create', cancel: 'Cancel', loading: 'Loading…', empty: 'No projects yet.',
       error: 'Error', health: 'Health', unknown: 'unknown', archive: 'Archive', restore: 'Restore',
       archived: 'archived', active: 'active', root: 'Root', concurrency: 'Max concurrency', created: 'Created',
@@ -180,7 +180,7 @@ export const CLIENT_CORE = `
     var newProjectLabel = newProject.querySelector('.btn-label');
     if (newProjectLabel) newProjectLabel.textContent = '＋ ' + t('newProject');
     else newProject.textContent = '＋ ' + t('newProject');
-    $('nav-projects').textContent = t('projects');
+    $('nav-projects').textContent = t('navHome');
     $('nav-status').textContent = t('status');
     document.title = t('title');
     $('locale').value = state.locale;

@@ -838,6 +838,17 @@ const RAW_STYLES = `
   .md-diff .add { background: color-mix(in srgb, #1a7f37 18%, transparent); }
   .md-diff .del { background: color-mix(in srgb, #b42318 18%, transparent); }
 
+  /* P17：工人入口可点击（rail / 成员抽屉 / 消息 / 看板 / 管理列表） */
+  a.rail-person { text-decoration: none; }
+  a.rail-person:hover .rail-name { text-decoration: underline; }
+  a.member-name { color: inherit; text-decoration: none; }
+  a.member-name:hover .rail-name { text-decoration: underline; }
+  a.msg-avatar { color: #fff; text-decoration: none; }
+  a.msg-sender { color: inherit; text-decoration: none; }
+  a.msg-sender:hover { text-decoration: underline; }
+  .admin-avatar-link { display: inline-flex; flex: none; }
+  .admin-actions a.ghost { padding: 5px 9px; font-size: 12px; }
+
   /* ---------- 响应式：<1360 项目栏折图标；<900 两栏都变抽屉 ---------- */
   @media (min-width: 900px) and (max-width: 1359.98px) {
     :root { --w-rail: 240px; }

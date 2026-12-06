@@ -15,12 +15,18 @@ export const CLIENT_BOARD = `
     var existing = $('card-drawer');
     if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
   }
-  function boardWorkerName(workers, id) {
-    if (!id) return '未指派';
+  function boardWorkerLink(slug, workers, id) {
+    if (!id) return text('span', '未指派');
     for (var index = 0; index < workers.length; index += 1) {
-      if (workers[index].id === id) return workers[index].name;
+      if (workers[index].id === id) {
+        var link = document.createElement('a');
+        link.href = '#/projects/' + enc(slug) + '/workers/' + enc(id);
+        link.textContent = workers[index].name;
+        link.title = '查看工人详情';
+        return link;
+      }
     }
-    return id;
+    return text('span', id);
   }
   function conflictRev(error) {
     if (error && error.payload && error.payload.error && error.payload.error.details) {
@@ -38,7 +44,7 @@ export const CLIENT_BOARD = `
     meta.className = 'meta';
     meta.appendChild(text('span', 'rev ' + item.rev));
     meta.appendChild(text('span', item.status === 'done' ? '已完成' : '进行中'));
-    meta.appendChild(text('span', boardWorkerName(workers, item.assignee)));
+    meta.appendChild(boardWorkerLink(slug, workers, item.assignee));
     if (item.deps.length) meta.appendChild(text('span', '依赖 ' + item.deps.length));
     node.appendChild(meta);
 

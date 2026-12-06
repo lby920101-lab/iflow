@@ -75,6 +75,9 @@ export const CLIENT_CHANNELS = `
     dot.title = status || 'idle';
     return dot;
   }
+  function workerDetailHref(slug, workerId) {
+    return '#/projects/' + enc(slug) + '/workers/' + enc(workerId);
+  }
   function projectPeople(workers, humans) {
     var list = [];
     (workers || []).forEach(function (worker) {
@@ -232,17 +235,24 @@ export const CLIENT_CHANNELS = `
       people.forEach(function (person) {
         if (person.kind === 'worker' && !workersShown) { peopleDetails.appendChild(text('div', '工人', 'rail-sub')); workersShown = true; }
         if (person.kind === 'human' && !humansShown) { peopleDetails.appendChild(text('div', '人工', 'rail-sub')); humansShown = true; }
-        var row = document.createElement('button');
-        row.type = 'button';
+        var row;
+        if (person.kind === 'worker') {
+          row = document.createElement('a');
+          row.href = workerDetailHref(slug, person.id);
+          row.title = person.name + ' · ' + (person.status || 'idle') + (person.level ? ' · ' + person.level : '') + ' · 查看工人详情';
+        } else {
+          row = document.createElement('button');
+          row.type = 'button';
+          row.title = person.name + ' · 人工';
+          row.addEventListener('click', function () { openMembersDrawer(); });
+        }
         row.className = 'rail-person';
         row.setAttribute('data-focus', 'person:' + person.kind + ':' + person.id);
-        row.title = person.name + ' · ' + (person.kind === 'human' ? '人工' : (person.status || 'idle')) + (person.level ? ' · ' + person.level : '');
         row.appendChild(avatarFor(person.name, 'sm'));
         row.appendChild(statusDot(person.kind === 'human' ? 'human' : person.status));
         row.appendChild(text('span', person.name, 'rail-name'));
         if (person.kind === 'human') row.appendChild(text('span', '人', 'badge human'));
         else if (person.level) row.appendChild(text('span', person.level, 'rail-level'));
-        row.addEventListener('click', function () { openMembersDrawer(); });
         peopleDetails.appendChild(row);
       });
     }
@@ -438,11 +448,15 @@ export const CLIENT_CHANNELS = `
     if (list.length) list[0].focus();
   }
 
-  function memberRow(name, status, level, canEdit, onLevel, onRemove) {
+  function memberRow(name, status, level, canEdit, onLevel, onRemove, href) {
     var row = document.createElement('div');
     row.className = 'member-row';
-    var label = document.createElement('span');
+    var label = document.createElement(href ? 'a' : 'span');
     label.className = 'member-name';
+    if (href) {
+      label.href = href;
+      label.title = '查看工人详情';
+    }
     label.appendChild(avatarFor(name, 'md'));
     label.appendChild(statusDot(status));
     label.appendChild(text('span', name, 'rail-name'));
@@ -482,8 +496,10 @@ export const CLIENT_CHANNELS = `
       (data.workers || []).forEach(function (worker) {
         var row = document.createElement('div');
         row.className = 'member-row';
-        var label = document.createElement('span');
+        var label = document.createElement('a');
         label.className = 'member-name';
+        label.href = workerDetailHref(data.slug, worker.id);
+        label.title = '查看工人详情';
         label.appendChild(avatarFor(worker.name, 'md'));
         label.appendChild(statusDot(worker.status));
         label.appendChild(text('span', worker.name, 'rail-name'));
@@ -541,7 +557,8 @@ export const CLIENT_CHANNELS = `
           api(channelPath(slug, channelId, '/members/' + enc(member.workerId)), { method: 'DELETE' })
             .then(function () { closeMembersDrawer(); renderChannelDetail(slug, channelId); })
             .catch(function (error) { toast(error.message); });
-        }));
+        },
+        workerDetailHref(slug, member.workerId)));
     });
     if (!chat.members.length) container.appendChild(text('p', '暂无工人成员。', 'empty empty-compact'));
 
@@ -737,6 +754,12 @@ export const CLIENT_CHANNELS = `
           if (humans[k].id === sender) return humans[k].name;
         }
         return sender;
+      }
+      function workerHrefOf(sender) {
+        for (var i = 0; i < workers.length; i += 1) {
+          if (workers[i].id === sender) return workerDetailHref(slug, sender);
+        }
+        return null;
       }
       function ts(iso) {
         return new Date(iso).toLocaleTimeString(state.locale, { hour: '2-digit', minute: '2-digit' });
@@ -1000,11 +1023,13 @@ export const CLIENT_CHANNELS = `
         var row = document.createElement('div');
         row.className = 'msg' + (continuation ? ' msg-cont' : '') + (message.kind === 'human' ? ' human' : '');
         row.dataset.seq = String(message.seq);
-        var avatar = document.createElement('div');
+        var senderHref = workerHrefOf(message.sender);
+        var avatar = document.createElement(senderHref ? 'a' : 'div');
         avatar.className = 'msg-avatar';
         var label = nameOf(message.sender);
         avatar.textContent = label.charAt(0);
-        avatar.title = label;
+        avatar.title = senderHref ? label + ' · 查看工人详情' : label;
+        if (senderHref) avatar.href = senderHref;
         var content = document.createElement('div');
         content.className = 'msg-body';
         var reply = replyPreview(message);
@@ -1012,7 +1037,14 @@ export const CLIENT_CHANNELS = `
         if (!continuation) {
           var headRow = document.createElement('div');
           headRow.className = 'msg-head';
-          headRow.appendChild(text('span', label, 'msg-sender'));
+          var senderEl = document.createElement(senderHref ? 'a' : 'span');
+          senderEl.className = 'msg-sender';
+          senderEl.textContent = label;
+          if (senderHref) {
+            senderEl.href = senderHref;
+            senderEl.title = '查看工人详情';
+          }
+          headRow.appendChild(senderEl);
           if (message.kind === 'human') headRow.appendChild(text('span', '人', 'badge human'));
           headRow.appendChild(text('span', ts(message.createdAt), 'msg-time'));
           headRow.appendChild(text('span', '#' + message.seq, 'msg-seq'));

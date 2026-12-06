@@ -283,6 +283,31 @@ describe('workbench SPA', () => {
     expect(html).toContain('trapTab');
   });
 
+  it('ships worker detail entry points and the Dashboard nav label (P17)', () => {
+    const html = renderWorkbench(model);
+    for (const needle of [
+      'id="nav-projects">Dashboard',
+      "navHome: 'Dashboard'",
+      "details: '详情'",
+      'workerDetailHref',
+      'workerDetailHref(slug, person.id)',
+      'workerDetailHref(data.slug, worker.id)',
+      'workerDetailHref(slug, member.workerId)',
+      'workerHrefOf',
+      'senderHref',
+      "senderEl.className = 'msg-sender'",
+      'boardWorkerLink',
+      'admin-avatar-link',
+      "detail.textContent = t('details')",
+      'a.rail-person',
+      'a.member-name',
+    ]) {
+      expect(html).toContain(needle);
+    }
+    // 顶部导航第一个链接仍指向首页 Dashboard 路由。
+    expect(html).toContain('href="#/projects" id="nav-projects"');
+  });
+
   it('ships the A3b roleplay editor and A2b detail P2 fixes', () => {
     const html = renderWorkbench(model);
     for (const needle of [
