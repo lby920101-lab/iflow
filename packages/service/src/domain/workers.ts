@@ -5,8 +5,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import {
   BudgetPatchSchema,
   canTransition,
+  DEFAULT_ROLEPLAY,
   IFLOW_PROJECT_WORKSPACES,
   createInitialWorkerStatus,
+  normalizeRoleplay,
   WorkerCreateSchema,
   WorkerDeleteSchema,
   WorkerPatchSchema,
@@ -125,6 +127,7 @@ export class WorkerService {
       params: input.params ?? {},
       tools: input.tools ?? template?.tools ?? {},
       listenPolicy: input.listenPolicy ?? template?.listenPolicy ?? {},
+      roleplay: normalizeRoleplay(input.roleplay ?? template?.roleplay ?? DEFAULT_ROLEPLAY),
       status: initial.status,
       waitReason: initial.waitReason,
       waitUntil: initial.waitUntil,
@@ -144,6 +147,7 @@ export class WorkerService {
         kind: worker.kind,
         presetId: worker.presetId,
         model: worker.model,
+        roleplay: worker.roleplay,
         workspacePath: worker.workspacePath,
       });
       // 模板默认预算：与工人创建同一事务，失败整体回滚（预算域自己再开 SAVEPOINT）。
@@ -160,9 +164,13 @@ export class WorkerService {
     const fields = Object.keys(patch);
     if (fields.length === 0) return current;
     if (patch.accountId) this.assertAccount(store, project.id, patch.accountId);
+    const effectivePatch: WorkerPatchInput =
+      patch.roleplay === undefined
+        ? patch
+        : { ...patch, roleplay: normalizeRoleplay({ ...current.roleplay, ...patch.roleplay }) };
 
     const updated = withTransaction(store.db, () => {
-      const next = repo.update(workerId, patch);
+      const next = repo.update(workerId, effectivePatch);
       if (!next) throw DomainError.notFound(`工人不存在: ${workerId}`, { workerId });
       store.appendEvent('worker/updated', { workerId, fields });
       return next;

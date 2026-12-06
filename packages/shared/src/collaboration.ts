@@ -5,7 +5,7 @@
  * preset/模型/工具策略/监听级别，供 HR 场景复用。
  */
 import { z } from 'zod';
-import { WorkerKindSchema } from './worker.js';
+import { RoleplayPatchSchema, RoleplaySchema, WorkerKindSchema } from './worker.js';
 
 const JsonObjectSchema = z.record(z.string(), z.unknown());
 const StringArraySchema = z.array(z.string().min(1).max(2_000)).max(200);
@@ -59,6 +59,7 @@ export const WorkerTemplateSchema = z
     model: z.string().nullable(),
     tools: JsonObjectSchema,
     listenPolicy: JsonObjectSchema,
+    roleplay: RoleplaySchema,
     defaultBudget: JsonObjectSchema,
     createdAt: z.string().min(1),
   })
@@ -73,6 +74,7 @@ export const WorkerTemplateCreateSchema = z
     model: z.string().min(1).max(120).nullable().optional(),
     tools: JsonObjectSchema.optional(),
     listenPolicy: JsonObjectSchema.optional(),
+    roleplay: RoleplaySchema.optional(),
     defaultBudget: JsonObjectSchema.optional(),
   })
   .strict();
@@ -86,6 +88,7 @@ export const WorkerTemplatePatchSchema = z
     model: z.string().min(1).max(120).nullable().optional(),
     tools: JsonObjectSchema.optional(),
     listenPolicy: JsonObjectSchema.optional(),
+    roleplay: RoleplayPatchSchema.optional(),
     defaultBudget: JsonObjectSchema.optional(),
   })
   .strict();

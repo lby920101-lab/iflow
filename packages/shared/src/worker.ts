@@ -200,6 +200,35 @@ export const WorkerSessionExitReasonSchema = z.enum(WORKER_SESSION_EXIT_REASONS)
 const JsonObjectSchema = z.record(z.string(), z.unknown());
 
 /**
+ * 实验性 roleplay 配置（P16 A3a）：默认关；只影响会话启动时注入的“表达风格”。
+ * 工具/权限/监听/调度完全不受影响；关闭后需重启会话才移除已注入内容。
+ */
+export const RoleplaySchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    style: z.string().max(4_000).nullable().default(null),
+  })
+  .strict();
+
+/** patch 语义：只覆盖显式给出的字段，未给字段保留当前值。 */
+export const RoleplayPatchSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    style: z.string().max(4_000).nullable().optional(),
+  })
+  .strict();
+
+export type Roleplay = z.infer<typeof RoleplaySchema>;
+export type RoleplayPatch = z.infer<typeof RoleplayPatchSchema>;
+export const DEFAULT_ROLEPLAY: Roleplay = { enabled: false, style: null };
+
+/** 旧行 `{}` / 坏 JSON / null 一律回落默认关，避免迁移后读不出来。 */
+export function normalizeRoleplay(value: unknown): Roleplay {
+  const parsed = RoleplaySchema.safeParse(value ?? {});
+  return parsed.success ? parsed.data : { ...DEFAULT_ROLEPLAY };
+}
+
+/**
  * 工人（overall.md §5）。`status/wait/attention/statusVersion` 与状态机同形；
  * 其余为身份、模型与工具集策略。
  */
@@ -215,6 +244,7 @@ export const WorkerSchema = z
     params: JsonObjectSchema,
     tools: JsonObjectSchema,
     listenPolicy: JsonObjectSchema,
+    roleplay: RoleplaySchema,
     status: WorkerStatusSchema,
     waitReason: WaitReasonSchema.nullable(),
     waitUntil: z.string().datetime({ offset: true }).nullable(),
@@ -237,6 +267,7 @@ export const WorkerCreateSchema = z
     params: JsonObjectSchema.optional(),
     tools: JsonObjectSchema.optional(),
     listenPolicy: JsonObjectSchema.optional(),
+    roleplay: RoleplaySchema.optional(),
     /** 高级用法：覆盖工作区；默认 `<project.root>/files/workers/<workerId>`。 */
     workspacePath: z.string().min(1).optional(),
     accountId: z.string().min(1).nullable().optional(),
@@ -254,6 +285,7 @@ export const WorkerPatchSchema = z
     params: JsonObjectSchema.optional(),
     tools: JsonObjectSchema.optional(),
     listenPolicy: JsonObjectSchema.optional(),
+    roleplay: RoleplayPatchSchema.optional(),
     accountId: z.string().min(1).nullable().optional(),
   })
   .strict();
@@ -523,8 +555,8 @@ export const WorkerOverviewSchema = z
     sessions: z.array(WorkerOverviewSessionSchema).max(10),
     cards: z.array(WorkerOverviewCardSchema),
     channels: z.array(WorkerOverviewChannelSchema),
-    /** A3 接 roleplay；A2a 固定 null。 */
-    roleplay: z.null(),
+    /** A3a：真实配置；旧工人/未配置为 { enabled:false, style:null }。 */
+    roleplay: RoleplaySchema,
   })
   .strict();
 

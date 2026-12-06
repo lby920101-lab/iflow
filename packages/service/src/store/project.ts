@@ -525,6 +525,15 @@ export const PROJECT_MIGRATIONS: Migration[] = [
     version: 16,
     statements: [`ALTER TABLE worker_template ADD COLUMN kind TEXT NOT NULL DEFAULT 'normal'`],
   },
+  {
+    // P16 A3a：实验性 roleplay 配置；旧行补 '{}'，读取时归一为 {enabled:false,style:null}。
+    // C1 的百科树顺延到 v18，避免撞版本。
+    version: 17,
+    statements: [
+      `ALTER TABLE worker ADD COLUMN roleplay_json TEXT NOT NULL DEFAULT '{}'`,
+      `ALTER TABLE worker_template ADD COLUMN roleplay_json TEXT NOT NULL DEFAULT '{}'`,
+    ],
+  },
 ];
 
 interface EventRow {

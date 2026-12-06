@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
   DEFAULT_LISTEN_LEVEL,
+  DEFAULT_ROLEPLAY,
   HandoffCreateSchema,
+  normalizeRoleplay,
   WorkerTemplateCreateSchema,
   WorkerTemplatePatchSchema,
   type Handoff,
@@ -71,6 +73,7 @@ export class TemplateService {
       tools: input.tools ?? {},
       // P3：模板携带保守默认监听级别（skill 可在运行时用工具调整并留审计）。
       listenPolicy: input.listenPolicy ?? { level: DEFAULT_LISTEN_LEVEL },
+      roleplay: normalizeRoleplay(input.roleplay ?? DEFAULT_ROLEPLAY),
       defaultBudget: input.defaultBudget ?? {},
       createdAt: new Date().toISOString(),
     };
@@ -89,8 +92,13 @@ export class TemplateService {
     const patch: WorkerTemplatePatchInput = parse(WorkerTemplatePatchSchema, raw);
     const fields = Object.keys(patch);
     if (fields.length === 0) return this.get(slug, id);
+    const current = this.get(slug, id);
+    const effectivePatch: WorkerTemplatePatchInput =
+      patch.roleplay === undefined
+        ? patch
+        : { ...patch, roleplay: normalizeRoleplay({ ...current.roleplay, ...patch.roleplay }) };
     const updated = withTransaction(ctx.store.db, () => {
-      const next = ctx.templates.update(id, patch);
+      const next = ctx.templates.update(id, effectivePatch);
       if (!next) throw DomainError.notFound(`模板不存在: ${id}`, { templateId: id });
       ctx.store.appendEvent('worker_template/updated', { templateId: id, fields });
       return next;

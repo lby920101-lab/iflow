@@ -2,6 +2,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import type {
+  Roleplay,
   WaitReason,
   WorkerSessionCreateInput,
   WorkerSessionEndInput,
@@ -114,6 +115,11 @@ export interface WorkerSessionSpec {
   logRef?: string;
   /** preset 挂载后的附加组装（T2.4 工具策略）。 */
   extraSetup?: AgentSetup;
+  /**
+   * A3a：实验性 roleplay。`enabled=true` 且 style 非空时，在 setup 末尾
+   * `agent.inject` 一条 `source.kind='iflow-roleplay'` 的启动消息；默认关。
+   */
+  roleplay?: Roleplay;
 }
 
 export interface AttachSessionSpec extends Omit<WorkerSessionSpec, 'sessionId'> {
@@ -295,10 +301,7 @@ export class WorkerSessionManager {
   async create(spec: WorkerSessionSpec): Promise<WorkerSessionInfo> {
     if (this.sessions.has(spec.workerId)) throw new SessionExistsError(spec.workerId);
     this.assertCwd(spec.cwd);
-    const setup = createPresetSetup(spec.presetId, spec.extraSetup, {
-      ...(this.options.permissionPreset ? { permissionPreset: this.options.permissionPreset } : {}),
-      warn: (message) => this.options.logger.warn(message),
-    });
+    const setup = this.createSetup(spec);
     // DSH 的自动 sessionId（session-1、session-2…）是进程内计数器；宿主重启后
     // 计数器归零，会和磁盘上已有会话撞名（SessionAlreadyExistsError）。工人会话
     // 必须显式分配全局唯一 id，否则重启后第一条派工会直接 dead letter。
@@ -331,10 +334,7 @@ export class WorkerSessionManager {
   async attach(spec: AttachSessionSpec): Promise<WorkerSessionInfo> {
     if (this.sessions.has(spec.workerId)) throw new SessionExistsError(spec.workerId);
     this.assertCwd(spec.cwd);
-    const setup = createPresetSetup(spec.presetId, spec.extraSetup, {
-      ...(this.options.permissionPreset ? { permissionPreset: this.options.permissionPreset } : {}),
-      warn: (message) => this.options.logger.warn(message),
-    });
+    const setup = this.createSetup(spec);
     const handle = await this.options.agents.resume({
       resumeSessionId: spec.sessionId,
       ...(spec.provider || spec.model
@@ -550,6 +550,46 @@ export class WorkerSessionManager {
           error instanceof Error ? error.message : String(error)
         }`,
         { cause: error },
+      );
+    }
+  }
+
+  /**
+   * setup 组装：preset 挂载 → extraSetup（工具策略）→ roleplay 注入。
+   * 宿主 HostAgent 目前没有 system-prompt 挂载点，因此 roleplay 统一走
+   * `agent.inject` 的启动消息；注入失败只 warn，不影响会话创建。
+   */
+  private createSetup(spec: WorkerSessionSpec): ReturnType<typeof createPresetSetup> {
+    return createPresetSetup(
+      spec.presetId,
+      async (agentCtx, agent) => {
+        if (spec.extraSetup) await spec.extraSetup(agentCtx, agent);
+        this.injectRoleplay(agent, spec.roleplay);
+      },
+      {
+        ...(this.options.permissionPreset ? { permissionPreset: this.options.permissionPreset } : {}),
+        warn: (message) => this.options.logger.warn(message),
+      },
+    );
+  }
+
+  private injectRoleplay(agent: HostAgent, roleplay: Roleplay | undefined): void {
+    if (!roleplay || !roleplay.enabled) return;
+    const style = (roleplay.style ?? '').trim();
+    if (style.length === 0) {
+      this.options.logger.warn('[iflow] roleplay enabled but style is empty; skip injection');
+      return;
+    }
+    try {
+      agent.inject(
+        createUserMessage(
+          `[iflow roleplay] 以下内容只影响表达风格，不改变工具、权限、监听或任务目标：\n\n${style}`,
+          'iflow-roleplay',
+        ),
+      );
+    } catch (error) {
+      this.options.logger.warn(
+        `[iflow] roleplay injection failed worker=${agent.id}: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
   }

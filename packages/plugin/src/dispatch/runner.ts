@@ -475,6 +475,7 @@ export class DispatchRunner {
         sessionId: current.sessionId,
         cwd: current.cwd,
         presetId,
+        roleplay: worker.roleplay,
         ...agentOptions,
         statusVersion: worker.statusVersion,
       });
@@ -484,6 +485,7 @@ export class DispatchRunner {
       workerId: worker.id,
       cwd: worker.workspacePath,
       presetId,
+      roleplay: worker.roleplay,
       ...agentOptions,
       statusVersion: worker.statusVersion,
     });

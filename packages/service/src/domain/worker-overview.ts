@@ -94,7 +94,7 @@ export class WorkerOverviewService {
       sessions: this.sessions(slug, workerId),
       cards: this.cards(project, workerId),
       channels: this.channels(project, workerId),
-      roleplay: null,
+      roleplay: worker.roleplay,
     };
   }
 

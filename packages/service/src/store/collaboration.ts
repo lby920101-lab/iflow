@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { Handoff, WorkerTemplate, WorkerTemplatePatchInput } from '@iflow/shared';
+import { normalizeRoleplay, type Handoff, type WorkerTemplate, type WorkerTemplatePatchInput } from '@iflow/shared';
 
 interface TemplateRow {
   id: string;
@@ -11,6 +11,7 @@ interface TemplateRow {
   model: string | null;
   tools_json: string;
   listen_policy_json: string;
+  roleplay_json: string;
   default_budget_json: string;
   created_at: string;
 }
@@ -61,6 +62,7 @@ function toTemplate(row: TemplateRow): WorkerTemplate {
     model: row.model,
     tools: jsonObject(row.tools_json),
     listenPolicy: jsonObject(row.listen_policy_json),
+    roleplay: normalizeRoleplay(jsonObject(row.roleplay_json)),
     defaultBudget: jsonObject(row.default_budget_json),
     createdAt: row.created_at,
   };
@@ -124,8 +126,8 @@ export function createTemplateRepository(db: DatabaseSync, projectId: string): T
       db.prepare(
         `INSERT INTO worker_template (
            id, project_id, name, kind, persona, preset_id, model,
-           tools_json, listen_policy_json, default_budget_json, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           tools_json, listen_policy_json, roleplay_json, default_budget_json, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         template.id,
         projectId,
@@ -136,6 +138,7 @@ export function createTemplateRepository(db: DatabaseSync, projectId: string): T
         template.model,
         JSON.stringify(template.tools),
         JSON.stringify(template.listenPolicy),
+        JSON.stringify(template.roleplay),
         JSON.stringify(template.defaultBudget),
         template.createdAt,
       );
@@ -170,6 +173,10 @@ export function createTemplateRepository(db: DatabaseSync, projectId: string): T
       if (patch.listenPolicy !== undefined) {
         sets.push('listen_policy_json = ?');
         values.push(JSON.stringify(patch.listenPolicy));
+      }
+      if (patch.roleplay !== undefined) {
+        sets.push('roleplay_json = ?');
+        values.push(JSON.stringify(patch.roleplay));
       }
       if (patch.defaultBudget !== undefined) {
         sets.push('default_budget_json = ?');

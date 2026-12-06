@@ -294,6 +294,49 @@ describe('worker session manager', () => {
     await sessionsManager.disposeAll();
   });
 
+  it('injects roleplay once when enabled without changing tools or permissions', async () => {
+    const agents = new FakeAgents();
+    const sessionsManager = new WorkerSessionManager({
+      agents,
+      logger: silentLogger,
+      permissionPreset: 'danger-full-access',
+    });
+    const info = await sessionsManager.create(spec({ roleplay: { enabled: true, style: '海盗船长' } }));
+
+    const roleplayMessages = agents.last.messages.filter((message) => message.source?.kind === 'iflow-roleplay');
+    expect(roleplayMessages).toHaveLength(1);
+    expect(messageText(roleplayMessages[0]!)).toContain('海盗船长');
+    expect(agents.last.messages).toHaveLength(1);
+    expect(agents.mounts).toEqual(['standard']);
+    expect(agents.permissionCalls).toEqual([{ session: { id: info.sessionId }, name: 'danger-full-access' }]);
+    await sessionsManager.disposeAll();
+  });
+
+  it('skips roleplay injection when disabled and keeps the same mounts/permissions', async () => {
+    const disabledAgents = new FakeAgents();
+    const enabledAgents = new FakeAgents();
+    const disabledManager = new WorkerSessionManager({
+      agents: disabledAgents,
+      logger: silentLogger,
+      permissionPreset: 'danger-full-access',
+    });
+    const enabledManager = new WorkerSessionManager({
+      agents: enabledAgents,
+      logger: silentLogger,
+      permissionPreset: 'danger-full-access',
+    });
+    await disabledManager.create(spec({ roleplay: { enabled: false, style: '海盗船长' } }));
+    await enabledManager.create(spec({ roleplay: { enabled: true, style: '海盗船长' } }));
+
+    expect(disabledAgents.last.messages.filter((message) => message.source?.kind === 'iflow-roleplay')).toHaveLength(0);
+    expect(disabledAgents.mounts).toEqual(enabledAgents.mounts);
+    expect(disabledAgents.permissionCalls.map((call) => call.name)).toEqual(
+      enabledAgents.permissionCalls.map((call) => call.name),
+    );
+    await disabledManager.disposeAll();
+    await enabledManager.disposeAll();
+  });
+
   it('applies the worker permission preset during setup (no approval prompts)', async () => {
     const agents = new FakeAgents();
     const sessionsManager = new WorkerSessionManager({

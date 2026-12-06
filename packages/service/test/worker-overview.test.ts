@@ -137,7 +137,7 @@ describe('worker overview (P16 A2a)', () => {
     expect(first.skills.declared).toEqual(['iflow-collab', 'iflow-board']);
     expect(first.skills.available).toEqual([]);
     expect(first.skills.derivation).toBe('persona');
-    expect(first.roleplay).toBeNull();
+    expect(first.roleplay).toEqual({ enabled: false, style: null });
     expect(first.sessions).toEqual([]);
     expect(first.cards).toEqual([]);
     expect(first.channels).toEqual([]);
