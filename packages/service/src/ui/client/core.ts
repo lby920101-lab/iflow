@@ -44,7 +44,7 @@ export const CLIENT_CORE = `
       roleplayEmptyHint: '已开启但风格为空：保存后不会注入角色设定',
       roleplayRuntimeHint: '保存后需重启会话生效；仅角色风格，不影响工具、权限、监听',
       roleplaySaved: '已保存；重启会话后生效', roleplayReset: '重置',
-      roleplaySave: '保存',
+      roleplaySave: '保存', roleplayOn: '已开启', roleplayOff: '已关闭',
       sourceTemplate: '模板继承', sourceNone: '无配置',
       kindNormal: '普通', kindHr: 'HR',
       started: '开始', ended: '结束', exitReason: '退出原因',
@@ -93,7 +93,7 @@ export const CLIENT_CORE = `
       roleplayEmptyHint: 'Enabled with empty style: nothing will be injected after saving',
       roleplayRuntimeHint: 'Takes effect after a session restart; style only, tools/permissions/listen level unchanged',
       roleplaySaved: 'Saved; effective after a session restart', roleplayReset: 'Reset',
-      roleplaySave: 'Save',
+      roleplaySave: 'Save', roleplayOn: 'On', roleplayOff: 'Off',
       sourceTemplate: 'Inherited from template', sourceNone: 'None',
       kindNormal: 'normal', kindHr: 'HR',
       started: 'started', ended: 'ended', exitReason: 'exit',
@@ -133,6 +133,17 @@ export const CLIENT_CORE = `
     el.textContent = label;
     el.className = className;
     el.addEventListener('click', onClick);
+    return el;
+  }
+  /** 统一头像：姓名首字母 + 名字哈希到固定 6 色；24/32/48 三档。 */
+  function avatarFor(name, size) {
+    var label = String(name || '?').trim() || '?';
+    var initial = label.charAt(0).toUpperCase();
+    var hash = 0;
+    for (var i = 0; i < label.length; i += 1) hash = (hash + label.charCodeAt(i)) % 6;
+    var el = text('span', initial, 'avatar avatar-' + size + ' avatar-c' + (hash + 1));
+    el.setAttribute('aria-hidden', 'true');
+    if (name) el.title = name;
     return el;
   }
   function applyLabels() {

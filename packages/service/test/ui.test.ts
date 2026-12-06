@@ -348,6 +348,37 @@ describe('workbench SPA', () => {
     expect(html).toContain('min-height: 44px');
   });
 
+  it('ships the A5 visual consistency tokens: status dots, avatars, chips, focus and empty states', () => {
+    const html = renderWorkbench(model);
+    for (const needle of [
+      '.status-dot',
+      '.status-dot.attention',
+      '.avatar',
+      '.avatar-sm',
+      '.avatar-md',
+      '.avatar-lg',
+      '.avatar-c1',
+      '.avatar-c6',
+      '.chip',
+      '.chip-archived',
+      '.chip-roleplay-on',
+      '.chip-roleplay-off',
+      ':focus-visible',
+      '@media (pointer: coarse)',
+      '.empty',
+      '.empty-compact',
+      'avatarFor',
+      'min-height: 36px',
+    ]) {
+      expect(html).toContain(needle);
+    }
+    // 44px 只在粗指针/<900 的媒体块里；桌面基础行高保持 36。
+    expect(html).toContain('@media (pointer: coarse), (max-width: 899.98px)');
+    expect(html).not.toContain('avatar.innerHTML');
+    expect(html).not.toContain('statusDot.innerHTML');
+    expect(html).not.toContain('rail.innerHTML');
+  });
+
   it('ships the admin workers and dispatch views (T4.5/T4.12)', () => {
     const html = renderWorkbench(model);
     expect(html).toContain('/admin/workers');

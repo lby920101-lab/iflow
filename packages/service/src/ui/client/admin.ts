@@ -147,7 +147,12 @@ export const CLIENT_ADMIN = `
       (item.attentionReason ? ' (' + item.attentionReason + ')' : '') +
       (item.waitReason ? ' (' + item.waitReason + ')' : '') +
       ' · ' + (item.model || '-');
-    info.appendChild(text('div', title));
+    var titleLine = document.createElement('div');
+    titleLine.className = 'admin-title';
+    titleLine.appendChild(avatarFor(item.name, 'md'));
+    titleLine.appendChild(statusDot(item.status));
+    titleLine.appendChild(text('span', title, 'admin-title-text'));
+    info.appendChild(titleLine);
     var meta = t('today') + ' ' + money(item.todayCostCents) +
       ' · ' + t('total') + ' ' + money(item.totalCostCents) +
       (item.remainingCents === null ? '' : ' · ' + t('remaining') + ' ' + money(item.remainingCents)) +
@@ -209,7 +214,7 @@ export const CLIENT_ADMIN = `
   }
   function workerStatusBadge(worker) {
     var wrap = document.createElement('span');
-    wrap.className = 'worker-status status-' + worker.status;
+    wrap.className = 'worker-status chip status-' + worker.status;
     wrap.appendChild(text('span', '', 'status-dot ' + worker.status));
     wrap.appendChild(text('span', workerStatusText(worker.status)));
     var reason = worker.attentionReason || worker.waitReason;
@@ -300,8 +305,7 @@ export const CLIENT_ADMIN = `
 
       var head = document.createElement('header');
       head.className = 'worker-head';
-      var avatar = text('div', (worker.name || '?').charAt(0).toUpperCase(), 'worker-avatar');
-      avatar.setAttribute('aria-hidden', 'true');
+      var avatar = avatarFor(worker.name, 'lg');
       head.appendChild(avatar);
 
       var ident = document.createElement('div');
@@ -310,7 +314,7 @@ export const CLIENT_ADMIN = `
       var badges = document.createElement('div');
       badges.className = 'worker-badges';
       badges.appendChild(workerStatusBadge(worker));
-      badges.appendChild(text('span', t('kindLabel') + ': ' + workerKindText(worker.kind), 'chip'));
+      badges.appendChild(text('span', t('kindLabel') + ': ' + workerKindText(worker.kind), 'chip chip-kind' + (worker.kind === 'hr' ? ' chip-kind-hr' : '')));
       badges.appendChild(text('span', t('presetLabel') + ': ' + (worker.presetId || '-'), 'chip'));
       badges.appendChild(text('span', t('modelLabel') + ': ' + (worker.model || '-'), 'chip'));
       ident.appendChild(badges);
@@ -503,14 +507,17 @@ export const CLIENT_ADMIN = `
 
       var personaSection = workerSection(t('persona'), true);
       if (worker.persona) personaSection.appendChild(text('pre', worker.persona, 'worker-pre'));
-      else personaSection.appendChild(text('p', t('notConfigured'), 'worker-empty'));
+      else personaSection.appendChild(text('p', t('notConfigured'), 'empty empty-compact'));
       container.appendChild(personaSection);
 
       var roleplaySection = workerSection(t('roleplay'), true);
       roleplaySection.id = 'roleplay-section';
       if (!data.roleplay || typeof data.roleplay.enabled !== 'boolean') {
-        roleplaySection.appendChild(text('p', t('roleplayUnsupported'), 'worker-empty'));
+        roleplaySection.appendChild(text('p', t('roleplayUnsupported'), 'empty empty-compact'));
       } else {
+        var roleplayState = text('span', '', 'chip chip-roleplay-off');
+        roleplayState.id = 'roleplay-state';
+        roleplaySection.appendChild(roleplayState);
         var roleplayForm = document.createElement('div');
         roleplayForm.className = 'roleplay-form';
         var toggleLabel = document.createElement('label');
@@ -571,6 +578,8 @@ export const CLIENT_ADMIN = `
           roleplayEmpty.hidden = !(roleplayEnabled.checked && roleplayStyle.value.trim() === '');
           roleplaySave.disabled = roleplaySaving || !roleplayDirty();
           roleplayReset.disabled = roleplaySaving || !roleplayDirty();
+          roleplayState.textContent = roleplayEnabled.checked ? t('roleplayOn') : t('roleplayOff');
+          roleplayState.className = 'chip ' + (roleplayEnabled.checked ? 'chip-roleplay-on' : 'chip-roleplay-off');
         }
         function resetRoleplay() {
           roleplayEnabled.checked = savedRoleplay.enabled;
@@ -661,7 +670,7 @@ export const CLIENT_ADMIN = `
           [t('total') + ' / ' + t('usage'), money(data.usage.totalCents)]
         ]));
       } else {
-        budgetSection.appendChild(text('p', t('noBudget'), 'worker-empty'));
+        budgetSection.appendChild(text('p', t('noBudget'), 'empty empty-compact'));
         budgetSection.appendChild(workerKv([
           [t('today'), money(data.usage.todayCents)],
           [t('week'), money(data.usage.weekCents)],
@@ -672,7 +681,7 @@ export const CLIENT_ADMIN = `
 
       var sessionsSection = workerSection(t('sessions'), true);
       if (!data.sessions.length) {
-        sessionsSection.appendChild(text('p', t('noSessions'), 'worker-empty'));
+        sessionsSection.appendChild(text('p', t('noSessions'), 'empty empty-compact'));
       } else {
         var sessionsList = document.createElement('ul');
         sessionsList.className = 'worker-list';
@@ -692,7 +701,7 @@ export const CLIENT_ADMIN = `
 
       var cardsSection = workerSection(t('cards'), true);
       if (!data.cards.length) {
-        cardsSection.appendChild(text('p', t('noCards'), 'worker-empty'));
+        cardsSection.appendChild(text('p', t('noCards'), 'empty empty-compact'));
       } else {
         var cardsList = document.createElement('ul');
         cardsList.className = 'worker-list';
@@ -708,7 +717,7 @@ export const CLIENT_ADMIN = `
           meta.appendChild(text('span', card.boardName + ' · ' + card.columnName));
           meta.appendChild(text('span', ' · ' + workerCardStatusText(card.status), 'badge ' + (card.status === 'done' ? 'dead' : 'queued')));
           var board = boardById[card.boardId];
-          if (board && board.archivedAt) meta.appendChild(text('span', ' · ' + t('archivedBoard'), 'badge dead'));
+          if (board && board.archivedAt) meta.appendChild(text('span', t('archivedBoard'), 'chip chip-archived'));
           item.appendChild(meta);
           cardsList.appendChild(item);
         });
@@ -718,7 +727,7 @@ export const CLIENT_ADMIN = `
 
       var channelsSection = workerSection(t('channels'), true);
       if (!data.channels.length) {
-        channelsSection.appendChild(text('p', t('noChannels'), 'worker-empty'));
+        channelsSection.appendChild(text('p', t('noChannels'), 'empty empty-compact'));
       } else {
         var channelsList = document.createElement('ul');
         channelsList.className = 'worker-list';
@@ -732,7 +741,7 @@ export const CLIENT_ADMIN = `
           var meta = document.createElement('div');
           meta.className = 'admin-meta';
           meta.appendChild(text('span', t('listenLevel') + ': ' + channel.listenLevel));
-          if (channel.archivedAt) meta.appendChild(text('span', ' · ' + t('archivedChannel'), 'badge dead'));
+          if (channel.archivedAt) meta.appendChild(text('span', t('archivedChannel'), 'chip chip-archived'));
           item.appendChild(meta);
           channelsList.appendChild(item);
         });

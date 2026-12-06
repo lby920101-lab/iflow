@@ -180,7 +180,7 @@ export const CLIENT_CHANNELS = `
       activeList.forEach(function (channel) { list.appendChild(railChannelRow(channel, slug, activeId)); });
       group.appendChild(list);
     } else {
-      group.appendChild(text('p', '还没有频道', 'rail-empty'));
+      group.appendChild(text('p', '还没有频道', 'empty empty-compact'));
     }
     var newRow = document.createElement('button');
     newRow.type = 'button';
@@ -219,7 +219,7 @@ export const CLIENT_CHANNELS = `
     peopleSummary.appendChild(text('span', '(' + people.length + ')', 'rail-count'));
     peopleDetails.appendChild(peopleSummary);
     if (!people.length) {
-      peopleDetails.appendChild(text('p', '暂无成员', 'rail-empty'));
+      peopleDetails.appendChild(text('p', '暂无成员', 'empty empty-compact'));
     } else {
       var workersShown = false;
       var humansShown = false;
@@ -231,6 +231,7 @@ export const CLIENT_CHANNELS = `
         row.className = 'rail-person';
         row.setAttribute('data-focus', 'person:' + person.kind + ':' + person.id);
         row.title = person.name + ' · ' + (person.kind === 'human' ? '人工' : (person.status || 'idle')) + (person.level ? ' · ' + person.level : '');
+        row.appendChild(avatarFor(person.name, 'sm'));
         row.appendChild(statusDot(person.kind === 'human' ? 'human' : person.status));
         row.appendChild(text('span', person.name, 'rail-name'));
         if (person.kind === 'human') row.appendChild(text('span', '人', 'badge human'));
@@ -435,6 +436,7 @@ export const CLIENT_CHANNELS = `
     row.className = 'member-row';
     var label = document.createElement('span');
     label.className = 'member-name';
+    label.appendChild(avatarFor(name, 'md'));
     label.appendChild(statusDot(status));
     label.appendChild(text('span', name, 'rail-name'));
     if (status === 'human') label.appendChild(text('span', '人', 'badge human'));
@@ -475,26 +477,28 @@ export const CLIENT_CHANNELS = `
         row.className = 'member-row';
         var label = document.createElement('span');
         label.className = 'member-name';
+        label.appendChild(avatarFor(worker.name, 'md'));
         label.appendChild(statusDot(worker.status));
         label.appendChild(text('span', worker.name, 'rail-name'));
         row.appendChild(label);
         row.appendChild(text('span', worker.status || 'idle', 'rail-level'));
         container.appendChild(row);
       });
-      if (!(data.workers || []).length) container.appendChild(text('p', '暂无工人。', 'muted'));
+      if (!(data.workers || []).length) container.appendChild(text('p', '暂无工人。', 'empty empty-compact'));
       container.appendChild(text('p', '人工', 'member-section'));
       (data.humans || []).forEach(function (human) {
         var row = document.createElement('div');
         row.className = 'member-row';
         var label = document.createElement('span');
         label.className = 'member-name';
+        label.appendChild(avatarFor(human.name, 'md'));
         label.appendChild(statusDot('human'));
         label.appendChild(text('span', human.name, 'rail-name'));
         row.appendChild(label);
         row.appendChild(text('span', '人', 'badge human'));
         container.appendChild(row);
       });
-      if (!(data.humans || []).length) container.appendChild(text('p', '暂无人工账号。', 'muted'));
+      if (!(data.humans || []).length) container.appendChild(text('p', '暂无人工账号。', 'empty empty-compact'));
       container.appendChild(text('p', '打开一个频道后可调整监听级别与增删成员。', 'muted'));
       return;
     }
@@ -532,7 +536,7 @@ export const CLIENT_CHANNELS = `
             .catch(function (error) { toast(error.message); });
         }));
     });
-    if (!chat.members.length) container.appendChild(text('p', '暂无工人成员。', 'muted'));
+    if (!chat.members.length) container.appendChild(text('p', '暂无工人成员。', 'empty empty-compact'));
 
     container.appendChild(text('p', '人工', 'member-section'));
     chat.humanMembers.forEach(function (member) {
@@ -543,7 +547,7 @@ export const CLIENT_CHANNELS = `
           .catch(function (error) { toast(error.message); });
       }));
     });
-    if (!chat.humanMembers.length) container.appendChild(text('p', '暂无人工成员。', 'muted'));
+    if (!chat.humanMembers.length) container.appendChild(text('p', '暂无人工成员。', 'empty empty-compact'));
 
     if (archived) {
       container.appendChild(text('p', '频道已归档：成员操作已禁用。', 'muted'));
