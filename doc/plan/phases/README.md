@@ -52,7 +52,7 @@
 > 2026-12-05（十一）：P12 **done**——自举链路跑通：人工在 `general` @dev 派「三态主题切换」，dev 约 290s 内改 6 文件（+292/−12，新增 `theme.ts`）、自跑 check 422 passed、在频道汇报；人复核后提交 `5236e07`，重启后 `/ui` 含 `theme-switch`/`data-theme`/双来源深色 token、0 外链。边界：工人直接改主工作区、无强制禁止 commit。详见 [p12-self-hosting.md](p12-self-hosting.md)。
 > 2026-12-05（十二）：P13 **done**——修三个实际使用问题：①工人会话带 `origin=subagent`，DSH chat 不再显示为「未分组」；②工人权限预设默认 `danger-full-access`（可配 `workspace-write`），无人值守不再弹审批；③租约心跳与 claim 轮询解耦，修「长 turn 心跳被停 → 租约到期 → 同一消息重派 → dev 回两条」（证据：`attempts=2`、两个 lease、`heartbeat_at==acquired_at`）。`npm run check` 424 passed。详见 [p13-worker-runtime-fixes.md](p13-worker-runtime-fixes.md)。
 > 2026-12-05（十三）：P14 **in_progress（第一版已交付）**——新增 `iflow-collab` / `iflow-board` / `iflow-wiki` 三个技能（`scripts/install-skills.mjs` 同步到用户级）；模板扩到 7 个（+pm/researcher/qa）；补 `board_update_card`；频道页重做为 Slack/Teams 风格（按天分隔、同人合并、悬浮引用/复制、composer、回到底部、成员栏）。真机 @pm 40 秒建出主看板 4 列 + 3 卡（含 deps）+ wiki「iflow 协作约定」r1 并汇报。`npm run check` 426 passed。UI 长期项见 [p14-collab-skills-ui.md](p14-collab-skills-ui.md) §7。
-> 2026-12-06（十四）：P14 **done / P15-1 交付**——P14 第一版收口，长期 UI 拆到 P15。人工拍板 Q1 私信后置、Q2 不并 tab、Q3 先本地未读；dev 工人实现三栏 shell + 常驻频道侧栏 + 单一滚动/composer，reviewer 两轮评审抓出 skip-link hash 误跳 P0；`npm run check` 430 passed / 1 skipped，CDP 1280/1024/390 三档无文档滚动、composer 可见。P15 整体仍 `in_progress`（阶段 2 未开）。详见 [p15-ui-shell.md](p15-ui-shell.md)。
+> 2026-12-06（十四）：P14 **done / P15-1 交付**——P14 第一版收口，长期 UI 拆到 P15。人工拍板 Q1 私信后置、Q2 不并 tab、Q3 先本地未读；dev 工人实现三栏 shell + 常驻频道侧栏 + 单一滚动/composer，reviewer 两轮评审抓出 skip-link hash 误跳 P0；`npm run check` 431 passed / 1 skipped，CDP 1280/1024/390 三档无文档滚动、composer 可见。P15 整体仍 `in_progress`（阶段 2 未开）。详见 [p15-ui-shell.md](p15-ui-shell.md)。
 
 ## 状态约定
 

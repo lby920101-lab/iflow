@@ -32,7 +32,7 @@ export const CLIENT_MARKDOWN = String.raw`
       /^\s*\d+[.)]\s+/u.test(line) ||
       /^\s*([-*_])(?:\s*\1){2,}\s*$/u.test(line);
   }
-  var MD_INLINE_SPECIALS = MD_TICK + '[!*_\n';
+  var MD_INLINE_SPECIALS = MD_TICK + '[!*_~\n';
   function mdFindNextSpecial(raw, from) {
     var index = from;
     while (index < raw.length && MD_INLINE_SPECIALS.indexOf(raw.charAt(index)) < 0) index += 1;
@@ -79,6 +79,14 @@ export const CLIENT_MARKDOWN = String.raw`
         if (boldEnd > index + 2) {
           out += '<strong>' + mdRenderInline(raw.slice(index + 2, boldEnd)) + '</strong>';
           index = boldEnd + 2;
+          continue;
+        }
+      }
+      if (raw.substr(index, 2) === '~~') {
+        var delEnd = raw.indexOf('~~', index + 2);
+        if (delEnd > index + 2) {
+          out += '<del>' + mdRenderInline(raw.slice(index + 2, delEnd)) + '</del>';
+          index = delEnd + 2;
           continue;
         }
       }
@@ -165,11 +173,74 @@ export const CLIENT_MARKDOWN = String.raw`
     }
     return '<div class="md-table"><table><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>';
   }
-  function mdRenderListItem(item) {
-    var task = /^\[([ xX])\]\s+(.*)$/u.exec(item);
-    if (!task) return '<li>' + mdRenderInline(item) + '</li>';
-    var checked = (task[1] || '').toLowerCase() === 'x' ? ' checked' : '';
-    return '<li class="md-task"><input type="checkbox" disabled' + checked + '> ' + mdRenderInline(task[2] || '') + '</li>';
+  function mdMatchListItem(line) {
+    var match = /^([ \t]*)([-*+]|\d+[.)])\s+(.*)$/u.exec(line);
+    if (!match) return null;
+    var prefix = match[1] || '';
+    var indent = 0;
+    for (var i = 0; i < prefix.length; i += 1) indent += prefix.charAt(i) === '\t' ? 4 : 1;
+    return { indent: indent, ordered: /^\d/u.test(match[2] || ''), text: match[3] || '' };
+  }
+  function mdParseListAt(lines, start, indent, ordered, depth) {
+    var list = { ordered: ordered, items: [] };
+    var index = start;
+    while (index < lines.length) {
+      var item = mdMatchListItem(lines[index]);
+      if (!item || item.indent < indent) break;
+      if (item.indent === indent && item.ordered !== ordered) break;
+      if (item.indent > indent) {
+        if (!list.items.length || depth >= 8) break;
+        var child = mdParseListAt(lines, index, item.indent, item.ordered, depth + 1);
+        if (child.next <= index) break;
+        list.items[list.items.length - 1].children.push(child.list);
+        index = child.next;
+        continue;
+      }
+      list.items.push({ text: item.text, children: [] });
+      index += 1;
+    }
+    return { list: list, next: index };
+  }
+  function mdParseListBlocks(lines, start) {
+    var first = mdMatchListItem(lines[start]);
+    if (!first) return { lists: [], next: start };
+    var base = first.indent;
+    var lists = [];
+    var index = start;
+    while (index < lines.length) {
+      var item = mdMatchListItem(lines[index]);
+      if (!item || item.indent !== base) break;
+      var parsed = mdParseListAt(lines, index, base, item.ordered, 0);
+      if (parsed.next <= index) break;
+      lists.push(parsed.list);
+      index = parsed.next;
+    }
+    return { lists: lists, next: index };
+  }
+  function mdRenderList(list) {
+    var tag = list.ordered ? 'ol' : 'ul';
+    var tasks = false;
+    var index;
+    for (index = 0; index < list.items.length; index += 1) {
+      if (/^\[([ xX])\]\s+/u.test(list.items[index].text)) { tasks = true; break; }
+    }
+    var items = '';
+    for (index = 0; index < list.items.length; index += 1) {
+      var item = list.items[index];
+      var task = /^\[([ xX])\]\s+(.*)$/u.exec(item.text);
+      var content;
+      if (task) {
+        content = '<input type="checkbox" disabled' + ((task[1] || '').toLowerCase() === 'x' ? ' checked' : '') + '> ' + mdRenderInline(task[2] || '');
+      } else {
+        content = mdRenderInline(item.text);
+      }
+      var children = '';
+      for (var childIndex = 0; childIndex < item.children.length; childIndex += 1) {
+        children += mdRenderList(item.children[childIndex]);
+      }
+      items += '<li' + (task ? ' class="md-task"' : '') + '>' + content + children + '</li>';
+    }
+    return '<' + tag + (tasks ? ' class="md-tasks"' : '') + '>' + items + '</' + tag + '>';
   }
   function renderMarkdownSafe(source) {
     var lines = String(source || '').replace(/\r\n?/gu, '\n').split('\n');
@@ -216,19 +287,14 @@ export const CLIENT_MARKDOWN = String.raw`
           continue;
         }
       }
-      if (/^\s*[-*+]\s+/u.test(line)) {
-        var items = [];
-        while (index < lines.length && /^\s*[-*+]\s+/u.test(lines[index])) { items.push(lines[index].replace(/^\s*[-*+]\s+/u, '')); index += 1; }
-        var taskList = items.some(function (item) { return /^\[([ xX])\]\s+/u.test(item); });
-        html.push('<ul' + (taskList ? ' class="md-tasks"' : '') + '>' + items.map(mdRenderListItem).join('') + '</ul>');
-        continue;
-      }
-      if (/^\s*\d+[.)]\s+/u.test(line)) {
-        var ordered = [];
-        while (index < lines.length && /^\s*\d+[.)]\s+/u.test(lines[index])) { ordered.push(lines[index].replace(/^\s*\d+[.)]\s+/u, '')); index += 1; }
-        var taskOrdered = ordered.some(function (item) { return /^\[([ xX])\]\s+/u.test(item); });
-        html.push('<ol' + (taskOrdered ? ' class="md-tasks"' : '') + '>' + ordered.map(mdRenderListItem).join('') + '</ol>');
-        continue;
+      var listItem = mdMatchListItem(line);
+      if (listItem && listItem.indent <= 3) {
+        var parsedLists = mdParseListBlocks(lines, index);
+        if (parsedLists.lists.length > 0) {
+          html.push(parsedLists.lists.map(mdRenderList).join(''));
+          index = parsedLists.next;
+          continue;
+        }
       }
       var paragraph = [line];
       index += 1;

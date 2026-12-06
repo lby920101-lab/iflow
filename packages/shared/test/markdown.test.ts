@@ -37,6 +37,24 @@ describe('Markdown 白名单渲染（T5.4）', () => {
     expect(unsafe).toContain('&lt;script&gt;');
   });
 
+  it('渲染嵌套列表、任务子项与删除线', () => {
+    const nested = renderMarkdown(
+      ['- 一', '  - 1.1', '  - 1.2', '    - 1.2.1', '- 二', '', '1. 甲', '   1. 甲一', '2. 乙'].join('\n'),
+    );
+    expect(nested).toContain('<ul><li>一<ul><li>1.1</li><li>1.2<ul><li>1.2.1</li></ul></li></ul></li><li>二</li></ul>');
+    expect(nested).toContain('<ol><li>甲<ol><li>甲一</li></ol></li><li>乙</li></ol>');
+
+    const tasks = renderMarkdown('- [ ] 父任务\n  - [x] 子任务');
+    expect(tasks).toContain('父任务');
+    expect(tasks).toContain('<ul class="md-tasks">');
+    expect(tasks).toContain('子任务');
+    expect(tasks).toContain('checked');
+
+    const del = renderMarkdown('~~删除~~ 与 **粗体里的 ~~删除~~**');
+    expect(del).toContain('<del>删除</del>');
+    expect(del).toContain('<strong>粗体里的 <del>删除</del></strong>');
+  });
+
   it('禁 raw HTML：标签原样转义，不产生可执行节点', () => {
     const html = renderMarkdown('<script>alert(1)</script>\n\n<img src=x onerror="alert(2)">');
     expect(html).not.toContain('<script');

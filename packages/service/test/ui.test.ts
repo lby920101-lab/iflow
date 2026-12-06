@@ -315,6 +315,10 @@ describe('workbench SPA', () => {
       '- [ ] 未做\n- [x] 已做',
       '1. [ ] 一\n2. [x] 二',
       '- 普通项\n- [x] 任务项',
+      '- 一\n  - 1.1\n  - 1.2\n- 二',
+      '1. 甲\n   1. 甲一\n2. 乙',
+      '- [ ] 父\n  - [x] 子',
+      '~~删除~~ 与 **粗体里的 ~~删除~~**',
     ];
     for (const source of corpus) {
       expect(render(source)).toBe(renderMarkdown(source));

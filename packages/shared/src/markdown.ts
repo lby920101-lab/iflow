@@ -2,12 +2,12 @@
  * Markdown 白名单渲染（P5 T5.4）——服务端与 SPA 共用同一套规则的纯函数。
  *
  * 安全约束（p5 §7 风险表）：
- * - **禁 raw HTML**：所有文本先转义，只输出固定标签集（h1–h6/p/ul/ol/li/pre/code/blockquote/hr/strong/em/a/table/div/input）；
+ * - **禁 raw HTML**：所有文本先转义，只输出固定标签集（h1–h6/p/ul/ol/li/pre/code/blockquote/hr/strong/em/del/a/table/div/input）；
  * - **链接协议白名单**：只允许 http/https/mailto 与相对路径；`javascript:`、`data:`、`vbscript:`、
  *   协议相对 `//host` 一律降级为纯文本；
  * - 不渲染图片（无图片上传，`![]()` 按文本处理）。
  *
- * 支持子集：ATX 标题、段落、围栏代码、引用、有序/无序列表、任务列表、GFM 表格、分隔线、行内代码、粗体、斜体、链接。
+ * 支持子集：ATX 标题、段落、围栏代码、引用、有序/无序/嵌套列表、任务列表、GFM 表格、分隔线、行内代码、粗体、斜体、删除线、链接。
  * 刻意不实现 raw HTML/脚注/嵌套列表，保持白名单可人工审计。
  */
 
@@ -56,7 +56,7 @@ function isBlockStart(line: string): boolean {
   );
 }
 
-const INLINE_SPECIALS = '`[!*_\n';
+const INLINE_SPECIALS = '`[!*_~\n';
 
 function findNextSpecial(raw: string, from: number): number {
   let index = from;
@@ -106,6 +106,14 @@ function renderInline(raw: string): string {
       const end = raw.indexOf(marker, index + 2);
       if (end > index + 2) {
         out += `<strong>${renderInline(raw.slice(index + 2, end))}</strong>`;
+        index = end + 2;
+        continue;
+      }
+    }
+    if (raw.startsWith('~~', index)) {
+      const end = raw.indexOf('~~', index + 2);
+      if (end > index + 2) {
+        out += `<del>${renderInline(raw.slice(index + 2, end))}</del>`;
         index = end + 2;
         continue;
       }
@@ -191,11 +199,92 @@ function renderTable(header: string[], aligns: string[], rows: string[][]): stri
   return `<div class="md-table"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
-function renderListItem(item: string): string {
-  const task = /^\[([ xX])\]\s+(.*)$/u.exec(item);
-  if (!task) return `<li>${renderInline(item)}</li>`;
-  const checked = (task[1] ?? '').toLowerCase() === 'x' ? ' checked' : '';
-  return `<li class="md-task"><input type="checkbox" disabled${checked}> ${renderInline(task[2] ?? '')}</li>`;
+interface MarkdownList {
+  ordered: boolean;
+  items: MarkdownListItem[];
+}
+
+interface MarkdownListItem {
+  text: string;
+  children: MarkdownList[];
+}
+
+interface ListItemMatch {
+  indent: number;
+  ordered: boolean;
+  text: string;
+}
+
+function matchListItem(line: string): ListItemMatch | null {
+  const match = /^([ \t]*)([-*+]|\d+[.)])\s+(.*)$/u.exec(line);
+  if (!match) return null;
+  let indent = 0;
+  for (const character of match[1] ?? '') indent += character === '\t' ? 4 : 1;
+  return {
+    indent,
+    ordered: /^\d/u.test(match[2] ?? ''),
+    text: match[3] ?? '',
+  };
+}
+
+function parseListAt(
+  lines: string[],
+  start: number,
+  indent: number,
+  ordered: boolean,
+  depth: number,
+): { list: MarkdownList; next: number } {
+  const list: MarkdownList = { ordered, items: [] };
+  let index = start;
+  while (index < lines.length) {
+    const item = matchListItem(lines[index] ?? '');
+    if (!item || item.indent < indent) break;
+    if (item.indent === indent && item.ordered !== ordered) break;
+    if (item.indent > indent) {
+      if (!list.items.length || depth >= 8) break;
+      const child = parseListAt(lines, index, item.indent, item.ordered, depth + 1);
+      if (child.next <= index) break;
+      list.items[list.items.length - 1]?.children.push(child.list);
+      index = child.next;
+      continue;
+    }
+    list.items.push({ text: item.text, children: [] });
+    index += 1;
+  }
+  return { list, next: index };
+}
+
+function parseListBlocks(lines: string[], start: number): { lists: MarkdownList[]; next: number } {
+  const first = matchListItem(lines[start] ?? '');
+  if (!first) return { lists: [], next: start };
+  const base = first.indent;
+  const lists: MarkdownList[] = [];
+  let index = start;
+  while (index < lines.length) {
+    const item = matchListItem(lines[index] ?? '');
+    if (!item || item.indent !== base) break;
+    const parsed = parseListAt(lines, index, base, item.ordered, 0);
+    if (parsed.next <= index) break;
+    lists.push(parsed.list);
+    index = parsed.next;
+  }
+  return { lists, next: index };
+}
+
+function renderList(list: MarkdownList): string {
+  const tag = list.ordered ? 'ol' : 'ul';
+  const tasks = list.items.some((item) => /^\[([ xX])\]\s+/u.test(item.text));
+  const items = list.items
+    .map((item) => {
+      const task = /^\[([ xX])\]\s+(.*)$/u.exec(item.text);
+      const content = task
+        ? `<input type="checkbox" disabled${(task[1] ?? '').toLowerCase() === 'x' ? ' checked' : ''}> ${renderInline(task[2] ?? '')}`
+        : renderInline(item.text);
+      const children = item.children.map(renderList).join('');
+      return `<li${task ? ' class="md-task"' : ''}>${content}${children}</li>`;
+    })
+    .join('');
+  return `<${tag}${tasks ? ' class="md-tasks"' : ''}>${items}</${tag}>`;
 }
 
 /** 白名单渲染入口：输入 Markdown，输出安全 HTML（无 raw HTML、无危险协议）。 */
@@ -265,26 +354,14 @@ export function renderMarkdown(source: string): string {
       }
     }
 
-    if (/^\s*[-*+]\s+/u.test(line)) {
-      const items: string[] = [];
-      while (index < lines.length && /^\s*[-*+]\s+/u.test(lines[index] ?? '')) {
-        items.push((lines[index] ?? '').replace(/^\s*[-*+]\s+/u, ''));
-        index += 1;
+    const listItem = matchListItem(line);
+    if (listItem && listItem.indent <= 3) {
+      const parsed = parseListBlocks(lines, index);
+      if (parsed.lists.length > 0) {
+        html.push(parsed.lists.map(renderList).join(''));
+        index = parsed.next;
+        continue;
       }
-      const tasks = items.some((item) => /^\[([ xX])\]\s+/u.test(item));
-      html.push(`<ul${tasks ? ' class="md-tasks"' : ''}>${items.map(renderListItem).join('')}</ul>`);
-      continue;
-    }
-
-    if (/^\s*\d+[.)]\s+/u.test(line)) {
-      const items: string[] = [];
-      while (index < lines.length && /^\s*\d+[.)]\s+/u.test(lines[index] ?? '')) {
-        items.push((lines[index] ?? '').replace(/^\s*\d+[.)]\s+/u, ''));
-        index += 1;
-      }
-      const tasks = items.some((item) => /^\[([ xX])\]\s+/u.test(item));
-      html.push(`<ol${tasks ? ' class="md-tasks"' : ''}>${items.map(renderListItem).join('')}</ol>`);
-      continue;
     }
 
     const paragraph: string[] = [line];

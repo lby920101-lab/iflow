@@ -554,8 +554,10 @@ export const STYLES = `
   .md-table .md-right { text-align: right; }
   .md-table .md-left { text-align: left; }
   .md-tasks { list-style: none; padding-left: 0; }
-  .md-task { display: flex; gap: 6px; align-items: flex-start; }
-  .md-task input { margin: 4px 0 0; accent-color: var(--accent); flex: none; }
+  .md-task { list-style: none; }
+  .md-task > input { margin: 4px 6px 0 0; vertical-align: top; accent-color: var(--accent); flex: none; }
+  .md-task > ul, .md-task > ol { margin-top: 2px; }
+  .msg-text del { color: var(--muted); }
   .msg-quote {
     border-left: 3px solid var(--accent-border); padding: 2px 8px; margin: 2px 0 4px;
     color: var(--muted); font-size: 12px; background: var(--surface-2); border-radius: 4px;
