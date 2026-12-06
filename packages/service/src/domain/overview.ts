@@ -168,11 +168,12 @@ export class OverviewService {
     const alerts: OverviewAlert[] = [];
     const activity: Array<OverviewActivity & { seq: number }> = [];
     for (const project of cardProjects) {
+      if (project.archivedAt !== null) continue; // 归档项目只保留项目卡，不把历史告警/活动带进首页
       const entry = data.get(project.id);
       if (!entry) continue;
       alerts.push(...entry.alerts);
       for (const event of entry.events) {
-        if (!ACTIVITY_TYPES.has(event.type)) continue;
+        if (!isActivityEvent(event)) continue;
         const item = this.enrichActivity(project, entry.store, event);
         if (item) activity.push({ ...item, seq: event.seq });
       }
@@ -261,7 +262,7 @@ export class OverviewService {
         }
       : null;
 
-    const events = store.recentEvents(activityLimit);
+    const events = store.recentEvents(Math.min(activityLimit * 10, 1_000));
     const lastActivityAt = events[0]?.at ?? project.createdAt;
 
     const since = new Date(nowMs - 24 * 60 * 60_000).toISOString();
@@ -467,6 +468,16 @@ export class OverviewService {
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+/** 活动白名单 + worker/status 只保留 attention，避免 idle↔running 刷屏。 */
+function isActivityEvent(event: EventRecord): boolean {
+  if (!ACTIVITY_TYPES.has(event.type)) return false;
+  if (event.type === 'worker/status' || event.type === 'worker/status_system') {
+    const payload = asRecord(event.payload);
+    return str(payload.to) === 'attention' || str(payload.attentionReason) !== undefined;
+  }
+  return true;
 }
 
 function str(value: unknown): string | undefined {

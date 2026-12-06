@@ -167,6 +167,15 @@ describe('GET /v1/overview (P16 B2a)', () => {
     await sendMessage(service, 'alpha', channelA.id, 'hello alpha');
     const channelArch = await createChannel(service, 'arch');
     await sendMessage(service, 'arch', channelArch.id, 'hello arch');
+    const archWorker = await createWorker(service, 'arch', 'ARCH2');
+    await api(service, `/v1/projects/arch/workers/${archWorker.id}/status`, {
+      method: 'POST',
+      body: JSON.stringify({
+        status: 'attention',
+        statusVersion: archWorker.statusVersion,
+        attentionReason: 'timeout',
+      }),
+    });
     const archived = await api(service, '/v1/projects/arch', { method: 'DELETE' });
     expect(archived.status).toBe(200);
 
@@ -188,7 +197,9 @@ describe('GET /v1/overview (P16 B2a)', () => {
     expect(withArchived.projects).toHaveLength(3);
     const archCard = withArchived.projects.find((project) => project.slug === 'arch');
     expect(archCard?.archivedAt).not.toBeNull();
-    expect(archCard?.workers.total).toBe(1);
+    expect(archCard?.workers.total).toBe(2);
+    expect(archCard?.alerts).toContain('worker_attention');
+    expect(withArchived.alerts.some((alert) => alert.projectSlug === 'arch')).toBe(false);
     expect(withArchived.stats).toEqual(activeOnly.stats);
     expect(withArchived.stats.archivedProjects).toBe(1);
 
@@ -231,6 +242,12 @@ describe('GET /v1/overview (P16 B2a)', () => {
     expect(message?.preview).not.toContain('**');
     expect(message?.preview).not.toContain('<b>');
     expect(message?.preview).not.toContain('\n');
+
+    await sendMessage(service, 'preview', channel.id, '😀'.repeat(100));
+    const emojiBody = await parseOverview(await overview(service));
+    const emojiPreview = emojiBody.projects[0]?.lastMessage?.preview ?? '';
+    expect(Array.from(emojiPreview)).toHaveLength(80);
+    expect(emojiPreview.length).toBeLessThanOrEqual(160);
 
     await createProject(service, 'empty');
     const all = await parseOverview(await overview(service));
@@ -300,6 +317,46 @@ describe('GET /v1/overview (P16 B2a)', () => {
     const body = await parseOverview(await overview(service));
     expect(body.alerts.some((alert) => alert.code === 'channel_overflow')).toBe(true);
     expect(body.projects[0]?.alerts).toContain('channel_overflow');
+  });
+
+  it('keeps user activity after a burst of internal events and filters status noise', async () => {
+    const service = await start();
+    const project = await createProject(service, 'noise');
+    const channel = await createChannel(service, 'noise');
+    await sendMessage(service, 'noise', channel.id, 'visible message');
+    const worker = await createWorker(service, 'noise', '噪声工人');
+    const running = await api(service, `/v1/projects/noise/workers/${worker.id}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ status: 'running', statusVersion: worker.statusVersion }),
+    });
+    const runningWorker = ((await running.json()) as { worker: Worker }).worker;
+    const idle = await api(service, `/v1/projects/noise/workers/${worker.id}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ status: 'idle', statusVersion: runningWorker.statusVersion }),
+    });
+    const idleWorker = ((await idle.json()) as { worker: Worker }).worker;
+
+    const store = openProjectStore(projectLayout(project.rootPath).dbFile, project.id);
+    for (let i = 0; i < 50; i += 1) store.appendEvent('usage/recorded', { i });
+    for (let i = 0; i < 50; i += 1) store.appendEvent('work/queued', { i });
+    store.close();
+
+    const before = await parseOverview(await overview(service));
+    expect(before.activity.some((item) => item.kind === 'message')).toBe(true);
+    expect(before.activity.some((item) => item.type === 'usage/recorded' || item.type === 'work/queued')).toBe(false);
+    expect(before.activity.some((item) => item.type === 'worker/status')).toBe(false);
+
+    const attention = await api(service, `/v1/projects/noise/workers/${worker.id}/status`, {
+      method: 'POST',
+      body: JSON.stringify({
+        status: 'attention',
+        statusVersion: idleWorker.statusVersion,
+        attentionReason: 'timeout',
+      }),
+    });
+    expect(attention.status).toBe(200);
+    const after = await parseOverview(await overview(service));
+    expect(after.activity.some((item) => item.type === 'worker/status')).toBe(true);
   });
 
   it('raises budget_exhausted for an attention worker even without a recent event', async () => {

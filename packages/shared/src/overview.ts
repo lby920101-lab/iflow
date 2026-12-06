@@ -50,8 +50,8 @@ export const OverviewLastMessageSchema = z
     seq: z.number().int().nonnegative(),
     senderName: z.string().min(1),
     at: z.string().min(1),
-    /** 纯文本、去 Markdown/换行/HTML，最多 80 个字符。 */
-    preview: z.string().max(80),
+    /** 纯文本、去 Markdown/换行/HTML，最多 80 个 Unicode 码点（最坏 160 个 UTF-16 单元）。 */
+    preview: z.string().max(160),
   })
   .strict();
 
