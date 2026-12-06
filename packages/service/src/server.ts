@@ -86,6 +86,8 @@ export interface StartOptions {
   dispatch?: DispatchOptions;
   /** 指令通道参数（长轮询/重投间隔；测试可调小）。 */
   commands?: CommandServiceOptions;
+  /** 删除工人：等待 interrupt ack 的上限（测试可调小）。 */
+  workerDelete?: { interruptTimeoutMs?: number };
   /** DSH_HOME（会话日志索引/读取；默认环境变量或 ~/.dsh）。 */
   dshHome?: string;
   /** 测试注入时钟（毫秒）；缺省 Date.now。窗口/cron/预算周期都读它。 */
@@ -204,7 +206,13 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   }
   const clock = options.now === undefined ? {} : { now: options.now };
   const projects = new ProjectService({ home, control, logger });
-  const workers = new WorkerService({ projects, logger });
+  const workers = new WorkerService({
+    projects,
+    logger,
+    ...(options.workerDelete?.interruptTimeoutMs === undefined
+      ? {}
+      : { interruptTimeoutMs: options.workerDelete.interruptTimeoutMs }),
+  });
   const accounts = new AccountService({ projects, workers, logger });
   const humans = new HumanService({ projects, logger });
   const budget = new BudgetService({ projects, workers, logger, ...clock });
@@ -244,7 +252,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   // 删除运行中工人前先走后台中断（指令通道 + paused），避免绕过统一停 turn 路径。
   workers.setInterruptPort({
     interrupt: (slug, workerId, reason) => {
-      admin.interrupt(slug, workerId, { actor: 'owner', reason });
+      return admin.interrupt(slug, workerId, { actor: 'owner', reason }).commandId;
     },
   });
   const apiTokens = new ApiTokenService({ projects, logger, ...clock });

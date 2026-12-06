@@ -8,6 +8,7 @@ import type {
   BoardDetail,
   Card,
   Channel,
+  DispatchCommand,
   DispatchQueue,
   Project,
   Worker,
@@ -26,7 +27,7 @@ function tempDir(prefix: string): string {
   return dir;
 }
 
-async function start(): Promise<StartedService> {
+async function start(interruptTimeoutMs = 2_000): Promise<StartedService> {
   const service = await startService({
     home: tempDir('iflow-delete-home-'),
     dshHome: tempDir('iflow-delete-dsh-'),
@@ -35,6 +36,7 @@ async function start(): Promise<StartedService> {
     logger: silentLogger,
     dispatch: { mergeWindowMs: 0, leaseTtlMs: 60_000, maxAttempts: 3, longPollMaxMs: 1_000 },
     tick: { intervalMs: 60_000 },
+    workerDelete: { interruptTimeoutMs },
   });
   running.push(service);
   return service;
@@ -137,6 +139,30 @@ async function claim(service: StartedService, workerId: string): Promise<Respons
     method: 'POST',
     body: JSON.stringify({ workerId, availableSlots: 4, waitMs: 0 }),
   });
+}
+
+async function commands(service: StartedService, workerId: string): Promise<DispatchCommand[]> {
+  const response = await api(service, `/v1/projects/demo/commands?workerId=${workerId}&waitMs=0`);
+  if (response.status === 204) return [];
+  expect(response.status).toBe(200);
+  return ((await response.json()) as { items: DispatchCommand[] }).items;
+}
+
+async function ackCommand(service: StartedService, commandId: string): Promise<void> {
+  const response = await api(service, `/v1/projects/demo/commands/${commandId}/ack`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  expect(response.status).toBe(200);
+}
+
+async function waitForInterrupt(service: StartedService, workerId: string): Promise<DispatchCommand> {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const pending = (await commands(service, workerId)).find((command) => command.kind === 'interrupt');
+    if (pending) return pending;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error('没有等到 interrupt 指令');
 }
 
 async function audit(service: StartedService, type: string): Promise<AdminAuditEntry[]> {
@@ -308,7 +334,7 @@ describe('worker delete + workspace disposal (P16 A1)', () => {
     expect(await audit(service, 'worker/deleted')).toHaveLength(0);
   });
 
-  it('interrupts a running worker before deleting it', async () => {
+  it('interrupts a running worker, waits for the command ack, then deletes it', async () => {
     const service = await start();
     await createProject(service);
     const worker = await createWorker(service, { name: 'Runner' });
@@ -318,11 +344,45 @@ describe('worker delete + workspace disposal (P16 A1)', () => {
     });
     expect(runningResponse.status).toBe(200);
 
-    const response = await deleteWorker(service, worker.id, { confirmName: 'Runner' });
+    const pendingDelete = deleteWorker(service, worker.id, { confirmName: 'Runner' });
+    const command = await waitForInterrupt(service, worker.id);
+    expect(command.kind).toBe('interrupt');
+    await ackCommand(service, command.id);
+
+    const response = await pendingDelete;
     expect(response.status).toBe(200);
+    const result = (await response.json()) as WorkerDeleteResult;
+    expect(result.counts.commandsDeleted).toBe(1);
     expect((await api(service, `/v1/projects/demo/workers/${worker.id}`)).status).toBe(404);
     expect(fs.existsSync(worker.workspacePath)).toBe(false);
     expect((await audit(service, 'admin/worker_interrupted')).length).toBeGreaterThanOrEqual(1);
     expect(await audit(service, 'worker/deleted')).toHaveLength(1);
+  });
+
+  it('returns worker_busy when the interrupt is not acked, then deletes after a late ack', async () => {
+    const service = await start(250);
+    await createProject(service);
+    const worker = await createWorker(service, { name: 'SlowRunner' });
+    const runningResponse = await api(service, `/v1/projects/demo/workers/${worker.id}/status`, {
+      method: 'POST',
+      body: JSON.stringify({ status: 'running', statusVersion: worker.statusVersion }),
+    });
+    expect(runningResponse.status).toBe(200);
+
+    const first = await deleteWorker(service, worker.id, { confirmName: 'SlowRunner' });
+    expect(first.status).toBe(409);
+    const firstBody = (await first.json()) as { error: { details: { code: string; reason: string } } };
+    expect(firstBody.error.details.code).toBe('worker_busy');
+    expect(firstBody.error.details.reason).toBe('interrupt_not_acked');
+    const afterTimeout = (await (await api(service, `/v1/projects/demo/workers/${worker.id}`)).json()) as Worker;
+    expect(afterTimeout.status).toBe('paused');
+    expect(fs.existsSync(worker.workspacePath)).toBe(true);
+
+    const command = await waitForInterrupt(service, worker.id);
+    await ackCommand(service, command.id);
+    const retry = await deleteWorker(service, worker.id, { confirmName: 'SlowRunner' });
+    expect(retry.status).toBe(200);
+    expect((await api(service, `/v1/projects/demo/workers/${worker.id}`)).status).toBe(404);
+    expect(fs.existsSync(worker.workspacePath)).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   BudgetPatchSchema,
   canTransition,
@@ -27,6 +28,7 @@ import { DomainError } from './errors.js';
 import type { ProjectStore } from '../store/project.js';
 import type { WorkerRepository } from '../store/worker.js';
 import { createWorkerRepository, WorkerSessionConflictError } from '../store/worker.js';
+import { createDispatchCommandRepository } from '../store/commands.js';
 import { createAccountRepository } from '../store/account.js';
 import { createTemplateRepository } from '../store/collaboration.js';
 import { withTransaction } from '../store/transaction.js';
@@ -38,13 +40,16 @@ export interface WorkerBudgetPort {
 
 /** 删除运行中工人前先中断（由 server 装配到 AdminService，避免域之间循环依赖）。 */
 export interface WorkerInterruptPort {
-  interrupt(slug: string, workerId: string, reason: string): void;
+  /** 返回本次中断指令 id；运行中工人必须返回，否则视为未送达。 */
+  interrupt(slug: string, workerId: string, reason: string): string | undefined;
 }
 
 export interface WorkerServiceOptions {
   projects: ProjectService;
   logger: Logger;
   budget?: WorkerBudgetPort;
+  /** running 工人删除前等待 interrupt ack 的上限；默认 5s。 */
+  interruptTimeoutMs?: number;
 }
 
 export interface WorkerStatusResult {
@@ -59,9 +64,11 @@ export interface WorkerStatusResult {
 export class WorkerService {
   private budgetPort: WorkerBudgetPort | undefined;
   private interruptPort: WorkerInterruptPort | undefined;
+  private readonly interruptTimeoutMs: number;
 
   constructor(private readonly options: WorkerServiceOptions) {
     this.budgetPort = options.budget;
+    this.interruptTimeoutMs = options.interruptTimeoutMs ?? 5_000;
   }
 
   /** server 在预算域构造后注入（模板 defaultBudget 落库用）。 */
@@ -347,7 +354,7 @@ export class WorkerService {
    * / `schedule` 都有 `REFERENCES worker(id)`，删 worker 前必须删掉；卡与 usage 记录
    * 保留（done 卡保留 assignee，usage 作为历史账）。
    */
-  dispose(slug: string, workerId: string, raw: unknown): WorkerDeleteResult {
+  async dispose(slug: string, workerId: string, raw: unknown): Promise<WorkerDeleteResult> {
     const { project, store, repo } = this.writableContext(slug);
     const worker = this.findOrThrow(repo, workerId);
     const input = parse(WorkerDeleteSchema, raw);
@@ -360,22 +367,53 @@ export class WorkerService {
     }
     const workspacePath = resolveDisposableWorkspace(project, worker);
 
+    // 运行中：先中断并**等待插件 ack**，确认 turn 已收到停止信号后再清理。
+    // 同步删除会让 commands.poll() 来不及在事件循环里取到指令，因此这里必须 await。
+    let interruptCommandId: string | undefined;
     if (worker.status === 'running') {
       if (!this.interruptPort) {
-        throw DomainError.conflict('工人正在运行，中断通道不可用，未删除', { code: 'worker_busy', workerId });
+        throw DomainError.conflict('工人正在运行，中断通道不可用，未删除', {
+          code: 'worker_busy',
+          reason: 'interrupt_port_missing',
+          workerId,
+        });
       }
       try {
-        this.interruptPort.interrupt(slug, workerId, 'worker_deleted');
+        interruptCommandId = this.interruptPort.interrupt(slug, workerId, 'worker_deleted');
       } catch (error) {
         this.options.logger.warn('worker delete interrupt failed', {
           project: slug,
           workerId,
           error: error instanceof Error ? error.message : String(error),
         });
-        throw DomainError.conflict('工人正在运行，中断失败，未删除', { code: 'worker_busy', workerId });
+        throw DomainError.conflict('工人正在运行，中断失败，未删除', {
+          code: 'worker_busy',
+          reason: 'interrupt_failed',
+          workerId,
+        });
+      }
+      if (interruptCommandId === undefined) {
+        throw DomainError.conflict('工人正在运行，未生成中断指令，未删除', {
+          code: 'worker_busy',
+          reason: 'interrupt_not_queued',
+          workerId,
+        });
+      }
+    } else {
+      // 上次删除可能已把工人置 paused 但指令未 ack；重试时继续等同一条指令。
+      interruptCommandId = findPendingInterruptCommand(store, project.id, workerId)?.id;
+    }
+    if (interruptCommandId !== undefined) {
+      const acked = await waitForCommandAck(store, project.id, interruptCommandId, this.interruptTimeoutMs);
+      if (!acked) {
+        throw DomainError.conflict(
+          `中断指令在 ${this.interruptTimeoutMs}ms 内未确认，工人未删除`,
+          { code: 'worker_busy', reason: 'interrupt_not_acked', workerId, commandId: interruptCommandId },
+        );
       }
     }
 
+    const workspaceExisted = fs.existsSync(workspacePath);
     const now = new Date().toISOString();
     const actor = input.actor ?? 'owner';
     const counts = withTransaction(store.db, (): WorkerDeleteCounts => {
@@ -472,7 +510,7 @@ export class WorkerService {
       workerId,
       name: worker.name,
       workspacePath,
-      workspaceRemoved: true,
+      workspaceRemoved: workspaceExisted,
       counts,
     };
   }
@@ -502,6 +540,39 @@ export class WorkerService {
     if (!createAccountRepository(store.db, projectId).find(accountId)) {
       throw DomainError.notFound(`账户不存在: ${accountId}`, { accountId });
     }
+  }
+}
+
+function findPendingInterruptCommand(
+  store: ProjectStore,
+  projectId: string,
+  workerId: string,
+): { id: string } | undefined {
+  const repo = createDispatchCommandRepository(store.db, projectId);
+  const pending = repo
+    .list(workerId)
+    .filter((command) => command.kind === 'interrupt' && command.status !== 'acked')
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const latest = pending[pending.length - 1];
+  return latest === undefined ? undefined : { id: latest.id };
+}
+
+/** 等插件 ack 中断指令；轮询间隔 100ms，超时返回 false（调用方回滚为 409）。 */
+async function waitForCommandAck(
+  store: ProjectStore,
+  projectId: string,
+  commandId: string,
+  timeoutMs: number,
+): Promise<boolean> {
+  const repo = createDispatchCommandRepository(store.db, projectId);
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const command = repo.find(commandId);
+    if (!command) return false;
+    if (command.status === 'acked') return true;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return false;
+    await delay(Math.min(100, remaining));
   }
 }
 
