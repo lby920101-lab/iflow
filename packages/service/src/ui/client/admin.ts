@@ -20,12 +20,130 @@ export const CLIENT_ADMIN = `
     } catch (e) { /* 纯文本原因 */ }
     return { code: raw };
   }
+  function workerStatusText(status) {
+    var keys = { idle: 'statusIdle', running: 'statusRunning', waiting: 'statusWaiting', attention: 'statusAttention', paused: 'statusPaused' };
+    return keys[status] ? t(keys[status]) : String(status);
+  }
+  function workerKindText(kind) {
+    return kind === 'hr' ? t('kindHr') : t('kindNormal');
+  }
+  function workerSourceText(source) {
+    if (source === 'template') return t('sourceTemplate');
+    if (source === 'none') return t('sourceNone');
+    if (source === 'worker') return t('toolsSnapshot');
+    return String(source);
+  }
+  function workerExitText(reason) {
+    if (!reason) return '-';
+    var keys = {
+      turn_end: 'exitTurnEnd', interrupted: 'exitInterrupted', disposed: 'exitDisposed',
+      crashed: 'exitCrashed', restarted: 'exitRestarted'
+    };
+    return keys[reason] ? t(keys[reason]) : String(reason);
+  }
+  function workerCardStatusText(status) {
+    if (status === 'done') return t('cardDone');
+    if (status === 'open') return t('cardOpen');
+    return String(status);
+  }
+  function workerPeriodText(period) {
+    var keys = { total: 'periodTotal', day: 'periodDay', week: 'periodWeek', month: 'periodMonth' };
+    return keys[period] ? t(keys[period]) : String(period);
+  }
+  function workerPermissionText(key) {
+    var keys = {
+      createWorker: 'permCreateWorker', interruptOthers: 'permInterruptOthers',
+      manageTemplates: 'permManageTemplates', manageHandoffs: 'permManageHandoffs',
+      archiveChannel: 'permArchiveChannel', interruptChannel: 'permInterruptChannel'
+    };
+    return keys[key] ? t(keys[key]) : key;
+  }
+  function detachModalLifecycle(state) {
+    document.removeEventListener('keydown', state.onKey);
+    window.removeEventListener('hashchange', state.onRoute);
+    window.removeEventListener('popstate', state.onRoute);
+    var app = document.querySelector('.app');
+    if (app) app.inert = false;
+  }
+  function openSimpleConfirm(options) {
+    var app = document.querySelector('.app');
+    var overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    var dialog = document.createElement('div');
+    dialog.className = 'modal-card';
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.setAttribute('aria-labelledby', 'confirm-dialog-title');
+    dialog.setAttribute('aria-describedby', 'confirm-dialog-body');
+    var title = text('h2', options.title);
+    title.id = 'confirm-dialog-title';
+    dialog.appendChild(title);
+    var bodyText = text('p', options.body, 'muted');
+    bodyText.id = 'confirm-dialog-body';
+    dialog.appendChild(bodyText);
+    var errorEl = text('p', '', 'form-error');
+    errorEl.hidden = true;
+    errorEl.setAttribute('role', 'alert');
+    dialog.appendChild(errorEl);
+    var actions = document.createElement('div');
+    actions.className = 'modal-actions';
+    var label = options.confirmLabel || t('confirm');
+    var confirmButton = button(label, 'primary' + (options.danger ? ' danger' : ''), function () { submit(); });
+    confirmButton.id = 'confirm-dialog-confirm';
+    var cancelButton = button(t('cancel'), 'ghost', function () { close(); });
+    actions.appendChild(cancelButton);
+    actions.appendChild(confirmButton);
+    dialog.appendChild(actions);
+    var returnFocus = document.activeElement;
+    var closed = false;
+    var busy = false;
+    var lifecycle = { onKey: null, onRoute: null };
+    function close() {
+      if (closed) return;
+      closed = true;
+      detachModalLifecycle(lifecycle);
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      if (returnFocus && document.body.contains(returnFocus)) returnFocus.focus();
+    }
+    function setBusy(next) {
+      busy = next;
+      confirmButton.disabled = next;
+      cancelButton.disabled = next;
+      confirmButton.textContent = next ? t('working') : label;
+    }
+    function submit() {
+      if (busy) return;
+      errorEl.hidden = true;
+      setBusy(true);
+      Promise.resolve().then(options.onConfirm).then(function () {
+        close();
+      }).catch(function (error) {
+        errorEl.textContent = t('actionFailed') + ': ' + (error && error.message ? error.message : String(error));
+        errorEl.hidden = false;
+        setBusy(false);
+        confirmButton.focus();
+      });
+    }
+    lifecycle.onKey = function (event) {
+      if (event.key === 'Escape') { event.preventDefault(); close(); }
+    };
+    lifecycle.onRoute = function () { close(); };
+    overlay.addEventListener('click', function (event) { if (event.target === overlay) close(); });
+    dialog.addEventListener('keydown', function (event) { trapTab(event, dialog); });
+    document.addEventListener('keydown', lifecycle.onKey);
+    window.addEventListener('hashchange', lifecycle.onRoute);
+    window.addEventListener('popstate', lifecycle.onRoute);
+    document.body.appendChild(overlay);
+    overlay.appendChild(dialog);
+    if (app) app.inert = true;
+    confirmButton.focus();
+  }
   function adminWorkerRow(slug, item, refresh) {
     var base = '/v1/projects/' + enc(slug) + '/workers/' + enc(item.workerId);
     var row = document.createElement('div');
     row.className = 'admin-row';
     var info = document.createElement('div');
-    var title = item.name + ' · ' + item.status +
+    var title = item.name + ' · ' + workerStatusText(item.status) +
       (item.attentionReason ? ' (' + item.attentionReason + ')' : '') +
       (item.waitReason ? ' (' + item.waitReason + ')' : '') +
       ' · ' + (item.model || '-');
@@ -47,14 +165,27 @@ export const CLIENT_ADMIN = `
     var actions = document.createElement('div');
     actions.className = 'admin-actions';
     actions.appendChild(button(t('interrupt'), 'ghost', function () {
-      if (!confirm(t('confirmInterrupt'))) return;
-      api(base + '/interrupt', { method: 'POST', body: JSON.stringify({}) })
-        .then(refresh).catch(function (error) { alert(error.message); });
+      openSimpleConfirm({
+        title: t('interrupt'),
+        body: t('confirmInterrupt'),
+        confirmLabel: t('interrupt'),
+        onConfirm: function () {
+          return api(base + '/interrupt', { method: 'POST', body: JSON.stringify({}) }).then(refresh);
+        }
+      });
     }));
     actions.appendChild(button(t('restart'), 'ghost', function () {
-      if (!confirm(t('confirmRestart'))) return;
-      api('/v1/projects/' + enc(slug) + '/admin/workers/' + enc(item.workerId) + '/restart', { method: 'POST', body: JSON.stringify({}) })
-        .then(refresh).catch(function (error) { alert(error.message); });
+      openSimpleConfirm({
+        title: t('restart'),
+        body: t('confirmRestart'),
+        confirmLabel: t('restart'),
+        onConfirm: function () {
+          return api('/v1/projects/' + enc(slug) + '/admin/workers/' + enc(item.workerId) + '/restart', {
+            method: 'POST',
+            body: JSON.stringify({})
+          }).then(refresh);
+        }
+      });
     }));
     actions.appendChild(button(t('adjustBudget'), 'ghost', function () {
       var raw = prompt(t('budgetPrompt'), item.budgetTotalCents === null ? '' : String(item.budgetTotalCents));
@@ -80,7 +211,7 @@ export const CLIENT_ADMIN = `
     var wrap = document.createElement('span');
     wrap.className = 'worker-status status-' + worker.status;
     wrap.appendChild(text('span', '', 'status-dot ' + worker.status));
-    wrap.appendChild(text('span', worker.status));
+    wrap.appendChild(text('span', workerStatusText(worker.status)));
     var reason = worker.attentionReason || worker.waitReason;
     if (reason) wrap.appendChild(text('span', '· ' + reason, 'worker-status-reason'));
     return wrap;
@@ -179,7 +310,7 @@ export const CLIENT_ADMIN = `
       var badges = document.createElement('div');
       badges.className = 'worker-badges';
       badges.appendChild(workerStatusBadge(worker));
-      badges.appendChild(text('span', t('kindLabel') + ': ' + worker.kind, 'chip'));
+      badges.appendChild(text('span', t('kindLabel') + ': ' + workerKindText(worker.kind), 'chip'));
       badges.appendChild(text('span', t('presetLabel') + ': ' + (worker.presetId || '-'), 'chip'));
       badges.appendChild(text('span', t('modelLabel') + ': ' + (worker.model || '-'), 'chip'));
       ident.appendChild(badges);
@@ -242,12 +373,18 @@ export const CLIENT_ADMIN = `
         actions.appendChild(pauseButton);
       }
       var restartButton = button(t('restart'), 'ghost', function () {
-        if (!confirm(t('confirmRestart'))) return;
-        runAction(restartButton, function () {
-          return api('/v1/projects/' + enc(slug) + '/admin/workers/' + enc(workerId) + '/restart', {
-            method: 'POST',
-            body: JSON.stringify({})
-          });
+        openSimpleConfirm({
+          title: t('restart'),
+          body: t('confirmRestart'),
+          confirmLabel: t('restart'),
+          onConfirm: function () {
+            return api('/v1/projects/' + enc(slug) + '/admin/workers/' + enc(workerId) + '/restart', {
+              method: 'POST',
+              body: JSON.stringify({})
+            }).then(function () {
+              renderWorkerDetail(slug, workerId);
+            });
+          }
         });
       });
       restartButton.setAttribute('aria-label', t('restart') + ' ' + worker.name);
@@ -300,6 +437,8 @@ export const CLIENT_ADMIN = `
         dialog.appendChild(dialogActions);
         document.body.appendChild(overlay);
         overlay.appendChild(dialog);
+        var app = document.querySelector('.app');
+        var returnFocus = deleteButton;
         input.addEventListener('input', function () {
           confirmButton.disabled = input.value !== worker.name;
         });
@@ -308,11 +447,17 @@ export const CLIENT_ADMIN = `
           if (closed) return;
           closed = true;
           document.removeEventListener('keydown', onDocumentKey);
+          window.removeEventListener('hashchange', onRoute);
+          window.removeEventListener('popstate', onRoute);
+          if (app) app.inert = false;
           if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
-          deleteButton.focus();
+          if (returnFocus && document.body.contains(returnFocus)) returnFocus.focus();
         }
         function onDocumentKey(event) {
           if (event.key === 'Escape') { event.preventDefault(); close(); }
+        }
+        function onRoute() {
+          close();
         }
         function setBusy(busy) {
           confirmButton.disabled = busy || input.value !== worker.name;
@@ -350,6 +495,9 @@ export const CLIENT_ADMIN = `
           trapTab(event, dialog);
         });
         document.addEventListener('keydown', onDocumentKey);
+        window.addEventListener('hashchange', onRoute);
+        window.addEventListener('popstate', onRoute);
+        if (app) app.inert = true;
         input.focus();
       }
 
@@ -358,13 +506,121 @@ export const CLIENT_ADMIN = `
       else personaSection.appendChild(text('p', t('notConfigured'), 'worker-empty'));
       container.appendChild(personaSection);
 
+      var roleplaySection = workerSection(t('roleplay'), true);
+      roleplaySection.id = 'roleplay-section';
+      if (!data.roleplay || typeof data.roleplay.enabled !== 'boolean') {
+        roleplaySection.appendChild(text('p', t('roleplayUnsupported'), 'worker-empty'));
+      } else {
+        var roleplayForm = document.createElement('div');
+        roleplayForm.className = 'roleplay-form';
+        var toggleLabel = document.createElement('label');
+        toggleLabel.className = 'roleplay-toggle';
+        var roleplayEnabled = document.createElement('input');
+        roleplayEnabled.type = 'checkbox';
+        roleplayEnabled.id = 'roleplay-enabled';
+        roleplayEnabled.checked = data.roleplay.enabled;
+        toggleLabel.appendChild(roleplayEnabled);
+        toggleLabel.appendChild(text('span', t('roleplayEnabled')));
+        roleplayForm.appendChild(toggleLabel);
+        var styleLabel = document.createElement('label');
+        styleLabel.className = 'roleplay-style';
+        styleLabel.appendChild(text('span', t('roleplayStyle')));
+        var roleplayStyle = document.createElement('textarea');
+        roleplayStyle.id = 'roleplay-style';
+        roleplayStyle.rows = 3;
+        roleplayStyle.maxLength = 4000;
+        roleplayStyle.value = data.roleplay.style || '';
+        styleLabel.appendChild(roleplayStyle);
+        var roleplayCount = text('span', '', 'roleplay-count');
+        roleplayCount.id = 'roleplay-count';
+        styleLabel.appendChild(roleplayCount);
+        roleplayForm.appendChild(styleLabel);
+        var roleplayEmpty = text('p', t('roleplayEmptyHint'), 'worker-note');
+        roleplayEmpty.id = 'roleplay-empty-hint';
+        roleplayEmpty.hidden = true;
+        roleplayForm.appendChild(roleplayEmpty);
+        roleplayForm.appendChild(text('p', t('roleplayRuntimeHint'), 'worker-note'));
+        var roleplayActions = document.createElement('div');
+        roleplayActions.className = 'roleplay-actions';
+        var roleplaySave = button(t('roleplaySave'), 'primary', function () { saveRoleplay(); });
+        roleplaySave.id = 'roleplay-save';
+        var roleplayReset = button(t('roleplayReset'), 'ghost', function () { resetRoleplay(); });
+        roleplayReset.id = 'roleplay-reset';
+        roleplayActions.appendChild(roleplaySave);
+        roleplayActions.appendChild(roleplayReset);
+        roleplayForm.appendChild(roleplayActions);
+        var roleplayStatus = text('p', '', 'roleplay-status');
+        roleplayStatus.id = 'roleplay-status';
+        roleplayStatus.setAttribute('aria-live', 'polite');
+        roleplayForm.appendChild(roleplayStatus);
+        roleplaySection.appendChild(roleplayForm);
+
+        var savedRoleplay = { enabled: data.roleplay.enabled, style: data.roleplay.style || '' };
+        var roleplaySaving = false;
+        function currentRoleplay() {
+          return { enabled: roleplayEnabled.checked, style: roleplayStyle.value };
+        }
+        function roleplayDirty() {
+          var current = currentRoleplay();
+          return current.enabled !== savedRoleplay.enabled || current.style !== savedRoleplay.style;
+        }
+        function syncRoleplay() {
+          roleplayStyle.disabled = !roleplayEnabled.checked || roleplaySaving;
+          roleplayEnabled.disabled = roleplaySaving;
+          roleplayCount.textContent = roleplayStyle.value.length + ' / 4000';
+          roleplayEmpty.hidden = !(roleplayEnabled.checked && roleplayStyle.value.trim() === '');
+          roleplaySave.disabled = roleplaySaving || !roleplayDirty();
+          roleplayReset.disabled = roleplaySaving || !roleplayDirty();
+        }
+        function resetRoleplay() {
+          roleplayEnabled.checked = savedRoleplay.enabled;
+          roleplayStyle.value = savedRoleplay.style;
+          roleplayStatus.textContent = '';
+          roleplayStatus.className = 'roleplay-status';
+          syncRoleplay();
+        }
+        function saveRoleplay() {
+          if (roleplaySaving || !roleplayDirty()) return;
+          roleplaySaving = true;
+          roleplayStatus.textContent = t('working');
+          roleplayStatus.className = 'roleplay-status';
+          syncRoleplay();
+          var value = roleplayStyle.value;
+          api('/v1/projects/' + enc(slug) + '/workers/' + enc(workerId), {
+            method: 'PATCH',
+            body: JSON.stringify({
+              roleplay: { enabled: roleplayEnabled.checked, style: value.trim() === '' ? null : value }
+            })
+          }).then(function (updated) {
+            roleplaySaving = false;
+            savedRoleplay.enabled = updated.roleplay.enabled;
+            savedRoleplay.style = updated.roleplay.style || '';
+            roleplayEnabled.checked = savedRoleplay.enabled;
+            roleplayStyle.value = savedRoleplay.style;
+            data.roleplay = updated.roleplay;
+            roleplayStatus.textContent = t('roleplaySaved');
+            roleplayStatus.className = 'roleplay-status ok';
+            syncRoleplay();
+          }).catch(function (error) {
+            roleplaySaving = false;
+            roleplayStatus.textContent = t('actionFailed') + ': ' + error.message;
+            roleplayStatus.className = 'roleplay-status error';
+            syncRoleplay();
+          });
+        }
+        roleplayEnabled.addEventListener('change', syncRoleplay);
+        roleplayStyle.addEventListener('input', syncRoleplay);
+        syncRoleplay();
+      }
+      container.appendChild(roleplaySection);
+
       var grid = document.createElement('div');
       grid.className = 'worker-grid';
       container.appendChild(grid);
 
       var toolsSection = workerSection(t('tools'));
       toolsSection.appendChild(workerKv([
-        [t('sourceLabel'), data.tools.source === 'worker' ? t('toolsSnapshot') : data.tools.source],
+        [t('sourceLabel'), workerSourceText(data.tools.source)],
         ['allow', workerChipList(data.tools.allow)],
         ['deny', workerChipList(data.tools.deny)]
       ]));
@@ -378,7 +634,7 @@ export const CLIENT_ADMIN = `
       Object.keys(data.permissions).forEach(function (key) {
         var row = document.createElement('div');
         row.appendChild(text('span', data.permissions[key] ? '✓' : '✗', data.permissions[key] ? 'yes' : 'no'));
-        row.appendChild(text('span', key));
+        row.appendChild(text('span', workerPermissionText(key)));
         permBox.appendChild(row);
       });
       permissionSection.appendChild(permBox);
@@ -398,7 +654,7 @@ export const CLIENT_ADMIN = `
           [t('total'), data.budget.totalCents === null ? '-' : money(data.budget.totalCents)],
           [t('remaining'), data.budget.remainingCents === null ? '-' : money(data.budget.remainingCents)],
           [t('perTask'), data.budget.perTaskCents === null ? '-' : money(data.budget.perTaskCents)],
-          [t('period'), data.budget.period],
+          [t('period'), workerPeriodText(data.budget.period)],
           [t('spent'), money(data.budget.spentCents)],
           [t('today'), money(data.usage.todayCents)],
           [t('week'), money(data.usage.weekCents)],
@@ -427,7 +683,7 @@ export const CLIENT_ADMIN = `
           top.appendChild(text('span', session.sessionId, 'mono'));
           top.appendChild(text('span', session.endedAt ? t('sessionEnded') : t('sessionOpen'), 'badge ' + (session.endedAt ? 'dead' : 'running')));
           item.appendChild(top);
-          item.appendChild(text('div', 'started ' + formatWhen(session.startedAt) + ' · ended ' + formatWhen(session.endedAt) + ' · exit ' + (session.exitReason || '-'), 'admin-meta'));
+          item.appendChild(text('div', t('started') + ' ' + formatWhen(session.startedAt) + ' · ' + t('ended') + ' ' + formatWhen(session.endedAt) + ' · ' + t('exitReason') + ' ' + workerExitText(session.exitReason), 'admin-meta'));
           sessionsList.appendChild(item);
         });
         sessionsSection.appendChild(sessionsList);
@@ -450,7 +706,7 @@ export const CLIENT_ADMIN = `
           var meta = document.createElement('div');
           meta.className = 'admin-meta';
           meta.appendChild(text('span', card.boardName + ' · ' + card.columnName));
-          meta.appendChild(text('span', ' · ' + card.status, 'badge ' + (card.status === 'done' ? 'dead' : 'queued')));
+          meta.appendChild(text('span', ' · ' + workerCardStatusText(card.status), 'badge ' + (card.status === 'done' ? 'dead' : 'queued')));
           var board = boardById[card.boardId];
           if (board && board.archivedAt) meta.appendChild(text('span', ' · ' + t('archivedBoard'), 'badge dead'));
           item.appendChild(meta);

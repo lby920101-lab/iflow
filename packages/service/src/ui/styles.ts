@@ -673,6 +673,18 @@ export const STYLES = `
   .worker-perm > div { display: flex; gap: 6px; align-items: center; min-width: 0; }
   .worker-perm .yes { color: var(--ok); }
   .worker-perm .no { color: var(--muted); }
+  .roleplay-form { display: grid; gap: 10px; margin-top: 8px; }
+  .roleplay-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg); }
+  .roleplay-toggle input { width: auto; }
+  .roleplay-style { display: grid; gap: 4px; }
+  .roleplay-style textarea { width: 100%; min-height: 76px; max-height: 220px; resize: vertical; }
+  .roleplay-style textarea:disabled { opacity: .55; }
+  .roleplay-count { color: var(--muted); font-size: 11px; text-align: right; }
+  .roleplay-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .roleplay-status { color: var(--muted); font-size: 12px; margin: 0; min-height: 18px; }
+  .roleplay-status.ok { color: var(--ok); }
+  .roleplay-status.error { color: var(--bad); }
+  .primary.danger { background: var(--bad); }
 
   /* 删除确认对话框 */
   .modal-overlay {

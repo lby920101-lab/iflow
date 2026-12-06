@@ -281,6 +281,53 @@ describe('workbench SPA', () => {
     expect(html).toContain('trapTab');
   });
 
+  it('ships the A3b roleplay editor and A2b detail P2 fixes', () => {
+    const html = renderWorkbench(model);
+    for (const needle of [
+      'roleplay-section',
+      'roleplay-enabled',
+      'roleplay-style',
+      'roleplay-save',
+      'roleplay-reset',
+      'roleplay-status',
+      'roleplayUnsupported',
+      'roleplayEmptyHint',
+      'roleplayRuntimeHint',
+      'roleplayDirty',
+      "t('roleplaySave')",
+      'aria-live',
+      'openSimpleConfirm',
+      'onRoute',
+      "window.addEventListener('hashchange', onRoute)",
+      "window.addEventListener('popstate', onRoute)",
+      'app.inert = true',
+    ]) {
+      expect(html).toContain(needle);
+    }
+    // 旧服务返回 null/undefined 时不崩：走 unsupported 分支。
+    expect(html).toContain('typeof data.roleplay.enabled !==');
+    // 保存 payload 只带 enabled/style；dirty 才可保存。
+    expect(html).toContain('roleplay: { enabled: roleplayEnabled.checked');
+    expect(html).toContain('roleplaySave.disabled = roleplaySaving || !roleplayDirty()');
+    // 原生 confirm 已移除（重启/中断都走 openSimpleConfirm）。
+    expect(html).not.toContain('window.confirm');
+    expect(html).not.toContain("if (!confirm(t('confirmRestart')))");
+    // i18n 键：source/kind/status/exit/permission/period
+    for (const key of [
+      'sourceTemplate',
+      'sourceNone',
+      'kindNormal',
+      'kindHr',
+      'statusPaused',
+      'exitTurnEnd',
+      'permManageHandoffs',
+      'periodWeek',
+      'roleplaySave',
+    ]) {
+      expect(html).toContain(key);
+    }
+  });
+
   it('ships the admin workers and dispatch views (T4.5/T4.12)', () => {
     const html = renderWorkbench(model);
     expect(html).toContain('/admin/workers');

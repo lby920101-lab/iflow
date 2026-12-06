@@ -38,7 +38,22 @@ export const CLIENT_CORE = `
       deleteWorkerBusy: '工人仍在运行，中断尚未确认',
       deleteWorkerBusyHint: '请先暂停/重启该工人，等当前 turn 结束后再删除；不要重复提交。',
       deleteSuccess: '已删除工人', actionFailed: '操作失败', retry: '重试', working: '处理中…',
-      toolsNote: '工具裁剪以 shared workerToolPolicy 为准。'
+      toolsNote: '工具裁剪以 shared workerToolPolicy 为准。',
+      roleplay: '角色扮演（实验性）', roleplayEnabled: '启用 roleplay', roleplayStyle: '角色风格',
+      roleplayUnsupported: '当前服务版本不支持 roleplay，重启服务完成迁移后可用',
+      roleplayEmptyHint: '已开启但风格为空：保存后不会注入角色设定',
+      roleplayRuntimeHint: '保存后需重启会话生效；仅角色风格，不影响工具、权限、监听',
+      roleplaySaved: '已保存；重启会话后生效', roleplayReset: '重置',
+      roleplaySave: '保存',
+      sourceTemplate: '模板继承', sourceNone: '无配置',
+      kindNormal: '普通', kindHr: 'HR',
+      started: '开始', ended: '结束', exitReason: '退出原因',
+      statusIdle: '空闲', statusRunning: '运行中', statusWaiting: '等待', statusAttention: '需关注', statusPaused: '已暂停',
+      exitTurnEnd: '正常结束', exitInterrupted: '被中断', exitDisposed: '已销毁', exitCrashed: '崩溃', exitRestarted: '已重启',
+      cardOpen: '待办', cardDone: '已完成',
+      periodTotal: '累计', periodDay: '日', periodWeek: '周', periodMonth: '月',
+      permCreateWorker: '创建工人', permInterruptOthers: '中断他人', permManageTemplates: '管理模板',
+      permManageHandoffs: '管理交接', permArchiveChannel: '归档频道', permInterruptChannel: '中断频道'
     },
     en: {
       title: 'iflow workbench', projects: 'Projects', status: 'Status', newProject: 'New project', slug: 'Slug',
@@ -72,7 +87,22 @@ export const CLIENT_CORE = `
       deleteWorkerBusy: 'Worker is still running; interrupt is not acknowledged',
       deleteWorkerBusyHint: 'Pause or restart the worker first and wait for the current turn to end; do not resubmit.',
       deleteSuccess: 'Worker deleted', actionFailed: 'Action failed', retry: 'Retry', working: 'Working…',
-      toolsNote: 'Tool trimming follows shared workerToolPolicy.'
+      toolsNote: 'Tool trimming follows shared workerToolPolicy.',
+      roleplay: 'Roleplay (experimental)', roleplayEnabled: 'Enable roleplay', roleplayStyle: 'Character style',
+      roleplayUnsupported: 'This service version does not support roleplay; restart the service to finish migration',
+      roleplayEmptyHint: 'Enabled with empty style: nothing will be injected after saving',
+      roleplayRuntimeHint: 'Takes effect after a session restart; style only, tools/permissions/listen level unchanged',
+      roleplaySaved: 'Saved; effective after a session restart', roleplayReset: 'Reset',
+      roleplaySave: 'Save',
+      sourceTemplate: 'Inherited from template', sourceNone: 'None',
+      kindNormal: 'normal', kindHr: 'HR',
+      started: 'started', ended: 'ended', exitReason: 'exit',
+      statusIdle: 'idle', statusRunning: 'running', statusWaiting: 'waiting', statusAttention: 'attention', statusPaused: 'paused',
+      exitTurnEnd: 'turn end', exitInterrupted: 'interrupted', exitDisposed: 'disposed', exitCrashed: 'crashed', exitRestarted: 'restarted',
+      cardOpen: 'open', cardDone: 'done',
+      periodTotal: 'total', periodDay: 'day', periodWeek: 'week', periodMonth: 'month',
+      permCreateWorker: 'create worker', permInterruptOthers: 'interrupt others', permManageTemplates: 'manage templates',
+      permManageHandoffs: 'manage handoffs', permArchiveChannel: 'archive channel', permInterruptChannel: 'interrupt channel'
     }
   };
   var state = {
