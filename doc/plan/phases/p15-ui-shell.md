@@ -48,7 +48,15 @@ updated: 2026-12-06
 - 侧栏刷新只更新 badge（避免全量重建）、spike 布局探针入库、视觉回归。
 - 归档过的 DSH worker 会话仍会被 iflow 复用并触发 `turn/end blocked`；建议后续在 SessionManager 检测 blocked 后结束旧会话/重建。
 
-## 6. 完成记录
+## 6. UI 阶段收尾自动化（2026-12-06）
+
+- 新增 `scripts/project-lifecycle.mjs`（start / audit / close，默认 dry-run，`--apply` 才写）与 `iflow-lifecycle` 技能；PM 模板 persona 加入收尾职责。
+- 新增 `--phase / --cards / --channels / --closure-slug / --title / --obsolete`，支持只收尾一个阶段而不是整个项目。
+- 由 PM 角色 `pm-ops` 执行 UI 阶段收尾：`--phase "UI 开发" --cards <5 张 UI 卡> --channels ui-redesign --closure-slug ui-dev-closure`。
+- 结果：UI 5/5 done；`#ui-redesign` archived；`#general` **保持 active**；`ui-dev-closure` r1；误建的 `project-closure` 归档；`project-index` r3；项目本身仍 active。
+- 教训：`close` 默认是项目级；阶段收尾必须显式传 `--phase/--cards/--channels`，否则会归档所有频道。
+
+## 7. 完成记录
 
 - 2026-12-06：P15-1 上线；P15 整体仍 `in_progress`（阶段 2 未开）。
 - 设计/计划由 iflow 工人完成：pm 拆卡、researcher 框架实测、ui 线框、reviewer 两轮评审；产物在 wiki/主看板，实现由 dev 工人完成，lead 复核/修复/合并。
