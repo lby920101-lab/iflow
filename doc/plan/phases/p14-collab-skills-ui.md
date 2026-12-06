@@ -3,8 +3,8 @@ phase: P14
 name: AI 协作技能与频道 UI（第一版）
 person_days: 3
 depends_on: [P13]
-status: in_progress
-updated: 2026-12-05
+status: done
+updated: 2026-12-06
 ---
 
 # P14 · AI 协作技能与频道 UI（第一版）
@@ -78,3 +78,7 @@ updated: 2026-12-05
 - 新 `board_update_card` 等插件工具需重启 DSH 宿主才进工具表；本次 pm 真机用的是旧插件，只用了建板/建卡/wiki，已足够证明闭环。
 - 频道 UI 没有浏览器自动化与截图基线，只做了结构/类名/语法检查与真机 HTML marker 验证；需人工在浅色/深色/窄屏走查。
 - 新增 UI 文案暂为中文硬编码，未全部进 i18n。
+
+## 9. 完成记录
+
+- 2026-12-06：第一版交付收口，P14 置 `done`；长期 UI 拆到 [P15](p15-ui-shell.md)。P15-1 的三栏 shell / 常驻频道侧栏 / 单一滚动已由 dev 工人实现、reviewer 两轮评审、lead 合入 `main`（`9fca5b0`）。
