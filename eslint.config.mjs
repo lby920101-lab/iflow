@@ -8,6 +8,8 @@ export default tseslint.config(
       'coverage/**',
       '.dsh-extract/**',
       '.cache/**',
+      '.iflow/**',
+      '.iflow-data/**',
       '.sandbox-acl-reports/**',
       'spike/**',
       'docs/**',
