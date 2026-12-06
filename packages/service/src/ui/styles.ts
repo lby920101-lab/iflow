@@ -223,6 +223,12 @@ export const STYLES = `
   details.rail-details > summary::-webkit-details-marker { display: none; }
   details.rail-details > summary::after { content: '▸'; margin-left: auto; font-size: 10px; }
   details.rail-details[open] > summary::after { content: '▾'; }
+  /* A4：分组头是折叠命中区，触控目标 ≥44px；键盘焦点环可见。 */
+  details.rail-details > summary.rail-group-head {
+    height: auto; min-height: 44px; border-radius: 8px;
+  }
+  details.rail-details > summary.rail-group-head:hover { background: var(--surface-2); }
+  details.rail-details > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .rail-count { font-weight: 400; letter-spacing: 0; }
   .rail-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
   .rail-row {
@@ -262,7 +268,7 @@ export const STYLES = `
   }
   .rail-person {
     display: flex; align-items: center; gap: 8px;
-    min-height: 30px; padding: 0 8px; border: 0; border-radius: 8px;
+    min-height: 44px; padding: 0 8px; border: 0; border-radius: 8px;
     background: transparent; color: var(--fg); font-size: 13px; text-align: left;
     min-width: 0; width: 100%;
   }

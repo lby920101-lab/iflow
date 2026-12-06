@@ -328,6 +328,26 @@ describe('workbench SPA', () => {
     }
   });
 
+  it('ships the collapsible people rail group with persistence and keyboard semantics', () => {
+    const html = renderWorkbench(model);
+    for (const needle of [
+      'iflow.rail.peopleCollapsed',
+      'rail-people',
+      "setAttribute('data-group', 'people')",
+      "setAttribute('data-key', 'people')",
+      "createElement('summary')",
+      'peopleDetails.open = !peopleCollapsed',
+      'peopleDetails.addEventListener(\'toggle\'',
+      "data-focus', 'people'",
+    ]) {
+      expect(html).toContain(needle);
+    }
+    // 不新增 innerHTML；滚动/抽屉样式仍由 CSS 负责。
+    expect(html).not.toContain('peopleGroup.innerHTML');
+    expect(html).not.toContain('rail.innerHTML');
+    expect(html).toContain('min-height: 44px');
+  });
+
   it('ships the admin workers and dispatch views (T4.5/T4.12)', () => {
     const html = renderWorkbench(model);
     expect(html).toContain('/admin/workers');

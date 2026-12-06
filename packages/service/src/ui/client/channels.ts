@@ -134,6 +134,8 @@ export const CLIENT_CHANNELS = `
     var focusHref = focus && rail.contains(focus) && focus.getAttribute ? focus.getAttribute('href') : null;
     var focusKey = focus && rail.contains(focus) && focus.getAttribute ? focus.getAttribute('data-focus') : null;
     var scrollTop = rail.scrollTop;
+    var peopleCollapsed = false;
+    try { peopleCollapsed = localStorage.getItem('iflow.rail.peopleCollapsed') === '1'; } catch (e) { /* ignore */ }
     var detailsOpen = {};
     Array.prototype.forEach.call(rail.querySelectorAll('details[data-key]'), function (item) {
       detailsOpen[item.getAttribute('data-key')] = item.open;
@@ -205,21 +207,25 @@ export const CLIENT_CHANNELS = `
     }
 
     var people = data.people || [];
-    var peopleGroup = document.createElement('div');
-    peopleGroup.className = 'rail-group';
-    var peopleHead = document.createElement('div');
-    peopleHead.className = 'rail-group-head';
-    peopleHead.appendChild(text('span', data.peopleLabel || '成员'));
-    peopleHead.appendChild(text('span', '(' + people.length + ')', 'rail-count'));
-    peopleGroup.appendChild(peopleHead);
+    var peopleDetails = document.createElement('details');
+    peopleDetails.className = 'rail-group rail-details rail-people';
+    peopleDetails.setAttribute('data-group', 'people');
+    peopleDetails.setAttribute('data-key', 'people');
+    peopleDetails.open = !peopleCollapsed;
+    var peopleSummary = document.createElement('summary');
+    peopleSummary.className = 'rail-group-head';
+    peopleSummary.setAttribute('data-focus', 'people');
+    peopleSummary.appendChild(text('span', data.peopleLabel || '成员'));
+    peopleSummary.appendChild(text('span', '(' + people.length + ')', 'rail-count'));
+    peopleDetails.appendChild(peopleSummary);
     if (!people.length) {
-      peopleGroup.appendChild(text('p', '暂无成员', 'rail-empty'));
+      peopleDetails.appendChild(text('p', '暂无成员', 'rail-empty'));
     } else {
       var workersShown = false;
       var humansShown = false;
       people.forEach(function (person) {
-        if (person.kind === 'worker' && !workersShown) { peopleGroup.appendChild(text('div', '工人', 'rail-sub')); workersShown = true; }
-        if (person.kind === 'human' && !humansShown) { peopleGroup.appendChild(text('div', '人工', 'rail-sub')); humansShown = true; }
+        if (person.kind === 'worker' && !workersShown) { peopleDetails.appendChild(text('div', '工人', 'rail-sub')); workersShown = true; }
+        if (person.kind === 'human' && !humansShown) { peopleDetails.appendChild(text('div', '人工', 'rail-sub')); humansShown = true; }
         var row = document.createElement('button');
         row.type = 'button';
         row.className = 'rail-person';
@@ -230,10 +236,15 @@ export const CLIENT_CHANNELS = `
         if (person.kind === 'human') row.appendChild(text('span', '人', 'badge human'));
         else if (person.level) row.appendChild(text('span', person.level, 'rail-level'));
         row.addEventListener('click', function () { openMembersDrawer(); });
-        peopleGroup.appendChild(row);
+        peopleDetails.appendChild(row);
       });
     }
-    rail.appendChild(peopleGroup);
+    peopleDetails.addEventListener('toggle', function () {
+      try {
+        localStorage.setItem('iflow.rail.peopleCollapsed', peopleDetails.open ? '0' : '1');
+      } catch (e) { /* 隐私模式：仅本会话生效 */ }
+    });
+    rail.appendChild(peopleDetails);
 
     var nav = document.createElement('nav');
     nav.className = 'rail-nav';
@@ -249,6 +260,8 @@ export const CLIENT_CHANNELS = `
     Array.prototype.forEach.call(rail.querySelectorAll('details[data-key]'), function (item) {
       if (detailsOpen[item.getAttribute('data-key')]) item.open = true;
     });
+    // people 以 localStorage 为唯一真相；轮询重绘不能被上一轮 DOM 的 detailsOpen 覆盖。
+    if (peopleDetails) peopleDetails.open = !peopleCollapsed;
     rail.scrollTop = scrollTop;
     if (focusHref) {
       var again = rail.querySelector('a[href="' + focusHref + '"]');
