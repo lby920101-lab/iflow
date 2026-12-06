@@ -53,7 +53,16 @@ export const CLIENT_CORE = `
       cardOpen: '待办', cardDone: '已完成',
       periodTotal: '累计', periodDay: '日', periodWeek: '周', periodMonth: '月',
       permCreateWorker: '创建工人', permInterruptOthers: '中断他人', permManageTemplates: '管理模板',
-      permManageHandoffs: '管理交接', permArchiveChannel: '归档频道', permInterruptChannel: '中断频道'
+      permManageHandoffs: '管理交接', permArchiveChannel: '归档频道', permInterruptChannel: '中断频道',
+      homeTitle: '工作台', homeRefresh: '刷新', homeShowArchived: '显示归档', homeHideArchived: '隐藏归档',
+      homeStats: '概览',
+      homeProjects: '项目', homeWorkers: '工人', homeOpenCards: '未完成卡', homeMessagesToday: '今日消息',
+      homeArchivedProjects: '归档项目', continueLast: '继续上次', continueLastHint: '回到上次打开的频道',
+      openProject: '打开项目', openBoard: '看板', recentActivity: '最近活动', homeAlerts: '告警',
+      noAlerts: '没有告警', noActivity: '暂无活动', lastMessage: '最后消息', noMessages: '暂无消息',
+      homeNewProject: '＋ 新建项目', serviceDegraded: '服务健康检查失败', generatedAt: '更新于',
+      homeLoading: '正在加载工作台…', homeError: '工作台加载失败',
+      alertWorkerAttention: '工人待人工', alertBudget: '预算耗尽', alertOverflow: '频道超限归档'
     },
     en: {
       title: 'iflow workbench', projects: 'Projects', status: 'Status', newProject: 'New project', slug: 'Slug',
@@ -102,15 +111,26 @@ export const CLIENT_CORE = `
       cardOpen: 'open', cardDone: 'done',
       periodTotal: 'total', periodDay: 'day', periodWeek: 'week', periodMonth: 'month',
       permCreateWorker: 'create worker', permInterruptOthers: 'interrupt others', permManageTemplates: 'manage templates',
-      permManageHandoffs: 'manage handoffs', permArchiveChannel: 'archive channel', permInterruptChannel: 'interrupt channel'
+      permManageHandoffs: 'manage handoffs', permArchiveChannel: 'archive channel', permInterruptChannel: 'interrupt channel',
+      homeTitle: 'Workbench', homeRefresh: 'Refresh', homeShowArchived: 'Show archived', homeHideArchived: 'Hide archived',
+      homeStats: 'Overview',
+      homeProjects: 'Projects', homeWorkers: 'Workers', homeOpenCards: 'Open cards', homeMessagesToday: 'Messages today',
+      homeArchivedProjects: 'Archived projects', continueLast: 'Continue last', continueLastHint: 'Back to the last channel',
+      openProject: 'Open project', openBoard: 'Board', recentActivity: 'Recent activity', homeAlerts: 'Alerts',
+      noAlerts: 'No alerts', noActivity: 'No activity', lastMessage: 'Last message', noMessages: 'No messages',
+      homeNewProject: '＋ New project', serviceDegraded: 'Health check failed', generatedAt: 'Updated',
+      homeLoading: 'Loading workbench…', homeError: 'Workbench failed to load',
+      alertWorkerAttention: 'Worker needs attention', alertBudget: 'Budget exhausted', alertOverflow: 'Channel overflow archived'
     }
   };
   var state = {
-    locale: 'zh-CN', projects: [], current: null, eventsAbort: null, channelPoll: null,
+    locale: 'zh-CN', projects: [], projectsLoaded: false, projectsError: null,
+    current: null, eventsAbort: null, channelPoll: null,
     channelMessages: [], channelHasOlder: false, channelLastSeq: 0,
     adminPoll: null, queuePoll: null, restartPoll: null,
     rail: null, railToken: 0, page: null, channel: null,
-    shellDrawer: null, memberReturn: null, menuDocHandler: null
+    shellDrawer: null, memberReturn: null, menuDocHandler: null,
+    home: null, homeToken: 0, homeIncludeArchived: false, health: null
   };
   try {
     var saved = localStorage.getItem('iflow.locale');
@@ -325,7 +345,15 @@ export const CLIENT_CORE = `
     var list = $('project-list');
     clear(list);
     var stateEl = $('list-state');
-    stateEl.textContent = state.projects.length === 0 ? t('empty') : '';
+    clear(stateEl);
+    if (state.projectsError) {
+      stateEl.appendChild(text('span', t('error') + ': ' + state.projectsError));
+      stateEl.appendChild(button(t('retry'), 'mini', function () { loadProjects(); }));
+    } else if (!state.projectsLoaded) {
+      stateEl.textContent = t('loading');
+    } else {
+      stateEl.textContent = state.projects.length === 0 ? t('empty') : '';
+    }
     state.projects.forEach(function (project) {
       var item = document.createElement('li');
       var link = document.createElement('a');
@@ -343,11 +371,18 @@ export const CLIENT_CORE = `
     });
   }
   function loadProjects() {
+    state.projectsLoaded = false;
+    state.projectsError = null;
+    renderProjects();
     return api('/v1/projects?includeArchived=1').then(function (body) {
       state.projects = body.items || [];
+      state.projectsLoaded = true;
+      state.projectsError = null;
       renderProjects();
     }).catch(function (error) {
-      $('list-state').textContent = t('error') + ': ' + error.message;
+      state.projectsLoaded = true;
+      state.projectsError = error.message;
+      renderProjects();
     });
   }
   function card(title) {

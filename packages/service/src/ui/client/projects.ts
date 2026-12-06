@@ -14,6 +14,7 @@ export const CLIENT_PROJECTS = `
     stopChannelPoll();
     state.current = slug;
     state.page = 'channels';
+    rememberProject(slug);
     renderProjects();
     setShell('page', true);
     renderRailLoading('加载频道…');

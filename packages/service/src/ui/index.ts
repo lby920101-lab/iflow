@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 工作台 SPA 壳（P1 T1.8；P5 T5.7 拆分为多模块；P11 现代化视觉/布局；P11+ 主题切换）。
  *
  * 形态不变：单个 HTML + 内联脚本/样式，无构建步骤、无外部资源（P7 便携包要求）。
@@ -11,6 +11,7 @@ import { CLIENT_THEME } from './client/theme.js';
 import { CLIENT_PROJECTS } from './client/projects.js';
 import { CLIENT_CHANNELS } from './client/channels.js';
 import { CLIENT_ADMIN } from './client/admin.js';
+import { CLIENT_HOME } from './client/home.js';
 import { CLIENT_LOGS_STATUS } from './client/logs-status.js';
 import { CLIENT_MARKDOWN } from './client/markdown.js';
 import { CLIENT_BOARD } from './client/board.js';
@@ -20,6 +21,7 @@ import { CLIENT_BOOT } from './client/boot.js';
 export type { UiModel } from './model.js';
 
 export function renderWorkbench(model: UiModel): string {
+  const compactClient = (source: string): string => source.replace(/^[ \t]+/gm, '');
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -93,16 +95,17 @@ ${STYLES}
 (function () {
   'use strict';
   var boot = ${bootJson(model)};
-${CLIENT_CORE}
-${CLIENT_THEME}
-${CLIENT_PROJECTS}
-${CLIENT_CHANNELS}
-${CLIENT_ADMIN}
-${CLIENT_LOGS_STATUS}
-${CLIENT_MARKDOWN}
-${CLIENT_BOARD}
-${CLIENT_WIKI}
-${CLIENT_BOOT}
+${compactClient(CLIENT_CORE)}
+${compactClient(CLIENT_THEME)}
+${compactClient(CLIENT_PROJECTS)}
+${compactClient(CLIENT_CHANNELS)}
+${compactClient(CLIENT_ADMIN)}
+${compactClient(CLIENT_HOME)}
+${compactClient(CLIENT_LOGS_STATUS)}
+${compactClient(CLIENT_MARKDOWN)}
+${compactClient(CLIENT_BOARD)}
+${compactClient(CLIENT_WIKI)}
+${compactClient(CLIENT_BOOT)}
 })();
 </script>
 </body>

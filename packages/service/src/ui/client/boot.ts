@@ -75,14 +75,7 @@ export const CLIENT_BOOT = `
     } else if (match) {
       renderDetail(decodeURIComponent(match[1]));
     } else if (hash === '#/projects') {
-      stopAllPolls();
-      state.current = null;
-      showGlobalShell();
-      renderProjects();
-      var view = $('view');
-      clear(view);
-      view.appendChild(text('p', t('empty'), 'empty'));
-      view.appendChild(text('p', t('detail'), 'muted'));
+      renderHome();
     } else {
       location.hash = '#/projects';
     }

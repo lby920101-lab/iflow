@@ -2,6 +2,7 @@ import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { CLIENT_MARKDOWN } from '../src/ui/client/markdown.js';
 import { CLIENT_THEME } from '../src/ui/client/theme.js';
+import { CLIENT_HOME } from '../src/ui/client/home.js';
 import { renderWorkbench } from '../src/ui/index.js';
 import { renderMarkdown } from '@iflow/shared';
 
@@ -377,6 +378,44 @@ describe('workbench SPA', () => {
     expect(html).not.toContain('avatar.innerHTML');
     expect(html).not.toContain('statusDot.innerHTML');
     expect(html).not.toContain('rail.innerHTML');
+  });
+
+  it('ships the B2b home dashboard with real loading/empty/error states', () => {
+    const html = renderWorkbench(model);
+    for (const needle of [
+      'function renderHome',
+      'homeIsEmpty',
+      'home-loading',
+      'home-error',
+      'home-empty',
+      'home-stats',
+      'home-projects-grid',
+      'home-activity',
+      'home-alerts',
+      'home-show-archived',
+      'home-refresh',
+      'iflow.lastProject',
+      'iflow.lastChannelId',
+      "setAttribute('role', 'list')",
+      'aria-live',
+      'lastMessage',
+      'homeShort(project.lastMessage.preview, 80)',
+    ]) {
+      expect(html).toContain(needle);
+    }
+    // 根因回归：boot 的 #/projects 分支不再写死空态/详情占位。
+    expect(html).not.toContain("view.appendChild(text('p', t('empty'), 'empty'))");
+    expect(html).not.toContain("view.appendChild(text('p', t('detail'), 'muted'))");
+
+    const context = vm.createContext({}) as Record<string, unknown>;
+    new vm.Script(CLIENT_HOME).runInContext(context);
+    const isEmpty = context.homeIsEmpty as (data: { projects: unknown[] }) => boolean;
+    const short = context.homeShort as (value: string, max: number) => string;
+    expect(isEmpty({ projects: [] })).toBe(true);
+    expect(isEmpty({ projects: [{}] })).toBe(false);
+    expect(isEmpty({ projects: [{}, {}, {}] })).toBe(false);
+    expect(short('x'.repeat(100), 80)).toHaveLength(80);
+    expect(short('short', 80)).toBe('short');
   });
 
   it('ships the admin workers and dispatch views (T4.5/T4.12)', () => {

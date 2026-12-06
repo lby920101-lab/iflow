@@ -52,8 +52,14 @@ export const CLIENT_CHANNELS = `
       localStorage.setItem('iflow.read.' + slug, JSON.stringify(map));
     } catch (e) { /* 隐私模式：本会话内不显示未读 */ }
   }
-  function rememberChannel(slug, channelId) {
-    try { localStorage.setItem('iflow.lastChannel.' + slug, channelId); } catch (e) { /* ignore */ }
+  function rememberChannel(slug, channelId, channelName) {
+    try {
+      localStorage.setItem('iflow.lastChannel.' + slug, channelId);
+      localStorage.setItem('iflow.lastProject', slug);
+      localStorage.setItem('iflow.lastChannelId', channelId);
+      if (channelName) localStorage.setItem('iflow.lastChannelName', channelName);
+      localStorage.setItem('iflow.lastAt', new Date().toISOString());
+    } catch (e) { /* ignore */ }
   }
   function lastChannelOf(slug) {
     try { return localStorage.getItem('iflow.lastChannel.' + slug); } catch (e) { return null; }
@@ -373,6 +379,7 @@ export const CLIENT_CHANNELS = `
   function prepareProjectPage(slug, page) {
     state.current = slug;
     state.page = page;
+    rememberProject(slug);
     renderProjects();
     setShell('page', true);
     ensureChannelRail(slug, page);
@@ -690,7 +697,7 @@ export const CLIENT_CHANNELS = `
         ? state.channelMessages[state.channelMessages.length - 1].seq
         : 0;
 
-      rememberChannel(slug, channelId);
+      rememberChannel(slug, channelId, channel.name);
       var latestSeq = state.channelMessages.length
         ? state.channelMessages[state.channelMessages.length - 1].seq
         : 0;
