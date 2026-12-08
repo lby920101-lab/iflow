@@ -119,7 +119,7 @@ person_days: 2
 
 ## 5. 端到端演练（C4 交付物）
 
-**前置（必须）：重启 DSH 宿主。** 判据：`%USERPROFILE%\.iflow\runtime.json` 的 `startedAt` 晚于 `packages/service/dist/domain/board.js` 的 mtime（当前 20:33）；只重启服务进程不够，插件工具在 DSH 进程里。服务与插件同进程，旧构建下 accept 不会真正入队 `session_end`；重启会断所有工人会话，由人工执行，重启后再派工。已 accept 的卡片不补发指令，必须用新卡重走 submit→review。
+**前置（必须）：重启 DSH 宿主。** 判据用**宿主进程**启动时间：`Get-Process -Id <DSH pid> | Select StartTime` 必须晚于 `packages/plugin/dist/dispatch/runner.js` 与 `packages/service/dist/domain/board.js` 的 mtime（当前分别 20:20 / 20:33）。`runtime.json.startedAt` 只反映服务，只重启服务时会变新，不能作数；`--dry-run` 目前也只比 dist mtime，同样抓不到「只重启服务」。服务与插件同进程，旧构建下 accept 不会真正入队 `session_end`；重启会断所有工人会话，由人工执行，重启后再派工。已 accept 的卡片不补发指令，必须用新卡重走 submit→review。
 
 1. 建卡（assignee=dev，detail 含验收标准）。
 2. 派工 → dev 改动 + 验证 + `board_submit_card`。
