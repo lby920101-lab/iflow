@@ -40,7 +40,7 @@ person_days: 2
 
 **D5 慢审返工用引导包。** 会话已关时，下一次派工的首投带「上次打回」段（原因 / 证据指针 / attempt），不贴旧对话。
 
-**D6 验收通过才收尾。** accept 时服务给 assignee 入队 `session_end` 指令（`reason='card:<id>'`，复用现有列，不加字段）；插件只在 `sessions.info(worker).taskRef === 'card:<id>'` 时结束该会话；正在跑本卡则等 turn 结束，跑别的卡则忽略。
+**D6 验收通过才收尾。** accept 时服务给**最近一次 `submitted` 的 actor（作者）**入队 `session_end` 指令（`reason='card:<id>'`，复用现有列，不加字段）；不能用当前 assignee——提交后会改派 reviewer 去验收，按 assignee 会关掉评审会话。插件只在 `sessions.info(worker).taskRef === 'card:<id>'` 时结束该会话；正在跑本卡则等 turn 结束，跑别的卡则忽略。
 
 **D7 交接载体是卡片，不是新表。** 卡 detail 固定段落 + 活动流就是交接；`handoff_create` 保留给真正的"换人"（A→B），不作为每卡必填。
 
