@@ -1,0 +1,527 @@
+/**
+ * 验收协议端到端演练（C4 / doc/plan/acceptance-handoff.md §5）。
+ *
+ * 用**运行中的 iflow 服务 + 真实工人会话**走一遍：
+ *   建卡 → dev 提交 → reviewer 打回 → 再派工 → dev 补证据重提 → accept
+ *   → 提交人会话 ended_at 非空 / exit_reason=phase_done → 下一任务引导包无旧对话。
+ *
+ * 为什么需要 --yes：脚本会建卡并唤醒 dev（真花 token）。预检不会。
+ *
+ * 用法（在仓库根）：
+ *   node scripts/e2e-acceptance.mjs --dry-run
+ *   node scripts/e2e-acceptance.mjs --yes
+ *   node scripts/e2e-acceptance.mjs --yes --worker dev --reviewer reviewer --timeout 300
+ *
+ * 前置：DSH 已重启到含 C1/C3 的新构建（脚本会对比 dist 与 runtime.startedAt）。
+ * 说明：快审返工不会新建会话；第 4 步的「首投含上次打回」由 bootstrap 端点验证，
+ *      要验真实新会话，在 reject 后重启宿主 / 让工人切到别的任务再切回。
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const REVIEW_COLUMN_NAMES = ['待评审', '待验收'];
+
+class FriendlyError extends Error {}
+class ApiError extends Error {
+  constructor(method, pathname, status, body) {
+    super(`${method} ${pathname} → ${status} ${typeof body === 'string' ? body : JSON.stringify(body ?? '')}`);
+    this.status = status;
+    this.body = body;
+  }
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function parseArgs(argv) {
+  const options = {
+    home: undefined,
+    slug: 'iflow',
+    boardId: undefined,
+    worker: 'dev',
+    reviewer: 'reviewer',
+    timeoutMs: 300_000,
+    yes: false,
+    dryRun: false,
+    force: false,
+    skipBuildCheck: false,
+  };
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index];
+    const next = () => {
+      const value = argv[index + 1];
+      if (value === undefined) throw new FriendlyError(`${token} 缺少值`);
+      index += 1;
+      return value;
+    };
+    if (token === '--help' || token === '-h') {
+      options.help = true;
+      continue;
+    }
+    if (token === '--yes' || token === '-y') {
+      options.yes = true;
+      continue;
+    }
+    if (token === '--dry-run') {
+      options.dryRun = true;
+      continue;
+    }
+    if (token === '--force') {
+      options.force = true;
+      continue;
+    }
+    if (token === '--skip-build-check') {
+      options.skipBuildCheck = true;
+      continue;
+    }
+    if (token === '--home') {
+      options.home = next();
+      continue;
+    }
+    if (token === '--slug') {
+      options.slug = next();
+      continue;
+    }
+    if (token === '--board') {
+      options.boardId = next();
+      continue;
+    }
+    if (token === '--worker') {
+      options.worker = next();
+      continue;
+    }
+    if (token === '--reviewer') {
+      options.reviewer = next();
+      continue;
+    }
+    if (token === '--timeout') {
+      const value = Number(next());
+      if (!Number.isFinite(value) || value < 30) throw new FriendlyError('--timeout 必须是 ≥30 的秒数');
+      options.timeoutMs = value * 1000;
+      continue;
+    }
+    throw new FriendlyError(`未知参数: ${token}`);
+  }
+  return options;
+}
+
+function usage() {
+  process.stdout.write(`验收协议 e2e（C4）
+
+用法:
+  node scripts/e2e-acceptance.mjs --dry-run
+  node scripts/e2e-acceptance.mjs --yes [选项]
+
+选项:
+  --home <dir>         IFLOW_HOME（默认 $IFLOW_HOME 或 ~/.iflow）
+  --slug <slug>        项目 slug（默认 iflow）
+  --board <id>         看板 id（默认自动找含「待评审」的板）
+  --worker <id|name>   提交人（默认 dev）
+  --reviewer <id|name> 评审人（默认 reviewer）
+  --timeout <秒>       每步等待上限（默认 300）
+  --yes                真跑（不传只预检，不建卡）
+  --force              工人非 idle 也继续
+  --skip-build-check   跳过 dist/startedAt 新鲜度检查（不推荐）
+  -h, --help
+`);
+}
+
+function readRuntime(home) {
+  const file = path.join(home, 'runtime.json');
+  if (!fs.existsSync(file)) throw new FriendlyError(`找不到 ${file}：服务没起，或 --home 不对`);
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+function createClient(runtime) {
+  const base = `http://127.0.0.1:${runtime.port}`;
+  return async function api(pathname, init = {}) {
+    const response = await fetch(`${base}${pathname}`, {
+      ...init,
+      headers: {
+        authorization: `Bearer ${runtime.token}`,
+        'content-type': 'application/json',
+        ...(init.headers ?? {}),
+      },
+      signal: AbortSignal.timeout(init.timeoutMs ?? 15_000),
+    });
+    const text = await response.text();
+    let body;
+    try {
+      body = text.length === 0 ? undefined : JSON.parse(text);
+    } catch {
+      body = text;
+    }
+    if (!response.ok) throw new ApiError(init.method ?? 'GET', pathname, response.status, body);
+    return body;
+  };
+}
+
+function checkFreshBuild(runtime, skip) {
+  if (skip) return;
+  if (!runtime.startedAt) return;
+  const started = new Date(runtime.startedAt).getTime();
+  const artifacts = [
+    path.join(repoRoot, 'packages', 'service', 'dist', 'domain', 'board.js'),
+    path.join(repoRoot, 'packages', 'plugin', 'dist', 'index.js'),
+  ];
+  for (const file of artifacts) {
+    if (!fs.existsSync(file)) continue;
+    const mtime = fs.statSync(file).mtimeMs;
+    if (mtime > started + 2_000) {
+      throw new FriendlyError(
+        `服务启动时间（${runtime.startedAt}）早于构建产物 ${path.relative(repoRoot, file)}；` +
+          '旧构建下 accept 不会入队 session_end，先重启 DSH 宿主再跑（--skip-build-check 可跳过）。',
+      );
+    }
+  }
+}
+
+function findColumn(columns, names, label) {
+  const column = columns.find((item) => names.includes(item.name));
+  if (!column) {
+    throw new FriendlyError(
+      `看板缺少「${names.join('/')}」列（现有：${columns.map((item) => item.name).join('、')}）；` +
+        `先确认 ${label} 看板，或按 plan §7 用 --board 指定。`,
+    );
+  }
+  return column;
+}
+
+function sortByAt(items) {
+  return [...items].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+}
+
+async function main() {
+  const options = parseArgs(process.argv.slice(2));
+  if (options.help) {
+    usage();
+    return;
+  }
+  const home = path.resolve(options.home ?? process.env.IFLOW_HOME ?? path.join(os.homedir(), '.iflow'));
+  const runtime = readRuntime(home);
+  const api = createClient(runtime);
+
+  process.stdout.write(`验收协议 e2e：home=${home} port=${runtime.port} project=${options.slug}\n`);
+  const health = await api('/v1/health');
+  if (!health || health.ok === false) throw new FriendlyError('服务 health 不正常');
+  const project = await api(`/v1/projects/${encodeURIComponent(options.slug)}`);
+  if (!project?.id) throw new FriendlyError(`项目 ${options.slug} 不存在`);
+
+  const boards = await api(`/v1/projects/${encodeURIComponent(options.slug)}/boards`);
+  const boardSummaries = options.boardId
+    ? boards.items.filter((item) => item.id === options.boardId)
+    : boards.items;
+  if (boardSummaries.length === 0) throw new FriendlyError('没有可用看板');
+  let board;
+  let columns;
+  for (const summary of boardSummaries) {
+    const detail = await api(
+      `/v1/projects/${encodeURIComponent(options.slug)}/boards/${encodeURIComponent(summary.id)}`,
+    );
+    if (REVIEW_COLUMN_NAMES.some((name) => detail.columns.some((column) => column.name === name))) {
+      board = detail.board;
+      columns = detail.columns;
+      break;
+    }
+  }
+  if (!board) throw new FriendlyError(`找不到含「待评审/待验收」列的看板（--board 指定）`);
+
+  const todoColumn = findColumn(columns, ['待办'], '待办');
+  const doingColumn = findColumn(columns, ['进行中'], '进行中');
+  const reviewColumn = findColumn(columns, REVIEW_COLUMN_NAMES, '评审');
+
+  const workers = (await api(`/v1/projects/${encodeURIComponent(options.slug)}/workers`)).items;
+  const byRef = (ref) => workers.find((item) => item.id === ref || item.name === ref);
+  const worker = byRef(options.worker);
+  const reviewer = byRef(options.reviewer);
+  if (!worker) throw new FriendlyError(`找不到工人 ${options.worker}`);
+  if (!reviewer) throw new FriendlyError(`找不到评审人 ${options.reviewer}`);
+  if (worker.id === reviewer.id) throw new FriendlyError('提交人和评审人不能是同一个工人');
+  if (!worker.workspacePath) throw new FriendlyError(`工人 ${worker.name} 没有 workspacePath`);
+
+  checkFreshBuild(runtime, options.skipBuildCheck);
+  if (worker.status !== 'idle' && !options.force) {
+    throw new FriendlyError(
+      `工人 ${worker.name} 当前 status=${worker.status}，不是 idle；等它空下来，或加 --force 强制派工。`,
+    );
+  }
+
+  process.stdout.write(
+    `预检通过：board=${board.name}（${board.id}）worker=${worker.name}（${worker.id}，status=${worker.status}）` +
+      ` reviewer=${reviewer.name}（${reviewer.id}）\n`,
+  );
+
+  if (options.dryRun || !options.yes) {
+    process.stdout.write('\n干跑：不建卡、不派工。确认无误后加 --yes 真跑。\n');
+    return;
+  }
+
+  const runId = `${new Date().toISOString().replace(/[-:]/gu, '').replace(/\..+$/u, '')}-${Math.random()
+    .toString(16)
+    .slice(2, 6)}`;
+  const demoRel = `.iflow/e2e/${runId}.md`;
+  const demoFile = path.join(worker.workspacePath, ...demoRel.split('/'));
+  fs.mkdirSync(path.dirname(demoFile), { recursive: true });
+
+  const baseDetail = [
+    '## 目标',
+    `在 \`${demoRel}\` 写入一行 \`ok\`，然后提交验收。`,
+    '',
+    '## 验收标准',
+    '- [ ] 文件存在且含 `ok`',
+    '- [ ] 用 board_submit_card 提交：files 含该文件，verification 含读取命令',
+    '',
+    '## 决策与踩坑',
+    '无',
+    '',
+    '## 提交证据',
+    '- commit：未提交（工作区）',
+    '- 文件：',
+    '- 验证：',
+    '- 未验证：无',
+  ].join('\n');
+
+  const boardBase = `/v1/projects/${encodeURIComponent(options.slug)}/boards/${encodeURIComponent(board.id)}`;
+  const card = await api(`${boardBase}/cards`, {
+    method: 'POST',
+    body: {
+      title: `[e2e] 验收协议演练 ${runId}`,
+      detail: baseDetail,
+      columnId: doingColumn.id,
+      assignee: worker.id,
+      actor: 'user',
+    },
+  });
+  const cardBase = `${boardBase}/cards/${encodeURIComponent(card.id)}`;
+  const activityBase = `${boardBase}/activity?limit=100&cardId=${encodeURIComponent(card.id)}`;
+  process.stdout.write(`✓ 1 建卡并派工：${card.id}（rev=${card.rev}）\n`);
+
+  const getCard = () => api(cardBase);
+  const getActivity = async () => (await api(activityBase)).items;
+  const submitterSessions = () =>
+    api(`/v1/projects/${encodeURIComponent(options.slug)}/workers/${encodeURIComponent(worker.id)}/sessions`);
+
+  const waitForActivity = async (action, afterId, label) => {
+    const deadline = Date.now() + options.timeoutMs;
+    let lastReport = 0;
+    while (Date.now() < deadline) {
+      const items = sortByAt(await getActivity());
+      const match = items.filter((item) => item.action === action && item.id !== afterId).at(-1);
+      if (match) return match;
+      if (Date.now() - lastReport > 15_000) {
+        process.stdout.write(`  …等待 ${label}（${Math.round((Date.now() - (deadline - options.timeoutMs)) / 1000)}s）\n`);
+        lastReport = Date.now();
+      }
+      await sleep(3_000);
+    }
+    const latest = sortByAt(await getActivity()).at(-1);
+    throw new FriendlyError(
+      `等待 ${label} 超时（${options.timeoutMs / 1000}s）；卡 ${card.id} 最新活动 ` +
+        `${latest?.action ?? '无'}${latest?.at ? `@${latest.at}` : ''}。` +
+        '常见原因：工人没走 board_submit_card（手动移列）、工人没被唤醒、或卡在别的任务。',
+    );
+  };
+
+  const firstSubmit = await waitForActivity('submitted', undefined, `工人 ${worker.name} 提交`);
+  let current = await getCard();
+  if (current.status !== 'open' || current.columnId !== reviewColumn.id) {
+    throw new FriendlyError(`提交后状态不对：status=${current.status} column=${current.columnId}（应 open/待评审）`);
+  }
+  const evidence = firstSubmit.detail?.evidence;
+  if (!evidence || !Array.isArray(evidence.files) || evidence.files.length === 0) {
+    throw new FriendlyError('submitted 活动缺少 evidence.files');
+  }
+  if (!Array.isArray(evidence.verification) || evidence.verification.length === 0) {
+    throw new FriendlyError('submitted 活动缺少 evidence.verification');
+  }
+  if (!Array.isArray(evidence.unverified)) throw new FriendlyError('submitted 活动缺少显式 evidence.unverified');
+  if (!fs.existsSync(demoFile)) throw new FriendlyError(`第一次提交但文件不存在：${demoFile}`);
+  process.stdout.write(`✓ 2 提交：rev=${current.rev} files=${evidence.files.length} verification=${evidence.verification.length}\n`);
+
+  // 提交后把 assignee 改派评审人，再打回；模拟本批统一交付协议。
+  const patchCard = async (body, actor) => {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const latest = await getCard();
+      try {
+        return await api(cardBase, { method: 'PATCH', body: { ...body, rev: latest.rev, actor } });
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 409) throw error;
+        await sleep(500);
+      }
+    }
+    throw new FriendlyError('改卡连续 409：有别的工人同时在改这张卡');
+  };
+  await patchCard({ assignee: reviewer.id }, 'user');
+
+  const rejectNote =
+    `打回：请在同一个文件补一行 \`boundary: ok\`，并在提交证据的「验证」里给出读取该行的命令。` +
+    `（e2e ${runId}）`;
+  const reviewOnce = async (verdict, note) => {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const latest = await getCard();
+      try {
+        return await api(`${cardBase}/review`, {
+          method: 'POST',
+          body: { rev: latest.rev, verdict, note, evidenceRefs: [`e2e:${runId}`], actor: reviewer.id },
+        });
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 409) throw error;
+        await sleep(500);
+      }
+    }
+    throw new FriendlyError('review 连续 409：有别的工人同时在改这张卡');
+  };
+
+  current = await reviewOnce('rejected', rejectNote);
+  if (current.status !== 'open' || current.columnId !== doingColumn.id) {
+    throw new FriendlyError(`打回后状态不对：status=${current.status} column=${current.columnId}（应 open/进行中）`);
+  }
+  let activities = sortByAt(await getActivity());
+  let latestReview = [...activities].reverse().find((item) => item.action === 'reviewed');
+  if (latestReview?.detail?.verdict !== 'rejected' || latestReview?.detail?.attempt !== 1) {
+    throw new FriendlyError(`打回活动不对：${JSON.stringify(latestReview?.detail)}（应 rejected/attempt=1）`);
+  }
+  process.stdout.write('✓ 3 打回：verdict=rejected attempt=1，卡回进行中\n');
+
+  // 热会话返工的派工文本只带卡 detail，把返工要求写进卡，dev 下一次派工才看得到。
+  current = await getCard();
+  const reworkDetail = `${current.detail.trimEnd()}\n\n## 上次打回（第 1 次）\n- 原因：${rejectNote}\n- 要求：补边界用例后重新 board_submit_card。\n`;
+  await patchCard({ detail: reworkDetail, assignee: worker.id }, reviewer.id);
+  process.stdout.write('✓ 4 再派工：返工要求已写进卡 detail（热会话不新建，慢审用它当首投）\n');
+
+  const bootstrap = await api(
+    `/v1/projects/${encodeURIComponent(options.slug)}/workers/${encodeURIComponent(worker.id)}/bootstrap?taskKey=${encodeURIComponent(`card:${card.id}`)}`,
+  );
+  if (!bootstrap?.text?.includes('## 上次打回') || !bootstrap?.sections || bootstrap.sections.rework <= 0) {
+    throw new FriendlyError('reject 后引导包没有「上次打回」段（C2 未生效或取错卡）');
+  }
+  if (!bootstrap.text.includes('boundary: ok')) throw new FriendlyError('引导包「上次打回」段没有打回原因');
+  process.stdout.write(`✓ 5 引导包含上次打回：rework=${bootstrap.sections.rework} 字符（慢审新会话首投即此段）\n`);
+
+  const secondSubmit = await waitForActivity('submitted', firstSubmit.id, `工人 ${worker.name} 返工后再次提交`);
+  current = await getCard();
+  if (current.status !== 'open' || current.columnId !== reviewColumn.id) {
+    throw new FriendlyError(`返工提交后状态不对：status=${current.status} column=${current.columnId}`);
+  }
+  const secondEvidence = secondSubmit.detail?.evidence;
+  if (!secondEvidence || !Array.isArray(secondEvidence.files) || secondEvidence.files.length === 0) {
+    throw new FriendlyError('返工提交活动缺少 evidence.files');
+  }
+  const demoText = fs.existsSync(demoFile) ? fs.readFileSync(demoFile, 'utf8') : '';
+  if (!/boundary:\s*ok/iu.test(demoText)) {
+    throw new FriendlyError(`返工文件没有 boundary: ok：${demoFile}`);
+  }
+  process.stdout.write(
+    `✓ 6 补证据重提：rev=${current.rev}，files=${secondEvidence.files.length}，文件含 boundary: ok\n`,
+  );
+
+  await patchCard({ assignee: reviewer.id }, 'user');
+  const beforeAccept = new Date().toISOString();
+  const reviewerSessionsBefore = new Set(
+    (await api(`/v1/projects/${encodeURIComponent(options.slug)}/workers/${encodeURIComponent(reviewer.id)}/sessions`)).items.map(
+      (session) => session.sessionId,
+    ),
+  );
+  current = await reviewOnce('accepted', `通过：已补 boundary 用例；attempt=2，e2e ${runId}`);
+  if (current.status !== 'done') throw new FriendlyError(`accept 后 status=${current.status}（应 done）`);
+  const doneColumn = columns.find((column) => column.name === '已完成');
+  if (doneColumn && current.columnId !== doneColumn.id) {
+    throw new FriendlyError(`accept 后列=${current.columnId}（应「已完成」）`);
+  }
+  activities = sortByAt(await getActivity());
+  latestReview = [...activities].reverse().find((item) => item.action === 'reviewed');
+  if (latestReview?.detail?.verdict !== 'accepted' || latestReview?.detail?.attempt !== 2) {
+    throw new FriendlyError(`accept 活动不对：${JSON.stringify(latestReview?.detail)}（应 accepted/attempt=2）`);
+  }
+  process.stdout.write('✓ 7 验收通过：status=done，attempt=2，已移「已完成」\n');
+
+  const deadline = Date.now() + options.timeoutMs;
+  let ended;
+  while (Date.now() < deadline) {
+    const sessions = (await submitterSessions()).items;
+    ended = sessions
+      .filter(
+        (session) =>
+          session.exitReason === 'phase_done' &&
+          session.endedAt !== null &&
+          new Date(session.endedAt).getTime() >= new Date(beforeAccept).getTime() - 2_000,
+      )
+      .sort((a, b) => String(b.endedAt).localeCompare(String(a.endedAt)))[0];
+    if (ended) break;
+    await sleep(2_000);
+  }
+  if (!ended) {
+    const sessions = (await submitterSessions()).items.slice(0, 5);
+    throw new FriendlyError(
+      `accept 后等不到提交人会话 exit_reason=phase_done（${options.timeoutMs / 1000}s）。` +
+        `最近会话：${JSON.stringify(sessions)}。` +
+        '检查：DSH 是否新构建；插件日志是否有 skip session end / taskRef 不匹配；提交人是否就是该会话。',
+    );
+  }
+  process.stdout.write(
+    `✓ 8 提交人会话收尾：${ended.sessionId} ended_at=${ended.endedAt} exit_reason=${ended.exitReason}\n`,
+  );
+
+  const reviewerSessionsAfter = (
+    await api(`/v1/projects/${encodeURIComponent(options.slug)}/workers/${encodeURIComponent(reviewer.id)}/sessions`)
+  ).items;
+  const reviewerEnded = reviewerSessionsAfter.filter(
+    (session) =>
+      !reviewerSessionsBefore.has(session.sessionId) &&
+      session.exitReason === 'phase_done' &&
+      session.endedAt !== null &&
+      new Date(session.endedAt).getTime() >= new Date(beforeAccept).getTime() - 2_000,
+  );
+  if (reviewerEnded.length > 0) {
+    throw new FriendlyError(`评审人被误关会话：${JSON.stringify(reviewerEnded)}（session_end 目标错）`);
+  }
+  process.stdout.write('✓ 9 评审人没有被 session_end 误关\n');
+
+  // 下一步：查一张新卡的引导包，确认只有当前卡、没有上一次打回。
+  const nextCard = await api(`${boardBase}/cards`, {
+    method: 'POST',
+    body: {
+      title: `[e2e] 下一任务探针 ${runId}`,
+      detail:
+        '## 目标\n只用于验证下一任务的新会话引导包，不派工。\n\n## 验收标准\n- [ ] 无\n\n## 决策与踩坑\n无\n\n## 提交证据\n- commit：无\n- 文件：无\n- 验证：无\n- 未验证：无',
+      columnId: todoColumn.id,
+      actor: 'user',
+    },
+  });
+  const nextBootstrap = await api(
+    `/v1/projects/${encodeURIComponent(options.slug)}/workers/${encodeURIComponent(worker.id)}/bootstrap?taskKey=${encodeURIComponent(`card:${nextCard.id}`)}`,
+  );
+  if (!nextBootstrap?.text?.includes(nextCard.title)) {
+    throw new FriendlyError('下一任务引导包不含新卡');
+  }
+  if (nextBootstrap.text.includes('## 上次打回') || nextBootstrap.sections?.rework > 0) {
+    throw new FriendlyError('下一任务引导包仍带「上次打回」（新任务不应带）');
+  }
+  if (nextBootstrap.text.includes(card.title)) {
+    throw new FriendlyError('下一任务引导包仍含上一张卡（应只含当前卡）');
+  }
+  await api(`${boardBase}/cards/${encodeURIComponent(nextCard.id)}/archive`, {
+    method: 'POST',
+    body: { rev: nextCard.rev, actor: 'user' },
+  });
+  process.stdout.write('✓ 10 下一任务引导包：只含新卡，无上次打回 / 旧卡\n');
+
+  process.stdout.write(
+    `\n通过：卡 ${card.id}（attempt=2）→ done；提交人会话 ${ended.sessionId} 已 phase_done。\n` +
+      `演示文件：${demoFile}\n`,
+  );
+}
+
+try {
+  await main();
+} catch (error) {
+  if (error instanceof FriendlyError) {
+    process.stderr.write(`\n✗ ${error.message}\n`);
+    process.exitCode = 2;
+  } else {
+    process.stderr.write(`\n✗ ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`);
+    process.exitCode = 1;
+  }
+}

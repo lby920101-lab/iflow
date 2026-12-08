@@ -37,6 +37,8 @@
 | [P15](p15-ui-shell.md) | 工作台三栏与频道侧栏 | 3 | P14 | — | `in_progress` |
 | — | 合计 | **101.5 人日**（单人约 22 周） | | | |
 
+> **索引缺口（2026-12-08）**：P16（工人管理 / Dashboard / 百科树）与 P17（频道表达级 roleplay、@ 边界）尚未在本索引登记；相关工作卡在 iflow 主看板。验收/交接协议文档 [`acceptance-handoff.md`](../acceptance-handoff.md) 与 [`card-template.md`](../card-template.md) 先独立存在，待补 P16/P17 阶段文件后再并入本索引；本批不补全阶段文件（见 acceptance-handoff §7）。
+
 依赖：`P0 → P1 → P2 → P3 → {P4, P5} → P6 → P7`；P4 与 P5 可并行；P6 在 P3 接口稳定后即可动工。
 
 > 2026-12-05：P0、P1、P2 **done**；下一步 P3（频道与消息）。P2 偏差见其完成记录（工具 schema 级可见性、租约心跳、验收 5/8 为单测覆盖）。
