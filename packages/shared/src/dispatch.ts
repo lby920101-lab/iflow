@@ -200,7 +200,14 @@ export type DispatchQueue = z.infer<typeof DispatchQueueSchema>;
 /* 服务 → 插件指令通道（T3.0 / D15）                                     */
 /* ------------------------------------------------------------------ */
 
-export const DISPATCH_COMMAND_KINDS = ['interrupt', 'pause'] as const;
+/**
+ * 服务 → 插件指令类型。
+ *
+ * - `interrupt` / `pause`：中断当前 turn / 暂停工人；
+ * - `session_end`：任务验收通过后结束该任务会话（reason=`card:<id>`），
+ *   只结束 taskRef 匹配的会话，且不打断正在跑的 turn（见 runner `executeCommand`）。
+ */
+export const DISPATCH_COMMAND_KINDS = ['interrupt', 'pause', 'session_end'] as const;
 export type DispatchCommandKind = (typeof DISPATCH_COMMAND_KINDS)[number];
 export const DispatchCommandKindSchema = z.enum(DISPATCH_COMMAND_KINDS);
 

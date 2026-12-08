@@ -8,9 +8,11 @@ import type {
   BoardDetail,
   Card,
   CardActivity,
+  DispatchCommand,
   DispatchQueue,
   EventRecord,
   Worker,
+  WorkerSession,
 } from '@iflow/shared';
 import { ORDER_INITIAL, ORDER_STEP } from '@iflow/shared';
 import { createLogger } from '../src/logger.js';
@@ -614,6 +616,77 @@ describe('卡片提交与验收（C1：提交 ≠ 完成）', () => {
       evidenceRefs: ['activity:submitted'],
       attempt: 1,
     });
+  });
+
+  it('accept 给 assignee 入队 session_end（reason=card:<id>）；reject 不入队', async () => {
+    const service = await start(tempHome());
+    await createProject(service);
+    const board = await createBoard(service);
+    const alice = await createWorker(service, 'Alice');
+    const bob = await createWorker(service, 'Bob');
+    const card = await createCard(service, board.id, { title: '验收收尾', assignee: alice.id });
+    const started = await api(service, `/v1/projects/demo/workers/${alice.id}/sessions`, {
+      method: 'POST',
+      body: JSON.stringify({ sessionId: 'sess-c3', cwd: 'D:/work/alice' }),
+    });
+    expect(started.status).toBe(201);
+    const submitted = (await (
+      await submitCard(service, board.id, card.id, { rev: 1, evidence, actor: alice.id })
+    ).json()) as Card;
+
+    const rejected = await reviewCard(service, board.id, card.id, {
+      rev: submitted.rev,
+      verdict: 'rejected',
+      note: '先打回，不应结束会话',
+      actor: bob.id,
+    });
+    expect(rejected.status).toBe(200);
+    const rejectedCard = (await rejected.json()) as Card;
+    const afterReject = await api(service, `/v1/projects/demo/commands?workerId=${alice.id}&waitMs=0`);
+    expect(afterReject.status).toBe(204);
+
+    const resubmitted = (await (
+      await submitCard(service, board.id, card.id, { rev: rejectedCard.rev, evidence, actor: alice.id })
+    ).json()) as Card;
+    const accepted = await reviewCard(service, board.id, card.id, {
+      rev: resubmitted.rev,
+      verdict: 'accepted',
+      note: '通过，收尾会话',
+      actor: bob.id,
+    });
+    expect(accepted.status).toBe(200);
+
+    const poll = await api(service, `/v1/projects/demo/commands?workerId=${alice.id}&waitMs=0`);
+    expect(poll.status).toBe(200);
+    const { items } = (await poll.json()) as { items: DispatchCommand[] };
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      workerId: alice.id,
+      kind: 'session_end',
+      reason: `card:${card.id}`,
+      status: 'delivered',
+    });
+
+    // 插件按指令结束会话：ended_at 非空、exit_reason=phase_done；重复 end 幂等。
+    const command = items[0] as DispatchCommand;
+    const acked = await api(service, `/v1/projects/demo/commands/${command.id}/ack`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    expect(acked.status).toBe(200);
+    const endSession = (): Promise<Response> =>
+      api(service, `/v1/projects/demo/workers/${alice.id}/sessions/sess-c3/end`, {
+        method: 'POST',
+        body: JSON.stringify({ exitReason: 'phase_done' }),
+      });
+    const endedResponse = await endSession();
+    expect(endedResponse.status).toBe(200);
+    const ended = (await endedResponse.json()) as WorkerSession;
+    expect(ended.endedAt).not.toBeNull();
+    expect(ended.exitReason).toBe('phase_done');
+    const again = (await (await endSession()).json()) as WorkerSession;
+    expect(again.endedAt).toBe(ended.endedAt);
+    expect(again.exitReason).toBe('phase_done');
   });
 
   it('提交后改派 reviewer：评审人可验收，提交人自验仍被拒（作者按提交人判定）', async () => {

@@ -443,6 +443,36 @@ export class WorkerSessionManager {
     return task;
   }
 
+  /**
+   * 任务验收后的收尾（D6）：仅在会话 `taskRef` 匹配时结束。
+   *
+   * - `taskRef !== expected`（工人正在跑别的卡）→ 忽略，不打断别的任务；
+   * - 正在跑本卡 → 先等当前/排队 turn 结束（不中断正在写的结果），再重新校验
+   *   会话仍是同一个任务，最后 `end`；
+   * - 会话已结束/已被切走 → no-op，保证重复指令幂等；服务端 `ended_at` 非空也直接返回。
+   */
+  async endTask(
+    workerId: string,
+    expectedTaskRef: string,
+    exitReason: WorkerSessionEndInput['exitReason'] = 'phase_done',
+  ): Promise<boolean> {
+    const entry = this.sessions.get(workerId);
+    if (!entry) return false;
+    if (entry.info.taskRef !== expectedTaskRef) {
+      this.options.logger.info(
+        `[iflow] skip session end worker=${workerId} task=${entry.info.taskRef ?? 'none'} expected=${expectedTaskRef}`,
+      );
+      return false;
+    }
+    // 跑本卡时 turn 可能还在执行：send 串行队列结束后再收尾，避免打断正在写的结果。
+    await entry.queue.catch(() => undefined);
+    const current = this.sessions.get(workerId);
+    if (!current || current !== entry) return false;
+    if (current.info.taskRef !== expectedTaskRef) return false;
+    const result = await this.end(workerId, exitReason);
+    return result.ok;
+  }
+
   /** P0-1：结束当前任务会话；end 失败则保留本地会话并返回失败（最多重试 1 次）。 */
   async end(
     workerId: string,

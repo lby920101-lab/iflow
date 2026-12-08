@@ -270,13 +270,20 @@ export class DispatchRunner {
 
   private async executeCommand(project: Project, command: DispatchCommand, signal: AbortSignal): Promise<void> {
     if (!this.handledCommands.has(command.id)) {
-      if (this.options.sessions.info(command.workerId)) {
-        await this.options.sessions.interrupt(command.workerId);
+      if (command.kind === 'session_end') {
+        // 验收收尾：不 interrupt；先记 id 再异步执行，避免"等 turn 结束"阻塞指令长轮询与 ack。
+        this.rememberCommand(command.id);
+        this.handleSessionEnd(project, command);
+      } else {
+        // 其余指令保持原有语义：先中断当前 turn，pause 再改工人状态。
+        if (this.options.sessions.info(command.workerId)) {
+          await this.options.sessions.interrupt(command.workerId);
+        }
+        if (command.kind === 'pause') {
+          await this.pauseWorker(project, command.workerId, signal);
+        }
+        this.rememberCommand(command.id);
       }
-      if (command.kind === 'pause') {
-        await this.pauseWorker(project, command.workerId, signal);
-      }
-      this.rememberCommand(command.id);
     }
     await this.ackCommand(project, command.id, signal);
     this.options.logger.info(
@@ -289,6 +296,32 @@ export class DispatchRunner {
       commandId: command.id,
       kind: command.kind,
     });
+  }
+
+  /**
+   * `session_end`（D6）：只结束 `taskRef === reason` 的任务会话。
+   * 正在跑本卡时由 manager 等 turn 结束再 end；跑别的卡则忽略。
+   */
+  private handleSessionEnd(project: Project, command: DispatchCommand): void {
+    const reason = command.reason?.trim() ?? '';
+    if (!reason.startsWith('card:') || reason.length <= 'card:'.length) {
+      this.options.logger.warn(
+        `[iflow] ignore session_end worker=${command.workerId} id=${command.id} reason=${command.reason ?? 'null'}`,
+      );
+      return;
+    }
+    void this.options.sessions
+      .endTask(command.workerId, reason, 'phase_done')
+      .then((ended) => {
+        this.options.logger.info(
+          `[iflow] session_end handled worker=${command.workerId} id=${command.id} task=${reason} ended=${ended}`,
+        );
+      })
+      .catch((error: unknown) => {
+        this.options.logger.warn(
+          `[iflow] session_end failed worker=${command.workerId} id=${command.id}: ${messageOf(error)}`,
+        );
+      });
   }
 
   private async pauseWorker(project: Project, workerId: string, signal: AbortSignal): Promise<void> {

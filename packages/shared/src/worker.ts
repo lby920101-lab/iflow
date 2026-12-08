@@ -193,7 +193,15 @@ export const WorkerKindSchema = z.enum(WORKER_KINDS);
 export const DEFAULT_WORKER_KIND: WorkerKind = 'normal';
 
 /** `worker_session` 的退出原因（T2.6 重启 / 冷恢复会用到）。 */
-export const WORKER_SESSION_EXIT_REASONS = ['turn_end', 'interrupted', 'disposed', 'crashed', 'restarted'] as const;
+export const WORKER_SESSION_EXIT_REASONS = [
+  'turn_end',
+  'interrupted',
+  'disposed',
+  'crashed',
+  'restarted',
+  /** 任务验收通过后主动收尾（`session_end` 指令），区别于普通 turn 结束。 */
+  'phase_done',
+] as const;
 export type WorkerSessionExitReason = (typeof WORKER_SESSION_EXIT_REASONS)[number];
 export const WorkerSessionExitReasonSchema = z.enum(WORKER_SESSION_EXIT_REASONS);
 

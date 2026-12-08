@@ -762,6 +762,66 @@ describe('指令通道与租约心跳（T3.0）', () => {
     await runner.stop();
     await manager.disposeAll();
   });
+
+  it('session_end ends the matching task after the running turn, without interrupting', async () => {
+    const client = new FakeClient();
+    client.claimQueue.push(
+      claimResponse({ id: 'req-card', source: 'board', sourceRef: 'c1', payload: { cardId: 'c1' } }),
+    );
+    const agents = new RunnerAgents({ autoComplete: false });
+    const status = new RunnerStatus();
+    const sessions = new RunnerSessions();
+    const events: string[] = [];
+    const { runner, manager } = buildRunner(client, agents, status, sessions, events, { commandWaitMs: 50 });
+
+    runner.start();
+    await waitFor(() => events.includes('turn'));
+    expect(manager.info('w1')?.taskRef).toBe('card:c1');
+
+    const command = client.pushCommand({ kind: 'session_end', reason: 'card:c1' });
+    await waitFor(() => events.includes('command'));
+    await waitFor(() => client.acks.length >= 1);
+
+    // 正在跑本卡：不 interrupt，等 turn 结束后才 end。
+    expect(sessions.ends).toHaveLength(0);
+    expect(agents.last.cancels).toBe(0);
+
+    agents.last.complete();
+    await waitFor(() => sessions.ends.length === 1);
+    expect(sessions.ends[0]).toMatchObject({ project: 'demo', workerId: 'w1', exitReason: 'phase_done' });
+    expect(manager.info('w1')).toBeUndefined();
+    expect(client.acks[0]).toContain(command.id);
+
+    await waitFor(() => events.includes('settled'));
+    await runner.stop();
+  });
+
+  it('ignores session_end for another card and keeps that session running', async () => {
+    const client = new FakeClient();
+    client.claimQueue.push(
+      claimResponse({ id: 'req-card', source: 'board', sourceRef: 'c1', payload: { cardId: 'c1' } }),
+    );
+    const agents = new RunnerAgents({ autoComplete: false });
+    const status = new RunnerStatus();
+    const sessions = new RunnerSessions();
+    const events: string[] = [];
+    const { runner, manager } = buildRunner(client, agents, status, sessions, events, { commandWaitMs: 50 });
+
+    runner.start();
+    await waitFor(() => events.includes('turn'));
+    client.pushCommand({ kind: 'session_end', reason: 'card:c2' });
+    await waitFor(() => events.includes('command'));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(manager.info('w1')?.taskRef).toBe('card:c1');
+    expect(sessions.ends).toHaveLength(0);
+    expect(agents.last.cancels).toBe(0);
+
+    agents.last.complete();
+    await waitFor(() => events.includes('settled'));
+    await runner.stop();
+    await manager.disposeAll();
+  });
 });
 
 describe('runner helpers', () => {

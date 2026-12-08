@@ -232,7 +232,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
     },
   });
   const channels = new ChannelService({ projects, workers, dispatch, commands, logger });
-  const boards = new BoardService({ projects, dispatch, logger });
+  const boards = new BoardService({ projects, dispatch, logger, commands });
   const wiki = new WikiService({ projects, logger });
   const templates = new TemplateService({ projects, logger });
   const handoffs = new HandoffService({ projects, logger });

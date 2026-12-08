@@ -224,9 +224,20 @@ class FakeStatusSync implements WorkerStatusSync {
 
 class FakeSessionSync implements WorkerSessionSync {
   readonly starts: Array<{ project: string; workerId: string; input: WorkerSessionCreateInput }> = [];
+  readonly ends: Array<{ project: string; workerId: string; sessionId: string; exitReason: string }> = [];
 
   async start(project: string, workerId: string, input: WorkerSessionCreateInput): Promise<unknown> {
     this.starts.push({ project, workerId, input });
+    return input;
+  }
+
+  async end(
+    project: string,
+    workerId: string,
+    sessionId: string,
+    input: { exitReason: string },
+  ): Promise<unknown> {
+    this.ends.push({ project, workerId, sessionId, exitReason: input.exitReason });
     return input;
   }
 }
@@ -559,6 +570,54 @@ describe('worker session manager', () => {
     await sessionsManager.dispose('w1');
     await sessionsManager.dispose('w1');
     expect(agents.last.disposed).toBe(true);
+  });
+});
+
+describe('任务验收收尾（C3：session_end）', () => {
+  it('只结束 taskRef 匹配的会话，exitReason=phase_done，重复调用幂等', async () => {
+    const agents = new FakeAgents();
+    const sessions = new FakeSessionSync();
+    const sessionsManager = manager(agents, new FakeStatusSync(), sessions);
+    const info = await sessionsManager.create(spec({ taskRef: 'card:c1' }));
+
+    // 工人正在跑别的卡：taskRef 不匹配，忽略且不打断。
+    expect(await sessionsManager.endTask('w1', 'card:c2')).toBe(false);
+    expect(sessionsManager.info('w1')?.sessionId).toBe(info.sessionId);
+    expect(sessions.ends).toHaveLength(0);
+    expect(agents.last.cancels).toHaveLength(0);
+
+    expect(await sessionsManager.endTask('w1', 'card:c1')).toBe(true);
+    expect(sessionsManager.info('w1')).toBeUndefined();
+    expect(sessions.ends).toEqual([
+      { project: 'demo', workerId: 'w1', sessionId: info.sessionId, exitReason: 'phase_done' },
+    ]);
+
+    // 重复 end（指令重投 / 与 perTask 切换撞车）幂等：不再产生结束记录。
+    expect(await sessionsManager.endTask('w1', 'card:c1')).toBe(false);
+    expect(sessions.ends).toHaveLength(1);
+  });
+
+  it('跑本卡时等 turn 结束再 end，不打断正在跑的 turn', async () => {
+    const agents = new FakeAgents();
+    const sessions = new FakeSessionSync();
+    const sessionsManager = manager(agents, new FakeStatusSync(), sessions);
+    await sessionsManager.create(spec({ taskRef: 'card:c1' }));
+
+    const send = sessionsManager.send('w1', '继续把这张卡做完');
+    await waitFor(() => agents.last.status === 'running');
+    const ending = sessionsManager.endTask('w1', 'card:c1');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // turn 未结束：会话还在，也没有 cancel。
+    expect(sessionsManager.info('w1')).toBeDefined();
+    expect(sessions.ends).toHaveLength(0);
+    expect(agents.last.cancels).toHaveLength(0);
+
+    agents.last.complete();
+    await send;
+    expect(await ending).toBe(true);
+    expect(sessions.ends).toHaveLength(1);
+    expect(sessions.ends[0]?.exitReason).toBe('phase_done');
+    expect(agents.last.cancels).toHaveLength(0);
   });
 });
 

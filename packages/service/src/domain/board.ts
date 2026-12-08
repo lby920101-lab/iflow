@@ -34,6 +34,7 @@ import {
 import type { Logger } from '../logger.js';
 import type { ProjectService } from './projects.js';
 import type { DispatchService } from './dispatch.js';
+import type { CommandService } from './commands.js';
 import type { ProjectStore } from '../store/project.js';
 import { createBoardRepository, type BoardRepository } from '../store/board.js';
 import { createWorkerRepository } from '../store/worker.js';
@@ -96,6 +97,8 @@ export class BoardService {
       projects: ProjectService;
       dispatch: DispatchService;
       logger: Logger;
+      /** 验收通过后给 assignee 入队 `session_end`；缺省时只记日志（单测/降级）。 */
+      commands?: CommandService;
     },
     options: BoardServiceOptions = {},
   ) {
@@ -945,20 +948,50 @@ export class BoardService {
   }
 
   /**
-   * 验收通过后的收尾调用点（D6/D8）。
+   * 验收通过后的收尾（D6/D8）：给 assignee 入队 `session_end` 指令。
    *
-   * C1 只保留调用点与参数形状：`session_end` 指令枚举、`phase_done`、
-   * runner 按 kind 分支、manager 延迟 end 全部由 C3 实现；这里不做副作用。
+   * 复用现有 `dispatch_command` 列/表，不加字段；`reason='card:<id>'` 供插件
+   * 判断会话 taskRef 是否匹配。入队失败不回滚验收（卡已 done），只记错误日志。
    */
   private enqueueSessionEnd(project: Project, card: Card): void {
     if (card.assignee === null) return;
-    this.deps.logger.info('card accepted; session_end pending (C3)', {
-      project: project.slug,
-      boardId: card.boardId,
-      cardId: card.id,
-      workerId: card.assignee,
-      reason: `card:${card.id}`,
-    });
+    const reason = `card:${card.id}`;
+    const commands = this.deps.commands;
+    if (!commands) {
+      this.deps.logger.warn('card accepted but command service unavailable; session_end not enqueued', {
+        project: project.slug,
+        boardId: card.boardId,
+        cardId: card.id,
+        workerId: card.assignee,
+        reason,
+      });
+      return;
+    }
+    try {
+      const command = commands.enqueue(project.slug, {
+        workerId: card.assignee,
+        kind: 'session_end',
+        reason,
+      });
+      commands.wake();
+      this.deps.logger.info('card accepted; session_end enqueued', {
+        project: project.slug,
+        boardId: card.boardId,
+        cardId: card.id,
+        workerId: card.assignee,
+        commandId: command.id,
+        reason,
+      });
+    } catch (error) {
+      this.deps.logger.error('card accepted but session_end enqueue failed', {
+        project: project.slug,
+        boardId: card.boardId,
+        cardId: card.id,
+        workerId: card.assignee,
+        reason,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   /** 位置参数 → 在（已排除移动卡片的）兄弟列表里的插入下标。 */
