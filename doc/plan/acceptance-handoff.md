@@ -119,7 +119,7 @@ person_days: 2
 
 ## 5. 端到端演练（C4 交付物）
 
-**前置（必须）：重启 DSH 宿主。** 判据用**宿主进程**启动时间：`Get-Process -Id <DSH pid> | Select StartTime` 必须晚于 `packages/plugin/dist/dispatch/runner.js` 与 `packages/service/dist/domain/board.js` 的 mtime（当前分别 20:20 / 20:33）。`runtime.json.startedAt` 只反映服务，只重启服务时会变新，不能作数；`--dry-run` 目前也只比 dist mtime，同样抓不到「只重启服务」。服务与插件同进程，旧构建下 accept 不会真正入队 `session_end`；重启会断所有工人会话，由人工执行，重启后再派工。已 accept 的卡片不补发指令，必须用新卡重走 submit→review。
+**前置（必须）：重启 DSH 宿主。** `/v1/health` 的 `pid`（应与 `runtime.json.pid` 一致）是**服务**进程，不是宿主；判据取它的**父进程**（DSH 宿主）启动时间：先 `Get-CimInstance Win32_Process -Filter "ProcessId = <服务 pid>" | Select ParentProcessId` 拿到宿主 pid，再 `Get-Process -Id <宿主 pid> | Select StartTime`，必须晚于 plugin/service dist 下最新 `.js` 的 mtime（当前 `packages/service/dist/domain/board.js` 20:33、`packages/plugin/dist/dispatch/runner.js` 20:20；只看 `.js`，不看 `.map`/`.tsbuildinfo`）。`runtime.json.startedAt` 只反映服务，只重启服务时会变新，不能作数；`--dry-run` 的预检会按上述父进程判据直接 exit 2。服务与插件同进程，旧构建下 accept 不会真正入队 `session_end`；重启会断所有工人会话，由人工执行，重启后再派工。已 accept 的卡片不补发指令，必须用新卡重走 submit→review。
 
 1. 建卡（assignee=dev，detail 含验收标准）。
 2. 派工 → dev 改动 + 验证 + `board_submit_card`。
@@ -139,7 +139,7 @@ node scripts/e2e-acceptance.mjs --yes --worker dev --reviewer reviewer --timeout
 - 脚本通过服务 REST 驱动：建卡（assignee=dev，会唤醒真实 dev 会话）→ 等真实 `submitted` → 作者自验被拒 → reject → 再派工 → 等第二次 `submitted` → accept → 轮询提交人 `worker_session` 直到 `exit_reason=phase_done`；再查下一任务的引导包确认无「上次打回」。
 - 改动与提交由真实 dev 会话完成，脚本只等 `submitted`、不冒充提交人；评审由脚本以 reviewer 身份调 API，且不改派 `assignee`（改派会唤醒真实 reviewer，和脚本的 review 撞车）；「提交后改派仍可验收」由 C1 单测覆盖，真实 reviewer 流程按 §5 手动跑。
 - 第 4 步的「首投含上次打回」由脚本查 `GET /workers/:id/bootstrap?taskKey=card:<id>` 的 `rework` 段来验：快审（会话还热）不会新建会话，这一段就是慢审新会话会拿到的内容；要验真实新会话，在 reject 后重启宿主或让工人切到别的任务再切回，再跑脚本的后续步骤。
-- 脚本默认要求 `--yes`（会唤醒工人、产生 token），`--force` 才允许工人非 idle；预检发现 `dist` 比服务 `startedAt` 新（未重启）会直接失败，避免旧构建假阴性。
+- 脚本默认要求 `--yes`（会唤醒工人、产生 token），`--force` 才允许工人非 idle；预检发现 `dist` 比宿主（`/v1/health` 服务 pid 的父进程）启动时间新（未重启宿主）会直接失败，避免旧构建假阴性。
 
 ## 6. 度量（不建新表）
 

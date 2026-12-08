@@ -12,8 +12,9 @@
  *   node scripts/e2e-acceptance.mjs --yes
  *   node scripts/e2e-acceptance.mjs --yes --worker dev --reviewer reviewer --timeout 300
  *
- * 前置：DSH 已重启到含 C1/C3 的新构建。判据是 runtime.json.pid（DSH 宿主进程）的
- *      启动时间晚于 plugin/service dist 下最新 .js 的 mtime；只重启服务会 exit 2。
+ * 前置：DSH 已重启到含 C1/C3 的新构建。/v1/health 的 pid 是**服务**进程（应与 runtime.json.pid
+ *      一致），判据取它的**父进程**（DSH 宿主）的启动时间：必须晚于 plugin/service dist 下最新 .js
+ *      的 mtime。只重启服务时父进程没变，会 exit 2。
  * 说明：脚本用服务 API 扮演提交人 / 评审人，不把 assignee 改派给 reviewer（避免和真实
  *      reviewer 的派工撞车）；「提交后改派仍可验收」由 C1 单测覆盖，真实 reviewer 流程按 §5 手动跑。
  *      快审返工不会新建会话；第 4 步的「首投含上次打回」由 bootstrap 端点验证，
@@ -168,77 +169,137 @@ function createClient(runtime) {
   };
 }
 
-function hostStartQueryHint() {
+/**
+ * 查询某个 pid 的启动时间与父 pid。
+ * Windows 用 Win32_Process（ParentProcessId / CreationDate），POSIX 用 ps。
+ */
+function queryProcessInfo(pid) {
+  const options = { encoding: 'utf8', windowsHide: true, timeout: 15_000 };
+  if (process.platform === 'win32') {
+    const command =
+      `$p = Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}" -ErrorAction SilentlyContinue; ` +
+      `if ($null -eq $p) { throw '进程 ${pid} 不存在' }; ` +
+      '[pscustomobject]@{ StartedAt = $p.CreationDate.ToUniversalTime().ToString(\'yyyy-MM-ddTHH:mm:ss.fffZ\'); ' +
+      'ParentPid = [int]$p.ParentProcessId } | ConvertTo-Json -Compress';
+    const raw = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], options).trim();
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new Error(`无法解析进程查询输出：${JSON.stringify(raw)}`);
+    }
+    const startedAt = new Date(parsed?.StartedAt);
+    if (Number.isNaN(startedAt.getTime())) {
+      throw new Error(`无法解析进程启动时间：${JSON.stringify(parsed?.StartedAt)}`);
+    }
+    return { startedAt, parentPid: Number(parsed?.ParentPid) };
+  }
+  const raw = execFileSync('ps', ['-o', 'ppid=,lstart=', '-p', String(pid)], options).trim();
+  const match = /^(\d+)\s+(.+)$/u.exec(raw);
+  if (!match) throw new Error(`无法解析 ps 输出：${JSON.stringify(raw)}`);
+  const startedAt = new Date(match[2]);
+  if (Number.isNaN(startedAt.getTime())) throw new Error(`无法解析 ps 启动时间：${JSON.stringify(match[2])}`);
+  return { startedAt, parentPid: Number(match[1]) };
+}
+
+function processQueryHint(pid) {
   return process.platform === 'win32'
-    ? 'Get-Process -Id <pid> | Select-Object StartTime'
-    : 'ps -o lstart= -p <pid>';
+    ? `Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}" | Select-Object ParentProcessId,CreationDate，` +
+        '再对父 pid 执行 Get-Process -Id <父 pid> | Select-Object StartTime'
+    : `ps -o ppid=,lstart= -p ${pid}，再对父 pid 执行 ps -o lstart= -p <父 pid>`;
 }
 
 function firstLine(error) {
   return String(error instanceof Error ? error.message : error).split(/\r?\n/u)[0];
 }
 
-/** 读操作系统里某个 pid 的进程启动时间。宿主 = runtime.json.pid（DSH 主进程）。 */
-function queryHostStartedAt(pid) {
-  const options = { encoding: 'utf8', windowsHide: true, timeout: 15_000 };
-  if (process.platform === 'win32') {
-    const command =
-      `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime()` +
-      `.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')`;
-    const raw = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], options).trim();
-    const startedAt = new Date(raw);
-    if (Number.isNaN(startedAt.getTime())) throw new Error(`无法解析进程启动时间输出：${JSON.stringify(raw)}`);
-    return startedAt;
-  }
-  const raw = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], options).trim();
-  const startedAt = new Date(raw);
-  if (raw.length === 0 || Number.isNaN(startedAt.getTime())) {
-    throw new Error(`无法解析 ps 输出：${JSON.stringify(raw)}`);
-  }
-  return startedAt;
+function toDate(value, label) {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) throw new Error(`${label} 无法解析为时间：${JSON.stringify(value)}`);
+  return date;
 }
 
 /**
- * runtime.json 的 pid → 宿主进程启动时间。
- * pid 缺失 / 进程不存在 / 时间取不到都抛 FriendlyError（exit 2），不静默放行。
+ * runtime.json.pid（服务进程）→ 父进程（DSH 宿主）及其启动时间。
+ * servicePid 由 /v1/health 返回（活服务的自称 pid），必须与 runtime.json.pid 一致。
+ * pid 缺失 / 进程不存在 / 父进程或时间取不到都抛 FriendlyError（exit 2），不静默放行。
+ * 只重启服务时 pid 会变新，但父进程（宿主）的 pid 与启动时间不变。
  */
-export function resolveHostStartedAt(runtime, { queryStartTime = queryHostStartedAt } = {}) {
-  const pid = runtime?.pid;
-  if (!Number.isInteger(pid) || pid <= 0) {
+export function resolveHostProcess(runtime, { servicePid, queryProcess = queryProcessInfo } = {}) {
+  if (!Number.isInteger(servicePid) || servicePid <= 0) {
     throw new FriendlyError(
-      `runtime.json 的 pid 不可用（读到 ${JSON.stringify(pid)}），无法确认 DSH 宿主进程启动时间。` +
-        `查询方式：${hostStartQueryHint()}。先确认 DSH 宿主在跑且 runtime.json 是本次启动写的；` +
+      `缺少 /v1/health 返回的服务 pid（读到 ${JSON.stringify(servicePid)}），无法定位 DSH 宿主进程。` +
+        `先确认服务是新构建且 /v1/health 带 pid；查询方式：${processQueryHint('<pid>')}。` +
         '不要用 --force 掩盖。',
     );
   }
+  const runtimePid = runtime?.pid;
+  if (runtimePid !== undefined && runtimePid !== servicePid) {
+    throw new FriendlyError(
+      `runtime.json.pid=${JSON.stringify(runtimePid)} 与 /v1/health 的服务 pid=${servicePid} 不一致` +
+        '（runtime.json 过期或不是这个服务写的），无法确认宿主。' +
+        `查询方式：${processQueryHint(servicePid)}。先重启 DSH 宿主；不要用 --force 掩盖。`,
+    );
+  }
   try {
-    // 注入查询函数（单测 / 诊断）时跳过系统探测，直接用它给出的时间。
-    if (queryStartTime === queryHostStartedAt) process.kill(pid, 0);
+    // 注入查询函数（单测 / 诊断）时跳过系统探测。
+    if (queryProcess === queryProcessInfo) process.kill(servicePid, 0);
   } catch (error) {
     if (error?.code === 'ESRCH') {
       throw new FriendlyError(
-        `runtime.json 的 pid=${pid} 已不存在（进程没起或 runtime.json 过期），无法取宿主启动时间。` +
-          `查询方式：${hostStartQueryHint()}。先重启 DSH 宿主；不要用 --force 掩盖。`,
+        `服务 pid=${servicePid}（/v1/health）已不存在，无法定位 DSH 宿主。` +
+          `查询方式：${processQueryHint(servicePid)}。先重启 DSH 宿主；不要用 --force 掩盖。`,
       );
     }
-    // EPERM 等：进程可能还活着，继续尝试查启动时间。
+    // EPERM 等：进程可能还活着，继续尝试查父进程。
   }
-  let startedAt;
+  let service;
   try {
-    startedAt = new Date(queryStartTime(pid));
+    service = queryProcess(servicePid);
   } catch (error) {
     throw new FriendlyError(
-      `无法读取宿主进程 pid=${pid} 的启动时间（查询方式：${hostStartQueryHint()}）：${firstLine(error)}。` +
-        '先确认 DSH 宿主在跑；不要用 --force 掩盖。',
+      `无法读取服务进程 pid=${servicePid} 的信息（查询方式：${processQueryHint(servicePid)}）：` +
+        `${firstLine(error)}。先确认 DSH 宿主在跑；不要用 --force 掩盖。`,
     );
   }
-  if (Number.isNaN(startedAt.getTime())) {
+  let serviceStartedAt;
+  try {
+    serviceStartedAt = toDate(service?.startedAt, `服务进程 pid=${servicePid} 的启动时间`);
+  } catch (error) {
+    throw new FriendlyError(`服务进程 pid=${servicePid} 的启动时间解析失败：${firstLine(error)}。`);
+  }
+  const hostPid = service?.parentPid;
+  if (!Number.isInteger(hostPid) || hostPid <= 0 || hostPid === servicePid) {
     throw new FriendlyError(
-      `宿主进程 pid=${pid} 的启动时间解析失败（查询方式：${hostStartQueryHint()}）。` +
-        '先确认 DSH 宿主在跑；不要用 --force 掩盖。',
+      `无法从服务进程 pid=${servicePid} 解析出 DSH 宿主（父进程）pid（读到 ${JSON.stringify(hostPid)}）。` +
+        `查询方式：${processQueryHint(servicePid)}。先重启 DSH 宿主；不要用 --force 掩盖。`,
     );
   }
-  return startedAt;
+  let host;
+  try {
+    host = queryProcess(hostPid);
+  } catch (error) {
+    throw new FriendlyError(
+      `无法读取 DSH 宿主进程 pid=${hostPid}（服务 pid=${servicePid} 的父进程）的信息` +
+        `（查询方式：${processQueryHint(servicePid)}）：${firstLine(error)}。` +
+        '宿主可能已退出或 pid 被复用；先重启 DSH 宿主，不要用 --force 掩盖。',
+    );
+  }
+  let hostStartedAt;
+  try {
+    hostStartedAt = toDate(host?.startedAt, `DSH 宿主 pid=${hostPid} 的启动时间`);
+  } catch (error) {
+    throw new FriendlyError(`DSH 宿主进程 pid=${hostPid} 的启动时间解析失败：${firstLine(error)}。`);
+  }
+  // 宿主是父进程，正常应早于服务启动；晚于服务说明父子关系取错或 pid 复用。
+  if (hostStartedAt.getTime() > serviceStartedAt.getTime() + HOST_BUILD_SLACK_MS) {
+    throw new FriendlyError(
+      `DSH 宿主 pid=${hostPid} 启动于 ${hostStartedAt.toISOString()}，晚于服务 pid=${servicePid} 的 ` +
+        `${serviceStartedAt.toISOString()}，父子关系可疑（可能 pid 复用）。` +
+        `查询方式：${processQueryHint(servicePid)}。先重启 DSH 宿主；不要用 --force 掩盖。`,
+    );
+  }
+  return { servicePid, serviceStartedAt, hostPid, hostStartedAt };
 }
 
 function collectJsFiles(dir, files) {
@@ -268,11 +329,12 @@ export function findNewestDistArtifact(root = repoRoot) {
 }
 
 /**
- * 预检：DSH 宿主进程启动时间必须晚于 dist 里最新的 .js。
- * 只重启服务时 runtime.startedAt 会变新，但宿主没重启、插件仍是旧代码——必须 exit 2。
+ * 预检：DSH 宿主（/v1/health 返回的服务 pid 的父进程）启动时间必须晚于 dist 里最新的 .js。
+ * 只重启服务时服务 pid/startedAt 会变新，但宿主没重启、插件仍是旧代码——必须 exit 2。
+ * 失败时若服务启动晚于最新产物，可判定为「宿主旧 + 服务新」，给出只重启服务的提示。
  */
 export function checkFreshBuild(runtime, options = {}) {
-  const { skip = false, force = false, root = repoRoot, queryStartTime } = options;
+  const { skip = false, force = false, root = repoRoot, queryProcess, servicePid } = options;
   const log = options.log ?? ((line) => process.stdout.write(`${line}\n`));
   if (skip) {
     log('! --skip-build-check：跳过宿主构建新鲜度预检（不推荐；结果不能作为验收证据）');
@@ -282,7 +344,7 @@ export function checkFreshBuild(runtime, options = {}) {
     log('! --force：跳过宿主构建新鲜度预检（临时绕过；结果不能作为验收证据）');
     return;
   }
-  const hostStartedAt = resolveHostStartedAt(runtime, { queryStartTime });
+  const host = resolveHostProcess(runtime, { servicePid, queryProcess });
   const newest = findNewestDistArtifact(root);
   if (!newest) {
     throw new FriendlyError(
@@ -290,16 +352,18 @@ export function checkFreshBuild(runtime, options = {}) {
         '先构建（node scripts/build.mjs）并重启 DSH 宿主；不要用 --force 掩盖。',
     );
   }
-  if (newest.mtimeMs > hostStartedAt.getTime() + HOST_BUILD_SLACK_MS) {
+  if (newest.mtimeMs > host.hostStartedAt.getTime() + HOST_BUILD_SLACK_MS) {
     const artifact = path.relative(root, newest.file);
-    const serviceStartedAt = runtime.startedAt ? new Date(runtime.startedAt) : undefined;
-    const serviceHint =
-      serviceStartedAt && !Number.isNaN(serviceStartedAt.getTime()) && serviceStartedAt > hostStartedAt
-        ? `服务 startedAt=${serviceStartedAt.toISOString()} 晚于宿主：疑似只重启了服务，插件仍是旧代码。`
-        : '';
+    const serviceStartedAfterBuild = host.serviceStartedAt.getTime() > newest.mtimeMs;
+    const serviceHint = serviceStartedAfterBuild
+      ? `服务 pid=${host.servicePid} 启动于 ${host.serviceStartedAt.toISOString()}，晚于最新产物：` +
+        '疑似只重启了服务，插件仍是旧代码。'
+      : '';
     throw new FriendlyError(
       `构建产物比 DSH 宿主进程新，宿主加载的仍是旧代码。\n` +
-        `  宿主 pid=${runtime.pid} 启动于 ${hostStartedAt.toISOString()}（查询方式：${hostStartQueryHint()}）。\n` +
+        `  服务 pid=${host.servicePid}（/v1/health，且与 runtime.json.pid 一致）的父进程即 DSH 宿主 pid=${host.hostPid}。\n` +
+        `  宿主 pid=${host.hostPid} 启动于 ${host.hostStartedAt.toISOString()}` +
+        `（查询方式：${processQueryHint(host.servicePid)}）。\n` +
         `  最新 .js：${artifact} mtime=${new Date(newest.mtimeMs).toISOString()}` +
         '（取 plugin/service dist 下所有 .js 的最大值，不看 .map/.tsbuildinfo）。\n' +
         (serviceHint ? `  ${serviceHint}\n` : '') +
@@ -307,8 +371,9 @@ export function checkFreshBuild(runtime, options = {}) {
     );
   }
   log(
-    `✓ 构建新鲜：宿主 pid=${runtime.pid} 启动于 ${hostStartedAt.toISOString()}，` +
-      `最新 .js 是 ${path.relative(root, newest.file)}（${new Date(newest.mtimeMs).toISOString()}）`,
+    `✓ 构建新鲜：DSH 宿主 pid=${host.hostPid}（服务 pid=${host.servicePid} 的父进程）启动于 ` +
+      `${host.hostStartedAt.toISOString()}，最新 .js 是 ${path.relative(root, newest.file)}` +
+      `（${new Date(newest.mtimeMs).toISOString()}）`,
   );
 }
 
@@ -375,7 +440,11 @@ async function main() {
   if (worker.id === reviewer.id) throw new FriendlyError('提交人和评审人不能是同一个工人');
   if (!worker.workspacePath) throw new FriendlyError(`工人 ${worker.name} 没有 workspacePath`);
 
-  checkFreshBuild(runtime, { skip: options.skipBuildCheck, force: options.force });
+  checkFreshBuild(runtime, {
+    skip: options.skipBuildCheck,
+    force: options.force,
+    servicePid: health?.pid,
+  });
   if (worker.status !== 'idle') {
     if (!options.force) {
       throw new FriendlyError(
