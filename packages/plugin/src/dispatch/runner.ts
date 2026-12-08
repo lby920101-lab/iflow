@@ -565,17 +565,28 @@ export class DispatchRunner {
       model,
     };
     if (current) {
-      const info = await this.options.sessions.attach({
-        project: project.slug,
-        workerId: worker.id,
-        sessionId: current.sessionId,
-        cwd: current.cwd,
-        presetId,
-        ...agentOptions,
-        statusVersion: worker.statusVersion,
-        ...(taskKey === undefined ? { taskRef: 'none' } : { taskRef: taskKey }),
-      });
-      return { info, ...(note === undefined ? {} : { note }) };
+      try {
+        const info = await this.options.sessions.attach({
+          project: project.slug,
+          workerId: worker.id,
+          sessionId: current.sessionId,
+          cwd: current.cwd,
+          presetId,
+          ...agentOptions,
+          statusVersion: worker.statusVersion,
+          ...(taskKey === undefined ? { taskRef: 'none' } : { taskRef: taskKey }),
+        });
+        return { info, ...(note === undefined ? {} : { note }) };
+      } catch (error) {
+        if (!isSessionLogMissing(error)) throw error;
+        // DSH home 被重置 / 换机 / 从备份恢复后，service 里可能残留「未结束」会话，
+        // 而它的会话日志已经不存在：resume 必然失败。先结束这条残留记录再新建，
+        // 否则每轮派工都会失败重试到 dead（2026-12-08 实测：@all 五连 dead notice）。
+        this.options.logger.warn(
+          `[iflow] 工人会话日志缺失，结束残留会话并新建 worker=${worker.id} session=${current.sessionId}: ${messageOf(error)}`,
+        );
+        await this.closeResidualSession(project, worker, current.sessionId);
+      }
     }
     // 新建会话：带上引导包（≤6k 字符），否则新会话只能重新探索。
     const bootstrap = await this.fetchBootstrap(project, worker, taskKey);
@@ -591,6 +602,23 @@ export class DispatchRunner {
     const withBootstrap =
       bootstrap.skipped === undefined && bootstrap.text ? { bootstrap: bootstrap.text } : {};
     return { info, ...withBootstrap, ...(note === undefined ? {} : { note }) };
+  }
+
+  /**
+   * 结束一条「日志已丢失」的残留会话记录（服务端按 sessionId 幂等收尾）。
+   * 失败只告警：新建会话继续，下一次派工会再尝试收尾，不把派工卡死在这里。
+   */
+  private async closeResidualSession(project: Project, worker: Worker, sessionId: string): Promise<void> {
+    try {
+      await this.options.client.request(
+        `/v1/projects/${encodeURIComponent(project.slug)}/workers/${encodeURIComponent(worker.id)}/sessions/${encodeURIComponent(sessionId)}/end`,
+        { method: 'POST', body: { exitReason: 'restarted' } },
+      );
+    } catch (error) {
+      this.options.logger.warn(
+        `[iflow] 结束残留会话失败 worker=${worker.id} session=${sessionId}: ${messageOf(error)}`,
+      );
+    }
   }
 
   /** P0-3：上下文偏高时给 worker 一行提示（只提醒，不阻断）。 */
@@ -774,6 +802,18 @@ export function mergeWorkRequests(requests: WorkRequest[]): string {
         return `【任务 ${index + 1}/${requests.length} · ${request.id}】\n${text}`;
       })
       .join('\n\n')
+  );
+}
+
+/**
+ * 会话日志已经不存在（DSH 的 `SessionPersistenceNotFoundError`）。
+ * 错误可能被宿主/框架包一层，所以 `name` 与 `message` 都看。
+ */
+export function isSessionLogMissing(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return (
+    error.name === 'SessionPersistenceNotFoundError' ||
+    /SessionPersistenceNotFoundError/u.test(error.message)
   );
 }
 

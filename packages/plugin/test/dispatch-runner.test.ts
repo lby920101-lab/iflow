@@ -133,7 +133,15 @@ class RunnerAgent implements HostAgent {
 
 class RunnerAgents implements HostAgentsService {
   readonly agents: RunnerAgent[] = [];
-  constructor(private readonly options: { error?: Error; autoComplete?: boolean; turnError?: string } = {}) {}
+  constructor(
+    private readonly options: {
+      error?: Error;
+      autoComplete?: boolean;
+      turnError?: string;
+      /** 冷恢复失败（模拟会话日志已丢失的 `SessionPersistenceNotFoundError`）。 */
+      resumeError?: Error;
+    } = {},
+  ) {}
 
   get last(): RunnerAgent {
     const agent = this.agents.at(-1);
@@ -149,6 +157,7 @@ class RunnerAgents implements HostAgentsService {
   }
 
   async resume(options: HostAgentResumeOptions): Promise<HostAgentHandle> {
+    if (this.options.resumeError) throw this.options.resumeError;
     const agent = new RunnerAgent(options.resumeSessionId, this.options);
     this.agents.push(agent);
     await options.setup?.(agent.ctx, agent);
@@ -282,6 +291,10 @@ class FakeClient implements ServiceClient {
   readonly calls: RecordedCall[] = [];
   readonly settleBodies: Array<Record<string, unknown>> = [];
   readonly acks: string[] = [];
+  /** `GET .../sessions` 返回的未结束会话（模拟 DSH home 重置后的残留记录）。 */
+  openSessions: WorkerSession[] = [];
+  /** `POST .../sessions/:id/end` 的记录（残留会话收尾）。 */
+  readonly sessionEnds: Array<{ path: string; body: Record<string, unknown> }> = [];
   heartbeats = 0;
   /** 非空时 `GET /bootstrap` 返回该文本；为空则返回 skipped。 */
   bootstrapText?: string;
@@ -343,7 +356,11 @@ class FakeClient implements ServiceClient {
       const body = (options.body ?? {}) as Record<string, unknown>;
       return { worker: { ...this.worker, status: body.status }, changed: true } as T;
     }
-    if (path === '/v1/projects/demo/workers/w1/sessions') return { items: [] as WorkerSession[] } as T;
+    if (path === '/v1/projects/demo/workers/w1/sessions') return { items: this.openSessions } as T;
+    if (path.includes('/sessions/') && path.endsWith('/end')) {
+      this.sessionEnds.push({ path, body: (options.body ?? {}) as Record<string, unknown> });
+      return { ok: true } as T;
+    }
     if (path.startsWith('/v1/projects/demo/workers/w1/bootstrap')) {
       if (this.bootstrapSkip !== undefined) return { skipped: this.bootstrapSkip } as T;
       const bootstrap = this.bootstrapText ?? '## 引导包（默认）';
@@ -467,6 +484,73 @@ describe('dispatch runner (T2.11)', () => {
     expect(text).toContain('req-1');
     expect(text).toContain('写一份周报');
     expect(status.state.status).toBe('idle');
+    await manager.disposeAll();
+  });
+
+  it('closes a residual session whose DSH log is gone, then creates a fresh one', async () => {
+    const client = new FakeClient();
+    client.openSessions = [
+      {
+        workerId: 'w1',
+        sessionId: 'session-dead',
+        cwd: 'D:/work/w1',
+        startedAt: '2026-12-08T00:00:00.000Z',
+        endedAt: null,
+        exitReason: null,
+        lastLogRef: 'C:/Users/x/.dsh/sessions/--x--/session-dead',
+      },
+    ];
+    // 真实宿主抛的是 DSH 的 SessionPersistenceNotFoundError（name + message 都带类型名）。
+    const resumeError = Object.assign(
+      new Error('SessionPersistenceNotFoundError: session "session-dead" is not stored'),
+      { name: 'SessionPersistenceNotFoundError' },
+    );
+    const agents = new RunnerAgents({ autoComplete: true, resumeError });
+    const status = new RunnerStatus();
+    const sessions = new RunnerSessions();
+    const events: string[] = [];
+    const { runner, manager } = buildRunner(client, agents, status, sessions, events);
+
+    runner.start();
+    await waitFor(() => events.includes('settled'));
+    await runner.stop();
+
+    expect(client.sessionEnds).toHaveLength(1);
+    expect(client.sessionEnds[0]?.path).toBe('/v1/projects/demo/workers/w1/sessions/session-dead/end');
+    expect(client.sessionEnds[0]?.body).toEqual({ exitReason: 'restarted' });
+    // 残留会话收尾后走新建：新 id + 正常引导包 + 本轮 done。
+    expect(sessions.starts).toHaveLength(1);
+    expect(sessions.starts[0]?.sessionId).not.toBe('session-dead');
+    expect(client.settleBodies[0]?.outcome).toBe('done');
+    await manager.disposeAll();
+  });
+
+  it('keeps the residual session when resume fails for an unrelated reason', async () => {
+    const client = new FakeClient();
+    client.openSessions = [
+      {
+        workerId: 'w1',
+        sessionId: 'session-dead',
+        cwd: 'D:/work/w1',
+        startedAt: '2026-12-08T00:00:00.000Z',
+        endedAt: null,
+        exitReason: null,
+        lastLogRef: 'C:/Users/x/.dsh/sessions/--x--/session-dead',
+      },
+    ];
+    const agents = new RunnerAgents({ autoComplete: true, resumeError: new Error('resume exploded') });
+    const status = new RunnerStatus();
+    const sessions = new RunnerSessions();
+    const events: string[] = [];
+    const { runner, manager } = buildRunner(client, agents, status, sessions, events);
+
+    runner.start();
+    await waitFor(() => events.includes('settled'));
+    await runner.stop();
+
+    expect(client.sessionEnds).toHaveLength(0);
+    expect(sessions.starts).toHaveLength(0);
+    expect(client.settleBodies[0]?.outcome).toBe('retry');
     await manager.disposeAll();
   });
 

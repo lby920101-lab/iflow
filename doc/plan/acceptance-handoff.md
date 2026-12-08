@@ -73,6 +73,7 @@ person_days: 2
 - `DISPATCH_COMMAND_KINDS`（`packages/shared/src/dispatch.ts:203`）增加 `session_end`。
 - `WORKER_SESSION_EXIT_REASONS`（`packages/shared/src/worker.ts:196`）增加 `phase_done`。
 - `executeCommand` 目前对所有指令先 `interrupt`（`packages/plugin/src/dispatch/runner.ts:272`），必须按 kind 分支：`session_end` 不 interrupt，且不结束 taskRef 不匹配的会话。
+- 残留会话自愈（2026-12-08）：DSH home 被重置 / 换机 / 恢复备份后，`worker_session` 可能残留 `endedAt=null` 而会话日志已不存在，`attach` 的 `agents.resume` 必报 `SessionPersistenceNotFoundError`。`ensureSession` 捕获该错误后先 `POST .../sessions/:sessionId/end`（`exitReason=restarted`）收尾，再走新建（带引导包）；**其它 resume 错误照旧上抛**，不得被这条兜底吞掉。
 
 ### 3.5 卡片 detail 模板（唯一副本）
 
@@ -165,4 +166,5 @@ node scripts/e2e-acceptance.mjs --yes --worker dev --reviewer reviewer --timeout
 - 门禁误伤人工流程 → `actor=user`/human 放行。
 - `session_end` 与 perTask 切换重复 end → `end` 幂等。
 - 工人忘记 submit → 工具描述 + 技能约定 + review 工具拒绝未提交卡。（实测已发生 2 次：C2 rev6、C3 首提均为「手动移列」缺 `submitted`，C4 必须验这条。）
+- 会话日志丢失 → 派工 resume 失败：已由 `ensureSession` 的残留会话自愈兜底（识别 `SessionPersistenceNotFoundError` → 结束残留行 → 新建并带引导包），代价是丢一次上下文；识别不到该错误类型的宿主版本仍退回人工 `scripts/reset-worker-sessions.mjs`。实测 2026-12-08 home 重置后 `@all` 五连 dead，即此场景。
 - 索引说明：`doc/plan/phases/README.md` 尚未补 P16/P17，本文件与 `card-template.md` 先独立存在，待补齐阶段文件后并入阶段索引；本批不补 P16/P17 阶段文件。
