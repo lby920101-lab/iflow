@@ -215,6 +215,18 @@ describe('worker/handoff/template tools (T2.4/T2.7/T2.8)', () => {
     expect(client.calls.every((call) => !call.path.includes('/projects/beta/'))).toBe(true);
   });
 
+  it('passes sessionPolicy through worker_update', async () => {
+    const { client, tools } = setup(worker({ kind: 'hr' }));
+    client.workers.push(worker({ id: 'w2', name: 'Dev' }));
+    const result = await run(tools, 'worker_update', {
+      workerId: 'w2',
+      sessionPolicy: { perTask: true },
+    });
+    expect(result.ok).toBe(true);
+    const patch = client.calls.find((call) => call.path === '/v1/projects/demo/workers/w2' && call.options.method === 'PATCH');
+    expect(patch?.options.body).toEqual({ sessionPolicy: { perTask: true } });
+  });
+
   it('lets a worker interrupt itself but requires permission for others', async () => {
     const normal = setup(worker());
     expect((await run(normal.tools, 'worker_interrupt', { workerId: 'w1' })).ok).toBe(true);

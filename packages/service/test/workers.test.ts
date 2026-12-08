@@ -104,6 +104,12 @@ describe('worker domain', () => {
     });
     expect(patched.status).toBe(200);
     expect(((await patched.json()) as Worker).sessionPolicy).toEqual({ perTask: true });
+
+    const invalid = await api(service, `/v1/projects/demo/workers/${worker.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ sessionPolicy: { perTask: 'yes' } }),
+    });
+    expect(invalid.status).toBe(400);
   });
 
   it('records session/task_switch without changing the worker', async () => {

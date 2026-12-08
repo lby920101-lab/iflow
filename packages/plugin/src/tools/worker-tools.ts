@@ -142,7 +142,7 @@ export function createWorkerTools(runtime: ToolRuntime): HostToolDefinition[] {
 
     textTool(
       'worker_update',
-      'Update a worker in the current project (self or HR).',
+      'Update a worker in the current project (self or HR). `sessionPolicy.perTask` enables task-level sessions.',
       {
         type: 'object',
         properties: {
@@ -153,6 +153,11 @@ export function createWorkerTools(runtime: ToolRuntime): HostToolDefinition[] {
           model: { type: 'string' },
           tools: { type: 'object' },
           listenPolicy: { type: 'object' },
+          sessionPolicy: {
+            type: 'object',
+            properties: { perTask: { type: 'boolean' } },
+            additionalProperties: false,
+          },
         },
         required: ['workerId'],
         additionalProperties: false,
@@ -169,7 +174,7 @@ export function createWorkerTools(runtime: ToolRuntime): HostToolDefinition[] {
           if (permission) return permission;
         }
         const body: Record<string, unknown> = {};
-        for (const key of ['name', 'persona', 'presetId', 'model', 'tools', 'listenPolicy'] as const) {
+        for (const key of ['name', 'persona', 'presetId', 'model', 'tools', 'listenPolicy', 'sessionPolicy'] as const) {
           const value = args[key];
           if (value !== undefined) body[key] = value;
         }
