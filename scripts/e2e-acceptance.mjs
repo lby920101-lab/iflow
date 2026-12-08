@@ -13,7 +13,9 @@
  *   node scripts/e2e-acceptance.mjs --yes --worker dev --reviewer reviewer --timeout 300
  *
  * 前置：DSH 已重启到含 C1/C3 的新构建（脚本会对比 dist 与 runtime.startedAt）。
- * 说明：快审返工不会新建会话；第 4 步的「首投含上次打回」由 bootstrap 端点验证，
+ * 说明：脚本用服务 API 扮演提交人 / 评审人，不把 assignee 改派给 reviewer（避免和真实
+ *      reviewer 的派工撞车）；「提交后改派仍可验收」由 C1 单测覆盖，真实 reviewer 流程按 §5 手动跑。
+ *      快审返工不会新建会话；第 4 步的「首投含上次打回」由 bootstrap 端点验证，
  *      要验真实新会话，在 reject 后重启宿主 / 让工人切到别的任务再切回。
  */
 import fs from 'node:fs';
@@ -139,6 +141,8 @@ function createClient(runtime) {
   return async function api(pathname, init = {}) {
     const response = await fetch(`${base}${pathname}`, {
       ...init,
+      body:
+        init.body === undefined || typeof init.body === 'string' ? init.body : JSON.stringify(init.body),
       headers: {
         authorization: `Bearer ${runtime.token}`,
         'content-type': 'application/json',
@@ -303,6 +307,19 @@ async function main() {
   const submitterSessions = () =>
     api(`/v1/projects/${encodeURIComponent(options.slug)}/workers/${encodeURIComponent(worker.id)}/sessions`);
 
+  const patchCard = async (body, actor) => {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const latest = await getCard();
+      try {
+        return await api(cardBase, { method: 'PATCH', body: { ...body, rev: latest.rev, actor } });
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 409) throw error;
+        await sleep(500);
+      }
+    }
+    throw new FriendlyError('改卡连续 409：有别的工人同时在改这张卡');
+  };
+
   const waitForActivity = async (action, afterId, label) => {
     const deadline = Date.now() + options.timeoutMs;
     let lastReport = 0;
@@ -340,20 +357,20 @@ async function main() {
   if (!fs.existsSync(demoFile)) throw new FriendlyError(`第一次提交但文件不存在：${demoFile}`);
   process.stdout.write(`✓ 2 提交：rev=${current.rev} files=${evidence.files.length} verification=${evidence.verification.length}\n`);
 
-  // 提交后把 assignee 改派评审人，再打回；模拟本批统一交付协议。
-  const patchCard = async (body, actor) => {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const latest = await getCard();
-      try {
-        return await api(cardBase, { method: 'PATCH', body: { ...body, rev: latest.rev, actor } });
-      } catch (error) {
-        if (!(error instanceof ApiError) || error.status !== 409) throw error;
-        await sleep(500);
-      }
-    }
-    throw new FriendlyError('改卡连续 409：有别的工人同时在改这张卡');
-  };
-  await patchCard({ assignee: reviewer.id }, 'user');
+  // 脚本自己扮演评审人，不把 assignee 改派给 reviewer——改派会唤醒真实 reviewer，
+  // 与脚本的 review 撞车。这里直接打服务门禁，验证「作者不能自验」。
+  try {
+    const latest = await getCard();
+    await api(`${cardBase}/review`, {
+      method: 'POST',
+      body: { rev: latest.rev, verdict: 'rejected', note: 'self-review probe', actor: worker.id },
+    });
+    throw new FriendlyError('作者自验没有被拒：D3 门禁失效');
+  } catch (error) {
+    if (error instanceof FriendlyError) throw error;
+    if (!(error instanceof ApiError) || error.status !== 403) throw error;
+  }
+  process.stdout.write('✓ 3 作者自验被拒：403（D3）\n');
 
   const rejectNote =
     `打回：请在同一个文件补一行 \`boundary: ok\`，并在提交证据的「验证」里给出读取该行的命令。` +
@@ -380,16 +397,25 @@ async function main() {
   }
   let activities = sortByAt(await getActivity());
   let latestReview = [...activities].reverse().find((item) => item.action === 'reviewed');
-  if (latestReview?.detail?.verdict !== 'rejected' || latestReview?.detail?.attempt !== 1) {
-    throw new FriendlyError(`打回活动不对：${JSON.stringify(latestReview?.detail)}（应 rejected/attempt=1）`);
+  if (latestReview?.detail?.verdict !== 'rejected' || latestReview?.detail?.attempt !== 2) {
+    throw new FriendlyError(`打回活动不对：${JSON.stringify(latestReview?.detail)}（应 rejected/attempt=2，即下一轮）`);
   }
-  process.stdout.write('✓ 3 打回：verdict=rejected attempt=1，卡回进行中\n');
+  process.stdout.write('✓ 4 打回：verdict=rejected attempt=2（下一轮），卡回进行中\n');
 
-  // 热会话返工的派工文本只带卡 detail，把返工要求写进卡，dev 下一次派工才看得到。
+  // 热会话返工的派工文本只带卡 detail（截断到 800 字符），把返工要求放在「提交证据」前，
+  // 避免证据一长就被截掉；dev 下一次派工才看得到。
   current = await getCard();
-  const reworkDetail = `${current.detail.trimEnd()}\n\n## 上次打回（第 1 次）\n- 原因：${rejectNote}\n- 要求：补边界用例后重新 board_submit_card。\n`;
+  const reworkBlock =
+    `## 上次打回（第 2 次尝试）\n- 原因：${rejectNote}\n` +
+    '- 要求：补边界用例后重新 board_submit_card。\n\n';
+  const evidenceHeading = current.detail.indexOf('## 提交证据');
+  const reworkDetail =
+    evidenceHeading >= 0
+      ? `${current.detail.slice(0, evidenceHeading)}${reworkBlock}${current.detail.slice(evidenceHeading)}`
+      : `${current.detail.trimEnd()}\n\n${reworkBlock}`;
+  await patchCard({ assignee: null }, reviewer.id);
   await patchCard({ detail: reworkDetail, assignee: worker.id }, reviewer.id);
-  process.stdout.write('✓ 4 再派工：返工要求已写进卡 detail（热会话不新建，慢审用它当首投）\n');
+  process.stdout.write('✓ 5 再派工：返工要求已写进卡 detail（热会话不新建，慢审用它当首投）\n');
 
   const bootstrap = await api(
     `/v1/projects/${encodeURIComponent(options.slug)}/workers/${encodeURIComponent(worker.id)}/bootstrap?taskKey=${encodeURIComponent(`card:${card.id}`)}`,
@@ -398,7 +424,7 @@ async function main() {
     throw new FriendlyError('reject 后引导包没有「上次打回」段（C2 未生效或取错卡）');
   }
   if (!bootstrap.text.includes('boundary: ok')) throw new FriendlyError('引导包「上次打回」段没有打回原因');
-  process.stdout.write(`✓ 5 引导包含上次打回：rework=${bootstrap.sections.rework} 字符（慢审新会话首投即此段）\n`);
+  process.stdout.write(`✓ 6 引导包含上次打回：rework=${bootstrap.sections.rework} 字符（慢审新会话首投即此段）\n`);
 
   const secondSubmit = await waitForActivity('submitted', firstSubmit.id, `工人 ${worker.name} 返工后再次提交`);
   current = await getCard();
@@ -414,10 +440,9 @@ async function main() {
     throw new FriendlyError(`返工文件没有 boundary: ok：${demoFile}`);
   }
   process.stdout.write(
-    `✓ 6 补证据重提：rev=${current.rev}，files=${secondEvidence.files.length}，文件含 boundary: ok\n`,
+    `✓ 7 补证据重提：rev=${current.rev}，files=${secondEvidence.files.length}，文件含 boundary: ok\n`,
   );
 
-  await patchCard({ assignee: reviewer.id }, 'user');
   const beforeAccept = new Date().toISOString();
   const reviewerSessionsBefore = new Set(
     (await api(`/v1/projects/${encodeURIComponent(options.slug)}/workers/${encodeURIComponent(reviewer.id)}/sessions`)).items.map(
@@ -435,7 +460,7 @@ async function main() {
   if (latestReview?.detail?.verdict !== 'accepted' || latestReview?.detail?.attempt !== 2) {
     throw new FriendlyError(`accept 活动不对：${JSON.stringify(latestReview?.detail)}（应 accepted/attempt=2）`);
   }
-  process.stdout.write('✓ 7 验收通过：status=done，attempt=2，已移「已完成」\n');
+  process.stdout.write('✓ 8 验收通过：status=done，attempt=2，已移「已完成」\n');
 
   const deadline = Date.now() + options.timeoutMs;
   let ended;
@@ -461,7 +486,7 @@ async function main() {
     );
   }
   process.stdout.write(
-    `✓ 8 提交人会话收尾：${ended.sessionId} ended_at=${ended.endedAt} exit_reason=${ended.exitReason}\n`,
+    `✓ 9 提交人会话收尾：${ended.sessionId} ended_at=${ended.endedAt} exit_reason=${ended.exitReason}\n`,
   );
 
   const reviewerSessionsAfter = (
@@ -477,7 +502,7 @@ async function main() {
   if (reviewerEnded.length > 0) {
     throw new FriendlyError(`评审人被误关会话：${JSON.stringify(reviewerEnded)}（session_end 目标错）`);
   }
-  process.stdout.write('✓ 9 评审人没有被 session_end 误关\n');
+  process.stdout.write('✓ 10 评审人没有被 session_end 误关\n');
 
   // 下一步：查一张新卡的引导包，确认只有当前卡、没有上一次打回。
   const nextCard = await api(`${boardBase}/cards`, {
@@ -506,7 +531,7 @@ async function main() {
     method: 'POST',
     body: { rev: nextCard.rev, actor: 'user' },
   });
-  process.stdout.write('✓ 10 下一任务引导包：只含新卡，无上次打回 / 旧卡\n');
+  process.stdout.write('✓ 11 下一任务引导包：只含新卡，无上次打回 / 旧卡\n');
 
   process.stdout.write(
     `\n通过：卡 ${card.id}（attempt=2）→ done；提交人会话 ${ended.sessionId} 已 phase_done。\n` +

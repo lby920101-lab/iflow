@@ -136,7 +136,8 @@ node scripts/e2e-acceptance.mjs --yes              # 真跑：建卡并唤醒 de
 node scripts/e2e-acceptance.mjs --yes --worker dev --reviewer reviewer --timeout 300
 ```
 
-- 脚本通过服务 REST 驱动：建卡 → 等 `submitted` → reject → 再派工 → 等第二次 `submitted` → accept → 轮询提交人 `worker_session` 直到 `exit_reason=phase_done`；再查下一任务的引导包确认无「上次打回」。
+- 脚本通过服务 REST 驱动：建卡 → 等 `submitted` → 作者自验被拒 → reject → 再派工 → 等第二次 `submitted` → accept → 轮询提交人 `worker_session` 直到 `exit_reason=phase_done`；再查下一任务的引导包确认无「上次打回」。
+- 脚本用服务 API 扮演提交人 / 评审人，不把 `assignee` 改派给 reviewer（改派会唤醒真实 reviewer，和脚本的 review 撞车）；「提交后改派仍可验收」由 C1 单测覆盖，真实 reviewer 流程按 §5 手动跑。
 - 第 4 步的「首投含上次打回」由脚本查 `GET /workers/:id/bootstrap?taskKey=card:<id>` 的 `rework` 段来验：快审（会话还热）不会新建会话，这一段就是慢审新会话会拿到的内容；要验真实新会话，在 reject 后重启宿主或让工人切到别的任务再切回，再跑脚本的后续步骤。
 - 脚本默认要求 `--yes`（会唤醒工人、产生 token），`--force` 才允许工人非 idle；预检发现 `dist` 比服务 `startedAt` 新（未重启）会直接失败，避免旧构建假阴性。
 
