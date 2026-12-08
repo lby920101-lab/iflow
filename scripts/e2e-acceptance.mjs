@@ -12,12 +12,14 @@
  *   node scripts/e2e-acceptance.mjs --yes
  *   node scripts/e2e-acceptance.mjs --yes --worker dev --reviewer reviewer --timeout 300
  *
- * 前置：DSH 已重启到含 C1/C3 的新构建（脚本会对比 dist 与 runtime.startedAt）。
+ * 前置：DSH 已重启到含 C1/C3 的新构建。判据是 runtime.json.pid（DSH 宿主进程）的
+ *      启动时间晚于 plugin/service dist 下最新 .js 的 mtime；只重启服务会 exit 2。
  * 说明：脚本用服务 API 扮演提交人 / 评审人，不把 assignee 改派给 reviewer（避免和真实
  *      reviewer 的派工撞车）；「提交后改派仍可验收」由 C1 单测覆盖，真实 reviewer 流程按 §5 手动跑。
  *      快审返工不会新建会话；第 4 步的「首投含上次打回」由 bootstrap 端点验证，
  *      要验真实新会话，在 reject 后重启宿主 / 让工人切到别的任务再切回。
  */
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,8 +27,12 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REVIEW_COLUMN_NAMES = ['待评审', '待验收'];
+/** dist 树：插件 + 服务；只看 .js，排除 .map / .tsbuildinfo。 */
+const DIST_TREES = [path.join('packages', 'plugin', 'dist'), path.join('packages', 'service', 'dist')];
+/** 文件系统时间有秒级/时区误差，宿主比产物晚 2s 内也算新鲜。 */
+const HOST_BUILD_SLACK_MS = 2_000;
 
-class FriendlyError extends Error {}
+export class FriendlyError extends Error {}
 class ApiError extends Error {
   constructor(method, pathname, status, body) {
     super(`${method} ${pathname} → ${status} ${typeof body === 'string' ? body : JSON.stringify(body ?? '')}`);
@@ -124,8 +130,8 @@ function usage() {
   --reviewer <id|name> 评审人（默认 reviewer）
   --timeout <秒>       每步等待上限（默认 300）
   --yes                真跑（不传只预检，不建卡）
-  --force              工人非 idle 也继续
-  --skip-build-check   跳过 dist/startedAt 新鲜度检查（不推荐）
+  --force              临时绕过：工人非 idle / 宿主构建新鲜度（留日志，不能作验收证据）
+  --skip-build-check   只跳过宿主构建新鲜度检查（不推荐）
   -h, --help
 `);
 }
@@ -162,24 +168,148 @@ function createClient(runtime) {
   };
 }
 
-function checkFreshBuild(runtime, skip) {
-  if (skip) return;
-  if (!runtime.startedAt) return;
-  const started = new Date(runtime.startedAt).getTime();
-  const artifacts = [
-    path.join(repoRoot, 'packages', 'service', 'dist', 'domain', 'board.js'),
-    path.join(repoRoot, 'packages', 'plugin', 'dist', 'index.js'),
-  ];
-  for (const file of artifacts) {
-    if (!fs.existsSync(file)) continue;
-    const mtime = fs.statSync(file).mtimeMs;
-    if (mtime > started + 2_000) {
+function hostStartQueryHint() {
+  return process.platform === 'win32'
+    ? 'Get-Process -Id <pid> | Select-Object StartTime'
+    : 'ps -o lstart= -p <pid>';
+}
+
+function firstLine(error) {
+  return String(error instanceof Error ? error.message : error).split(/\r?\n/u)[0];
+}
+
+/** 读操作系统里某个 pid 的进程启动时间。宿主 = runtime.json.pid（DSH 主进程）。 */
+function queryHostStartedAt(pid) {
+  const options = { encoding: 'utf8', windowsHide: true, timeout: 15_000 };
+  if (process.platform === 'win32') {
+    const command =
+      `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime()` +
+      `.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')`;
+    const raw = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], options).trim();
+    const startedAt = new Date(raw);
+    if (Number.isNaN(startedAt.getTime())) throw new Error(`无法解析进程启动时间输出：${JSON.stringify(raw)}`);
+    return startedAt;
+  }
+  const raw = execFileSync('ps', ['-o', 'lstart=', '-p', String(pid)], options).trim();
+  const startedAt = new Date(raw);
+  if (raw.length === 0 || Number.isNaN(startedAt.getTime())) {
+    throw new Error(`无法解析 ps 输出：${JSON.stringify(raw)}`);
+  }
+  return startedAt;
+}
+
+/**
+ * runtime.json 的 pid → 宿主进程启动时间。
+ * pid 缺失 / 进程不存在 / 时间取不到都抛 FriendlyError（exit 2），不静默放行。
+ */
+export function resolveHostStartedAt(runtime, { queryStartTime = queryHostStartedAt } = {}) {
+  const pid = runtime?.pid;
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new FriendlyError(
+      `runtime.json 的 pid 不可用（读到 ${JSON.stringify(pid)}），无法确认 DSH 宿主进程启动时间。` +
+        `查询方式：${hostStartQueryHint()}。先确认 DSH 宿主在跑且 runtime.json 是本次启动写的；` +
+        '不要用 --force 掩盖。',
+    );
+  }
+  try {
+    // 注入查询函数（单测 / 诊断）时跳过系统探测，直接用它给出的时间。
+    if (queryStartTime === queryHostStartedAt) process.kill(pid, 0);
+  } catch (error) {
+    if (error?.code === 'ESRCH') {
       throw new FriendlyError(
-        `服务启动时间（${runtime.startedAt}）早于构建产物 ${path.relative(repoRoot, file)}；` +
-          '旧构建下 accept 不会入队 session_end，先重启 DSH 宿主再跑（--skip-build-check 可跳过）。',
+        `runtime.json 的 pid=${pid} 已不存在（进程没起或 runtime.json 过期），无法取宿主启动时间。` +
+          `查询方式：${hostStartQueryHint()}。先重启 DSH 宿主；不要用 --force 掩盖。`,
       );
     }
+    // EPERM 等：进程可能还活着，继续尝试查启动时间。
   }
+  let startedAt;
+  try {
+    startedAt = new Date(queryStartTime(pid));
+  } catch (error) {
+    throw new FriendlyError(
+      `无法读取宿主进程 pid=${pid} 的启动时间（查询方式：${hostStartQueryHint()}）：${firstLine(error)}。` +
+        '先确认 DSH 宿主在跑；不要用 --force 掩盖。',
+    );
+  }
+  if (Number.isNaN(startedAt.getTime())) {
+    throw new FriendlyError(
+      `宿主进程 pid=${pid} 的启动时间解析失败（查询方式：${hostStartQueryHint()}）。` +
+        '先确认 DSH 宿主在跑；不要用 --force 掩盖。',
+    );
+  }
+  return startedAt;
+}
+
+function collectJsFiles(dir, files) {
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return; // 某棵树不存在不致命，另一棵有产物即可
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) collectJsFiles(full, files);
+    else if (entry.isFile() && path.extname(entry.name).toLowerCase() === '.js') files.push(full);
+  }
+}
+
+/** plugin/service dist 树下所有 .js 的最大 mtime；不把 .map / .tsbuildinfo 算进去。 */
+export function findNewestDistArtifact(root = repoRoot) {
+  const files = [];
+  for (const rel of DIST_TREES) collectJsFiles(path.join(root, rel), files);
+  let newest;
+  for (const file of files) {
+    const stat = fs.statSync(file);
+    if (!newest || stat.mtimeMs > newest.mtimeMs) newest = { file, mtimeMs: stat.mtimeMs };
+  }
+  return newest;
+}
+
+/**
+ * 预检：DSH 宿主进程启动时间必须晚于 dist 里最新的 .js。
+ * 只重启服务时 runtime.startedAt 会变新，但宿主没重启、插件仍是旧代码——必须 exit 2。
+ */
+export function checkFreshBuild(runtime, options = {}) {
+  const { skip = false, force = false, root = repoRoot, queryStartTime } = options;
+  const log = options.log ?? ((line) => process.stdout.write(`${line}\n`));
+  if (skip) {
+    log('! --skip-build-check：跳过宿主构建新鲜度预检（不推荐；结果不能作为验收证据）');
+    return;
+  }
+  if (force) {
+    log('! --force：跳过宿主构建新鲜度预检（临时绕过；结果不能作为验收证据）');
+    return;
+  }
+  const hostStartedAt = resolveHostStartedAt(runtime, { queryStartTime });
+  const newest = findNewestDistArtifact(root);
+  if (!newest) {
+    throw new FriendlyError(
+      '找不到构建产物：packages/plugin/dist 与 packages/service/dist 下没有 .js。' +
+        '先构建（node scripts/build.mjs）并重启 DSH 宿主；不要用 --force 掩盖。',
+    );
+  }
+  if (newest.mtimeMs > hostStartedAt.getTime() + HOST_BUILD_SLACK_MS) {
+    const artifact = path.relative(root, newest.file);
+    const serviceStartedAt = runtime.startedAt ? new Date(runtime.startedAt) : undefined;
+    const serviceHint =
+      serviceStartedAt && !Number.isNaN(serviceStartedAt.getTime()) && serviceStartedAt > hostStartedAt
+        ? `服务 startedAt=${serviceStartedAt.toISOString()} 晚于宿主：疑似只重启了服务，插件仍是旧代码。`
+        : '';
+    throw new FriendlyError(
+      `构建产物比 DSH 宿主进程新，宿主加载的仍是旧代码。\n` +
+        `  宿主 pid=${runtime.pid} 启动于 ${hostStartedAt.toISOString()}（查询方式：${hostStartQueryHint()}）。\n` +
+        `  最新 .js：${artifact} mtime=${new Date(newest.mtimeMs).toISOString()}` +
+        '（取 plugin/service dist 下所有 .js 的最大值，不看 .map/.tsbuildinfo）。\n' +
+        (serviceHint ? `  ${serviceHint}\n` : '') +
+        '先重启 DSH 宿主再跑；--force 只能临时绕过且会留日志，不能作为验收证据。',
+    );
+  }
+  log(
+    `✓ 构建新鲜：宿主 pid=${runtime.pid} 启动于 ${hostStartedAt.toISOString()}，` +
+      `最新 .js 是 ${path.relative(root, newest.file)}（${new Date(newest.mtimeMs).toISOString()}）`,
+  );
 }
 
 function findColumn(columns, names, label) {
@@ -245,11 +375,14 @@ async function main() {
   if (worker.id === reviewer.id) throw new FriendlyError('提交人和评审人不能是同一个工人');
   if (!worker.workspacePath) throw new FriendlyError(`工人 ${worker.name} 没有 workspacePath`);
 
-  checkFreshBuild(runtime, options.skipBuildCheck);
-  if (worker.status !== 'idle' && !options.force) {
-    throw new FriendlyError(
-      `工人 ${worker.name} 当前 status=${worker.status}，不是 idle；等它空下来，或加 --force 强制派工。`,
-    );
+  checkFreshBuild(runtime, { skip: options.skipBuildCheck, force: options.force });
+  if (worker.status !== 'idle') {
+    if (!options.force) {
+      throw new FriendlyError(
+        `工人 ${worker.name} 当前 status=${worker.status}，不是 idle；等它空下来，或加 --force 强制派工。`,
+      );
+    }
+    process.stdout.write(`! --force：工人 ${worker.name} status=${worker.status}，仍然派工\n`);
   }
 
   process.stdout.write(
@@ -539,14 +672,20 @@ async function main() {
   );
 }
 
-try {
-  await main();
-} catch (error) {
-  if (error instanceof FriendlyError) {
-    process.stderr.write(`\n✗ ${error.message}\n`);
-    process.exitCode = 2;
-  } else {
-    process.stderr.write(`\n✗ ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`);
-    process.exitCode = 1;
+const invokedDirectly =
+  process.argv[1] !== undefined &&
+  path.resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase();
+
+if (invokedDirectly) {
+  try {
+    await main();
+  } catch (error) {
+    if (error instanceof FriendlyError) {
+      process.stderr.write(`\n✗ ${error.message}\n`);
+      process.exitCode = 2;
+    } else {
+      process.stderr.write(`\n✗ ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`);
+      process.exitCode = 1;
+    }
   }
 }
