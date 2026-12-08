@@ -166,6 +166,50 @@ class FakeClient {
       found.rev += 1;
       return found as T;
     }
+    const submitMatch = /^\/v1\/projects\/demo\/boards\/([^/]+)\/cards\/([^/]+)\/submit$/u.exec(pathname);
+    if (submitMatch && method === 'POST') {
+      const body = options.body as { rev: number; evidence?: unknown; actor?: string };
+      const found = this.cards.find((item) => item.id === submitMatch[2]);
+      if (!found) throw new ServiceClientError('not_found', '卡片不存在', 404);
+      if (body.rev !== found.rev) {
+        throw new ServiceClientError('conflict', '卡片已被更新（rev 冲突）', 409, {
+          code: 'card_conflict',
+          expectedRev: found.rev,
+          current: found,
+        });
+      }
+      found.rev += 1;
+      found.columnId = 'c-review';
+      return found as T;
+    }
+    const reviewMatch = /^\/v1\/projects\/demo\/boards\/([^/]+)\/cards\/([^/]+)\/review$/u.exec(pathname);
+    if (reviewMatch && method === 'POST') {
+      const body = options.body as {
+        rev: number;
+        verdict: 'accepted' | 'rejected';
+        note: string;
+        evidenceRefs?: string[];
+        actor?: string;
+      };
+      const found = this.cards.find((item) => item.id === reviewMatch[2]);
+      if (!found) throw new ServiceClientError('not_found', '卡片不存在', 404);
+      if (body.actor === found.assignee) {
+        throw new ServiceClientError('forbidden', '作者不能验收自己的卡片', 403, {
+          code: 'self_review_forbidden',
+        });
+      }
+      if (body.rev !== found.rev) {
+        throw new ServiceClientError('conflict', '卡片已被更新（rev 冲突）', 409, {
+          code: 'card_conflict',
+          expectedRev: found.rev,
+          current: found,
+        });
+      }
+      found.rev += 1;
+      found.status = body.verdict === 'accepted' ? 'done' : 'open';
+      found.columnId = body.verdict === 'accepted' ? 'c-done' : 'c-doing';
+      return found as T;
+    }
     throw new ServiceClientError('not_found', `unexpected ${path}`, 404);
   }
 }
@@ -279,6 +323,79 @@ describe('看板工具（T5.6）', () => {
     expect(stale.ok).toBe(false);
     expect(stale.message).toContain('当前 rev=2');
     expect(stale.message).toContain('card_conflict');
+  });
+
+  it('board_submit_card 带 rev + 证据 + actor；证据缺项时本地拒绝', async () => {
+    const { client, tools } = setup();
+    const missing = await run(tools, 'board_submit_card', {
+      boardId: 'b-1',
+      cardId: 'k-1',
+      rev: 1,
+      evidence: { files: [], verification: ['ok'], unverified: [] },
+    });
+    expect(missing.ok).toBe(false);
+    expect(missing.message).toContain('files');
+    expect(client.calls.filter((call) => call.path.endsWith('/submit'))).toHaveLength(0);
+
+    const submitted = await run(tools, 'board_submit_card', {
+      boardId: 'b-1',
+      cardId: 'k-1',
+      rev: 1,
+      evidence: { commit: 'abc1234', files: ['a.ts'], verification: ['pnpm vitest run'], unverified: [] },
+    });
+    expect(submitted.ok).toBe(true);
+    const call = client.calls.find((item) => item.path.endsWith('/submit'));
+    expect(call?.options.body).toEqual({
+      rev: 1,
+      evidence: { commit: 'abc1234', files: ['a.ts'], verification: ['pnpm vitest run'], unverified: [] },
+      actor: 'w1',
+    });
+    expect(submitted.message).toContain('待评审');
+  });
+
+  it('board_review_card 注入 actor + verdict/note；作者自验错误原样返回', async () => {
+    const { client, tools } = setup();
+    const reviewed = await run(tools, 'board_review_card', {
+      boardId: 'b-1',
+      cardId: 'k-1',
+      rev: 1,
+      verdict: 'rejected',
+      note: '缺边界用例',
+      evidenceRefs: ['activity:submitted'],
+    });
+    expect(reviewed.ok).toBe(true);
+    const call = client.calls.find((item) => item.path.endsWith('/review'));
+    expect(call?.options.body).toEqual({
+      rev: 1,
+      verdict: 'rejected',
+      note: '缺边界用例',
+      evidenceRefs: ['activity:submitted'],
+      actor: 'w1',
+    });
+    expect(JSON.parse(reviewed.data)).toMatchObject({ status: 'open', rev: 2 });
+    expect(reviewed.message).toContain('打回');
+
+    const badVerdict = await run(tools, 'board_review_card', {
+      boardId: 'b-1',
+      cardId: 'k-1',
+      rev: 2,
+      verdict: 'maybe',
+      note: 'x',
+    });
+    expect(badVerdict.ok).toBe(false);
+    expect(badVerdict.message).toContain('accepted');
+
+    const selfCase = setup();
+    selfCase.client.cards[0]!.assignee = 'w1';
+    const selfReview = await run(selfCase.tools, 'board_review_card', {
+      boardId: 'b-1',
+      cardId: 'k-1',
+      rev: 1,
+      verdict: 'accepted',
+      note: '自己验自己',
+    });
+    expect(selfReview.ok).toBe(false);
+    expect(selfReview.message).toContain('作者不能验收自己的卡片');
   });
 
   it('工具策略 deny 时拒绝执行（读写分离的执行层裁剪）', async () => {

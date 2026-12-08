@@ -874,6 +874,18 @@ export function createProjectsRouter(
     sendJson(res, 200, boards.archiveCard(params.slug ?? '', params.boardId ?? '', params.cardId ?? '', body));
   });
 
+  // 提交验收（C1）：证据必填 → 进「待评审」，status 仍 open；作者不能自验由 review 端点把关。
+  router.add('POST', '/v1/projects/:slug/boards/:boardId/cards/:cardId/submit', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, boards.submitCard(params.slug ?? '', params.boardId ?? '', params.cardId ?? '', body));
+  });
+
+  // 验收结论（C1）：accepted → done + 已完成；rejected → 进行中 + reviewed(attempt+1)。
+  router.add('POST', '/v1/projects/:slug/boards/:boardId/cards/:cardId/review', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, boards.reviewCard(params.slug ?? '', params.boardId ?? '', params.cardId ?? '', body));
+  });
+
   router.add('GET', '/v1/projects/:slug/boards/:boardId/activity', ({ res, params, url }) => {
     const limit = queryInt(url, 'limit') ?? 50;
     const cardId = url.searchParams.get('cardId');

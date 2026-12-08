@@ -73,7 +73,8 @@ function conflictHint(error: unknown): string {
 }
 
 /**
- * 看板工具（P5 T5.6）：`board_create / board_list / board_add_card / board_move_card`。
+ * 看板工具（P5 T5.6 / C1）：`board_create / board_list / board_add_card / board_update_card /
+ * board_move_card / board_submit_card / board_review_card`。
  *
  * 与 SPA 共用同一套 REST/领域层（验收 4）；写操作都带 actor=调用工人，
  * 卡片修改必须带 `rev`（CAS），冲突会把当前 rev 返回给模型。
@@ -228,7 +229,7 @@ export function createBoardTools(runtime: ToolRuntime): HostToolDefinition[] {
 
     textTool(
       'board_update_card',
-      'Update a card (title/detail/assignee/deps/status/archived) with CAS rev. A stale rev returns 409 with the latest rev; read the card again before retrying. Use clearAssignee=true to unassign, deps=[] to clear dependencies.',
+      'Update a card (title/detail/assignee/deps/status/archived) with CAS rev. A stale rev returns 409 with the latest rev; read the card again before retrying. Use clearAssignee=true to unassign, deps=[] to clear dependencies. Workers cannot set status=done directly — use board_submit_card and let a different reviewer accept it (humans may set done manually).',
       {
         type: 'object',
         properties: {
@@ -279,6 +280,137 @@ export function createBoardTools(runtime: ToolRuntime): HostToolDefinition[] {
               ? `（提示：detail ${detailArg.length} 字符，建议 ≤2000；长文放文件/wiki，卡里给链接。）`
               : '';
           return result(true, `已更新「${card.title}」（rev=${card.rev}）。${hint}`, cardSummary(card));
+        } catch (error) {
+          return failure(`${toMessage(error)}${conflictHint(error)}`);
+        }
+      },
+    ),
+
+    textTool(
+      'board_submit_card',
+      'Submit a card for review (submitting is not completing). Evidence is required: commit (optional), files, verification, unverified (explicit, may be empty). Appends/replaces the "## 提交证据" section and moves the card to the review column, but keeps status=open. A different reviewer must accept it via board_review_card.',
+      {
+        type: 'object',
+        properties: {
+          boardId: { type: 'string' },
+          cardId: { type: 'string' },
+          rev: { type: 'number' },
+          evidence: {
+            type: 'object',
+            properties: {
+              commit: { type: 'string' },
+              files: { type: 'array', items: { type: 'string' } },
+              verification: { type: 'array', items: { type: 'string' } },
+              unverified: { type: 'array', items: { type: 'string' } },
+            },
+            required: ['files', 'verification', 'unverified'],
+            additionalProperties: false,
+          },
+        },
+        required: ['boardId', 'cardId', 'rev', 'evidence'],
+        additionalProperties: false,
+      },
+      async (args, exec): Promise<ToolTextResult> => {
+        const caller = await loadCaller(runtime, exec);
+        if (!('client' in caller)) return caller;
+        const denied = allowed(caller, 'board_submit_card');
+        if (denied) return denied;
+        const boardId = idArg(args, 'boardId');
+        const cardId = idArg(args, 'cardId');
+        const rev = typeof args.rev === 'number' ? args.rev : Number(args.rev);
+        if (!boardId) return failure('boardId 必填');
+        if (!cardId) return failure('cardId 必填');
+        if (!Number.isInteger(rev) || rev < 1) return failure('rev 必须是正整数');
+        const rawEvidence = args.evidence;
+        if (typeof rawEvidence !== 'object' || rawEvidence === null || Array.isArray(rawEvidence)) {
+          return failure('evidence 必填：{ commit?, files[], verification[], unverified[] }');
+        }
+        const evidence = rawEvidence as Record<string, unknown>;
+        const files = stringListArg(evidence, 'files') ?? [];
+        const verification = stringListArg(evidence, 'verification') ?? [];
+        const unverified = stringListArg(evidence, 'unverified');
+        if (files.length === 0) return failure('evidence.files 至少给一条改动文件');
+        if (verification.length === 0) return failure('evidence.verification 至少给一条验证命令与结果');
+        if (unverified === undefined) {
+          return failure('evidence.unverified 必须显式给出（没有未验证项就给空数组）');
+        }
+        const commit = stringArg(evidence, 'commit')?.trim();
+        try {
+          const card = await caller.client.request<Card>(boardCardPath(caller, boardId, cardId, '/submit'), {
+            method: 'POST',
+            body: {
+              rev,
+              evidence: {
+                ...(commit ? { commit } : {}),
+                files,
+                verification,
+                unverified,
+              },
+              actor: caller.workerId,
+            },
+          });
+          return result(
+            true,
+            `已提交「${card.title}」等待验收（rev=${card.rev}，仍在「待评审」/status=open；提交 ≠ 完成）。`,
+            cardSummary(card),
+          );
+        } catch (error) {
+          return failure(`${toMessage(error)}${conflictHint(error)}`);
+        }
+      },
+    ),
+
+    textTool(
+      'board_review_card',
+      'Review a submitted card. You cannot review your own card (actor must differ from assignee), and only a card whose latest activity is a submission is reviewable. verdict=accepted → status=done and the card moves to 已完成; verdict=rejected → status=open, card moves back to 进行中, and the note becomes the rework reason. A note is required.',
+      {
+        type: 'object',
+        properties: {
+          boardId: { type: 'string' },
+          cardId: { type: 'string' },
+          rev: { type: 'number' },
+          verdict: { type: 'string', enum: ['accepted', 'rejected'] },
+          note: { type: 'string' },
+          evidenceRefs: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['boardId', 'cardId', 'rev', 'verdict', 'note'],
+        additionalProperties: false,
+      },
+      async (args, exec): Promise<ToolTextResult> => {
+        const caller = await loadCaller(runtime, exec);
+        if (!('client' in caller)) return caller;
+        const denied = allowed(caller, 'board_review_card');
+        if (denied) return denied;
+        const boardId = idArg(args, 'boardId');
+        const cardId = idArg(args, 'cardId');
+        const rev = typeof args.rev === 'number' ? args.rev : Number(args.rev);
+        const verdict = stringArg(args, 'verdict');
+        const note = stringArg(args, 'note')?.trim();
+        if (!boardId) return failure('boardId 必填');
+        if (!cardId) return failure('cardId 必填');
+        if (!Number.isInteger(rev) || rev < 1) return failure('rev 必须是正整数');
+        if (verdict !== 'accepted' && verdict !== 'rejected') {
+          return failure('verdict 必须是 accepted 或 rejected');
+        }
+        if (!note) return failure('note 必填：写清验收结论/打回原因');
+        try {
+          const card = await caller.client.request<Card>(boardCardPath(caller, boardId, cardId, '/review'), {
+            method: 'POST',
+            body: {
+              rev,
+              verdict,
+              note,
+              ...(stringListArg(args, 'evidenceRefs') === undefined
+                ? {}
+                : { evidenceRefs: stringListArg(args, 'evidenceRefs') }),
+              actor: caller.workerId,
+            },
+          });
+          const message =
+            verdict === 'accepted'
+              ? `已验收通过「${card.title}」，卡片已完成（status=done，rev=${card.rev}）。`
+              : `已打回「${card.title}」（status=open，rev=${card.rev}），返工原因已写入活动流。`;
+          return result(true, message, cardSummary(card));
         } catch (error) {
           return failure(`${toMessage(error)}${conflictHint(error)}`);
         }

@@ -91,9 +91,62 @@ export const CARD_ACTIONS = [
   'status_changed',
   'deps_changed',
   'archived',
+  /** 工人提交验收证据（提交 ≠ 完成，status 仍 open）。见 doc/plan/acceptance-handoff.md §3.1。 */
+  'submitted',
+  /** 验收人给出结论（accepted → done / rejected → 返工）。 */
+  'reviewed',
 ] as const;
 export type CardAction = (typeof CARD_ACTIONS)[number];
 export const CardActionSchema = z.enum(CARD_ACTIONS);
+
+/* ---------------- 提交 / 验收契约（C1） ---------------- */
+
+/** 评审列名：优先复用「待评审」，其次「待验收」（acceptance-handoff §3.2 / §7）。 */
+export const REVIEW_COLUMN_NAMES = ['待评审', '待验收'] as const;
+/** 两个评审列都不存在时新建的列名。 */
+export const REVIEW_COLUMN_FALLBACK_NAME = '待验收';
+export const DONE_COLUMN_NAME = '已完成';
+export const DOING_COLUMN_NAME = '进行中';
+/** 卡 detail 里提交证据段的固定标题（§3.5）。 */
+export const SUBMIT_EVIDENCE_HEADING = '## 提交证据';
+
+/** 提交证据：commit 可缺省，文件/验证必填，未验证清单必须显式（可为空）。 */
+export const CardEvidenceSchema = z
+  .object({
+    commit: z.string().trim().min(1).max(200).optional(),
+    files: z.array(z.string().trim().min(1).max(500)).min(1).max(200),
+    verification: z.array(z.string().trim().min(1).max(2_000)).min(1).max(100),
+    unverified: z.array(z.string().trim().min(1).max(2_000)).max(100),
+  })
+  .strict();
+
+export const CARD_REVIEW_VERDICTS = ['accepted', 'rejected'] as const;
+export type CardReviewVerdict = (typeof CARD_REVIEW_VERDICTS)[number];
+export const CardReviewVerdictSchema = z.enum(CARD_REVIEW_VERDICTS);
+
+/** `POST .../cards/:cardId/submit`：证据必填；提交后进评审列，status 仍 open。 */
+export const CardSubmitSchema = z
+  .object({
+    rev: z.number().int().positive(),
+    evidence: CardEvidenceSchema,
+    actor: z.string().min(1).max(120).optional(),
+  })
+  .strict();
+
+/** `POST .../cards/:cardId/review`：author ≠ reviewer 由服务端校验；只接受最近一次活动为 submitted 的卡。 */
+export const CardReviewSchema = z
+  .object({
+    rev: z.number().int().positive(),
+    verdict: CardReviewVerdictSchema,
+    note: z.string().trim().min(1).max(2_000),
+    evidenceRefs: z.array(z.string().trim().min(1).max(500)).max(50).optional(),
+    actor: z.string().min(1).max(120).optional(),
+  })
+  .strict();
+
+export type CardEvidence = z.infer<typeof CardEvidenceSchema>;
+export type CardSubmitInput = z.infer<typeof CardSubmitSchema>;
+export type CardReviewInput = z.infer<typeof CardReviewSchema>;
 
 /** 活动流水（T5.3）：一次写入一行，另镜像一条 `board/card_*` 事件。 */
 export const CardActivitySchema = z
@@ -271,6 +324,59 @@ export function renumberedOrders(count: number): number[] {
   const orders: number[] = [];
   for (let index = 0; index < count; index += 1) orders.push(ORDER_INITIAL * (index + 1));
   return orders;
+}
+
+/** 提交证据 → 卡 detail「## 提交证据」段的正文（不含标题本身）。 */
+export function renderCardEvidence(evidence: CardEvidence): string {
+  const bullet = (items: readonly string[]): string[] => items.map((item) => `  - ${item}`);
+  const lines = [
+    `- commit：${evidence.commit ?? '无'}`,
+    '- 文件：',
+    ...bullet(evidence.files),
+    '- 验证：',
+    ...bullet(evidence.verification),
+  ];
+  if (evidence.unverified.length === 0) {
+    lines.push('- 未验证：无');
+  } else {
+    lines.push('- 未验证：', ...bullet(evidence.unverified));
+  }
+  return lines.join('\n');
+}
+
+/**
+ * 在 Markdown detail 里插入/替换一个二级标题段（从 heading 到下一个 `## ` 之前）。
+ *
+ * 只替换该段、其余内容原样保留；重复提交同一段是幂等的（结果字符串相同）。
+ * 纯函数，服务端与插件共用。
+ */
+export function upsertCardSection(detail: string, heading: string, body: string): string {
+  const normalizedHeading = heading.trim();
+  const sectionLines = [normalizedHeading, ...body.trim().split('\n')];
+  const lines = detail.replace(/\r\n/g, '\n').split('\n');
+  const start = lines.findIndex((line) => line.trim() === normalizedHeading);
+  const trimTail = (value: string[]): string[] => {
+    const copy = [...value];
+    while (copy.length > 0 && (copy[copy.length - 1] ?? '').trim() === '') copy.pop();
+    return copy;
+  };
+  if (start < 0) {
+    const head = trimTail(lines);
+    return [...head, ...(head.length > 0 ? [''] : []), ...sectionLines, ''].join('\n');
+  }
+  let end = start + 1;
+  while (end < lines.length && !/^##\s+/.test(lines[end] ?? '')) end += 1;
+  const head = trimTail(lines.slice(0, start));
+  let tailStart = end;
+  while (tailStart < lines.length && (lines[tailStart] ?? '').trim() === '') tailStart += 1;
+  const tail = lines.slice(tailStart);
+  return [
+    ...head,
+    ...(head.length > 0 ? [''] : []),
+    ...sectionLines,
+    ...(tail.length > 0 ? ['', ...tail] : []),
+    '',
+  ].join('\n');
 }
 
 /**

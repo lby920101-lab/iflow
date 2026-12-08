@@ -7,11 +7,21 @@ import {
   CardArchiveSchema,
   CardCreateSchema,
   CardMoveSchema,
+  CardReviewSchema,
+  CardSubmitSchema,
   CardUpdateSchema,
   DEFAULT_BOARD_COLUMNS,
+  DOING_COLUMN_NAME,
+  DONE_COLUMN_NAME,
   MAX_BOARD_COLUMNS,
+  MAX_CARD_DETAIL_CHARS,
+  REVIEW_COLUMN_FALLBACK_NAME,
+  REVIEW_COLUMN_NAMES,
+  SUBMIT_EVIDENCE_HEADING,
   appendOrder,
   midpointOrder,
+  renderCardEvidence,
+  upsertCardSection,
   wouldCreateCycle,
   type Board,
   type BoardColumn,
@@ -27,6 +37,7 @@ import type { DispatchService } from './dispatch.js';
 import type { ProjectStore } from '../store/project.js';
 import { createBoardRepository, type BoardRepository } from '../store/board.js';
 import { createWorkerRepository } from '../store/worker.js';
+import { createHumanRepository } from '../store/human.js';
 import { withTransaction } from '../store/transaction.js';
 import { DomainError } from './errors.js';
 
@@ -320,6 +331,13 @@ export class BoardService {
     const deps = this.normalizeDeps(input.deps);
     this.requireDepsExist(cardsById, deps);
     const status: CardStatus = input.status ?? 'open';
+    // D3：新卡没有提交/验收历史，工人不能直接建 done 卡（人工验收放行）。
+    if (status === 'done' && !this.isHumanActor(project, store, actor)) {
+      throw DomainError.conflict('工人不能直接建 done 卡：需先提交、由他人验收通过', {
+        code: 'review_required',
+        boardId,
+      });
+    }
     if (input.status === 'done') {
       const blockers = this.incompleteDeps(cardsById, deps);
       if (blockers.length > 0) {
@@ -391,6 +409,10 @@ export class BoardService {
     }
 
     const nextStatus = input.status ?? current.status;
+    // D3：工人不能直接把卡置 done；必须已有 accepted review。人工（user/human）视为人工验收放行。
+    if (nextStatus === 'done' && current.status !== 'done' && !this.isHumanActor(project, store, actor)) {
+      this.requireAcceptedReview(repo, boardId, cardId);
+    }
     if (nextStatus === 'done') {
       const blockers = this.incompleteDeps(cardsById, deps);
       if (blockers.length > 0) {
@@ -531,6 +553,170 @@ export class BoardService {
     return moved;
   }
 
+  /* ---------------- 提交 / 验收（C1，契约见 doc/plan/acceptance-handoff.md §3） ---------------- */
+
+  /**
+   * 工人提交验收证据（提交 ≠ 完成）。
+   *
+   * - 证据必填（files / verification 至少一条，unverified 必须显式、可为空）；
+   * - detail 追加/替换「## 提交证据」段；
+   * - 移入「待评审」（缺失时创建「待验收」并放在「已完成」之前）；
+   * - 写 `submitted` 活动，`status` 仍为 `open`。
+   */
+  submitCard(slug: string, boardId: string, cardId: string, raw: unknown): Card {
+    const { store, repo } = this.writableContext(slug);
+    this.requireActiveBoard(repo, boardId);
+    const input = parse(CardSubmitSchema, raw);
+    const actor = input.actor ?? 'user';
+    const current = this.requireCard(repo, boardId, cardId);
+    this.requireRev(current, input.rev);
+    if (current.archivedAt !== null) {
+      throw DomainError.conflict('卡片已归档，不能提交', { code: 'card_archived', current });
+    }
+    if (current.status === 'done') {
+      throw DomainError.conflict('卡片已完成，不能再次提交', { code: 'card_done', current });
+    }
+    const detail = upsertCardSection(current.detail, SUBMIT_EVIDENCE_HEADING, renderCardEvidence(input.evidence));
+    assertDetailEncoding(detail);
+    if (detail.length > MAX_CARD_DETAIL_CHARS) {
+      throw DomainError.validation(`卡片 detail 超过 ${MAX_CARD_DETAIL_CHARS} 字符`, {
+        code: 'detail_too_long',
+        length: detail.length,
+      });
+    }
+    const now = this.nowIso();
+    const submitted = withTransaction(store.db, () => {
+      const column = this.reviewColumn(repo, store, boardId, actor);
+      const order = this.appendOrderInColumn(repo, store, boardId, column.id, cardId, current.columnId);
+      const next = repo.updateCard(
+        cardId,
+        { detail, columnId: column.id, status: 'open', ...(order === undefined ? {} : { order }) },
+        now,
+      );
+      if (!next) throw DomainError.notFound(`卡片不存在: ${cardId}`, { cardId });
+      this.recordActivity(store, repo, next, 'submitted', actor, { evidence: input.evidence }, now);
+      return next;
+    });
+    this.deps.logger.info('card submitted', {
+      project: slug,
+      boardId,
+      cardId,
+      actor,
+      rev: submitted.rev,
+      columnId: submitted.columnId,
+    });
+    return submitted;
+  }
+
+  /**
+   * 验收人给出结论（D3/D6）。
+   *
+   * - `actor === assignee` 拒绝（作者不能自验）；
+   * - 只接受「最近一次活动为 `submitted`」的卡，防止跳过提交直接验收；
+   * - accepted → `status=done` + 移「已完成」+ `reviewed(attempt)` + 入队 `session_end`（C3 实现）；
+   * - rejected → `status=open` + 移「进行中」+ `reviewed(attempt+1)`。
+   *
+   * `attempt` = 该卡累计提交次数：第 1 次提交后的审核记 1；打回记下一轮（2），
+   * 返工后第 2 次提交被接受时记 2，与「第 N 次尝试」语义一致。
+   */
+  reviewCard(slug: string, boardId: string, cardId: string, raw: unknown): Card {
+    const { project, store, repo } = this.writableContext(slug);
+    this.requireActiveBoard(repo, boardId);
+    const input = parse(CardReviewSchema, raw);
+    const actor = input.actor ?? 'user';
+    const current = this.requireCard(repo, boardId, cardId);
+    this.requireRev(current, input.rev);
+    if (current.archivedAt !== null) {
+      throw DomainError.conflict('卡片已归档，不能验收', { code: 'card_archived', current });
+    }
+    if (current.assignee !== null && actor === current.assignee) {
+      throw DomainError.forbidden('作者不能验收自己的卡片（actor 不能等于 assignee）', {
+        code: 'self_review_forbidden',
+        cardId,
+        assignee: current.assignee,
+      });
+    }
+    const latest = repo.latestActivity(boardId, cardId);
+    if (!latest || latest.action !== 'submitted') {
+      throw DomainError.conflict('卡片最近一次活动不是提交，不能验收', {
+        code: 'submit_required',
+        cardId,
+        latestAction: latest?.action ?? null,
+      });
+    }
+    const attempt = Math.max(1, repo.countActivity(boardId, cardId, 'submitted'));
+    const evidenceRefs = input.evidenceRefs ?? [];
+    const now = this.nowIso();
+    const reviewed = withTransaction(store.db, () => {
+      if (input.verdict === 'accepted') {
+        const cardsById = new Map(repo.listCards(boardId, true).map((card) => [card.id, card]));
+        const blockers = this.incompleteDeps(cardsById, current.deps);
+        if (blockers.length > 0) {
+          throw DomainError.conflict('依赖未完成，不能验收通过', {
+            code: 'dependency_incomplete',
+            blockers: blockers.map((card) => ({ id: card.id, title: card.title, status: card.status })),
+          });
+        }
+        const column = this.namedColumn(repo, store, boardId, DONE_COLUMN_NAME, {}, actor);
+        const order = this.appendOrderInColumn(repo, store, boardId, column.id, cardId, current.columnId);
+        const next = repo.updateCard(
+          cardId,
+          { status: 'done', columnId: column.id, ...(order === undefined ? {} : { order }) },
+          now,
+        );
+        if (!next) throw DomainError.notFound(`卡片不存在: ${cardId}`, { cardId });
+        this.recordActivity(
+          store,
+          repo,
+          next,
+          'reviewed',
+          actor,
+          { verdict: 'accepted', note: input.note, evidenceRefs, attempt },
+          now,
+        );
+        return next;
+      }
+
+      const reviewColumn = this.reviewColumn(repo, store, boardId, actor);
+      const column = this.namedColumn(
+        repo,
+        store,
+        boardId,
+        DOING_COLUMN_NAME,
+        { beforeColumnId: reviewColumn.id },
+        actor,
+      );
+      const order = this.appendOrderInColumn(repo, store, boardId, column.id, cardId, current.columnId);
+      const next = repo.updateCard(
+        cardId,
+        { status: 'open', columnId: column.id, ...(order === undefined ? {} : { order }) },
+        now,
+      );
+      if (!next) throw DomainError.notFound(`卡片不存在: ${cardId}`, { cardId });
+      this.recordActivity(
+        store,
+        repo,
+        next,
+        'reviewed',
+        actor,
+        { verdict: 'rejected', note: input.note, evidenceRefs, attempt: attempt + 1 },
+        now,
+      );
+      return next;
+    });
+    if (input.verdict === 'accepted') this.enqueueSessionEnd(project, reviewed);
+    this.deps.logger.info('card reviewed', {
+      project: slug,
+      boardId,
+      cardId,
+      actor,
+      verdict: input.verdict,
+      attempt,
+      rev: reviewed.rev,
+    });
+    return reviewed;
+  }
+
   archiveCard(slug: string, boardId: string, cardId: string, raw: unknown): Card {
     const input = parse(CardArchiveSchema, raw);
     return this.updateCard(slug, boardId, cardId, { ...input, archived: true });
@@ -632,6 +818,127 @@ export class BoardService {
       action,
       actor,
       ...detail,
+    });
+  }
+
+  /**
+   * 目标列里追加卡片的 order：同列保持原序（返回 undefined）；
+   * 跨列取列尾，间隙耗尽会重排一次并写 `board/reordered`。
+   */
+  private appendOrderInColumn(
+    repo: BoardRepository,
+    store: ProjectStore,
+    boardId: string,
+    columnId: string,
+    cardId: string,
+    currentColumnId: string,
+  ): number | undefined {
+    if (columnId === currentColumnId) return undefined;
+    const siblings = repo.listCardsInColumn(columnId).filter((card) => card.id !== cardId);
+    const plan = this.planCardOrder(repo, columnId, siblings, siblings.length, cardId);
+    if (plan.reordered > 0) {
+      store.appendEvent('board/reordered', { boardId, columnId, scope: 'card', count: plan.reordered });
+    }
+    return plan.order;
+  }
+
+  /** 评审列：优先「待评审」，其次「待验收」，都没有则在「已完成」之前建「待验收」。 */
+  private reviewColumn(repo: BoardRepository, store: ProjectStore, boardId: string, actor: string): BoardColumn {
+    const columns = repo.listColumns(boardId);
+    for (const name of REVIEW_COLUMN_NAMES) {
+      const found = columns.find((column) => column.name === name);
+      if (found) return found;
+    }
+    const done = columns.find((column) => column.name === DONE_COLUMN_NAME);
+    return this.insertColumnAt(
+      repo,
+      store,
+      boardId,
+      REVIEW_COLUMN_FALLBACK_NAME,
+      done === undefined ? {} : { beforeColumnId: done.id },
+      actor,
+    );
+  }
+
+  /** 按名字取列，缺失时在指定位置创建（验收目标列兜底）。 */
+  private namedColumn(
+    repo: BoardRepository,
+    store: ProjectStore,
+    boardId: string,
+    name: string,
+    position: { beforeColumnId?: string; afterColumnId?: string },
+    actor: string,
+  ): BoardColumn {
+    const found = repo.listColumns(boardId).find((column) => column.name === name);
+    if (found) return found;
+    return this.insertColumnAt(repo, store, boardId, name, position, actor);
+  }
+
+  private insertColumnAt(
+    repo: BoardRepository,
+    store: ProjectStore,
+    boardId: string,
+    name: string,
+    position: { beforeColumnId?: string; afterColumnId?: string },
+    actor: string,
+  ): BoardColumn {
+    const columns = repo.listColumns(boardId);
+    const plan = this.planColumnOrder(repo, boardId, columns, position, null);
+    if (plan.reordered > 0) {
+      store.appendEvent('board/reordered', { boardId, scope: 'column', count: plan.reordered });
+    }
+    const created = repo.insertColumn({
+      id: randomUUID(),
+      boardId,
+      name,
+      order: plan.order,
+      createdAt: this.nowIso(),
+    });
+    store.appendEvent('board/column_added', {
+      boardId,
+      columnId: created.id,
+      name: created.name,
+      order: created.order,
+      actor,
+    });
+    this.deps.logger.info('board column created', { boardId, columnId: created.id, name, actor });
+    return created;
+  }
+
+  /** 人工操作者：`user` / `human` 或项目里登记的人工账号；其余按工人处理。 */
+  private isHumanActor(project: Project, store: ProjectStore, actor: string): boolean {
+    if (actor === 'user' || actor === 'human') return true;
+    return createHumanRepository(store.db, project.id).find(actor) !== undefined;
+  }
+
+  /** D3 门禁：工人置 done 之前必须已有 accepted review。 */
+  private requireAcceptedReview(repo: BoardRepository, boardId: string, cardId: string): void {
+    const latestReview = repo.latestActivity(boardId, cardId, 'reviewed');
+    if (latestReview?.detail.verdict === 'accepted') return;
+    throw DomainError.conflict(
+      '工人不能直接把卡片置为 done：需先 board_submit_card 提交、由他人 board_review_card 验收通过',
+      {
+        code: 'review_required',
+        cardId,
+        latestVerdict: typeof latestReview?.detail.verdict === 'string' ? latestReview.detail.verdict : null,
+      },
+    );
+  }
+
+  /**
+   * 验收通过后的收尾调用点（D6/D8）。
+   *
+   * C1 只保留调用点与参数形状：`session_end` 指令枚举、`phase_done`、
+   * runner 按 kind 分支、manager 延迟 end 全部由 C3 实现；这里不做副作用。
+   */
+  private enqueueSessionEnd(project: Project, card: Card): void {
+    if (card.assignee === null) return;
+    this.deps.logger.info('card accepted; session_end pending (C3)', {
+      project: project.slug,
+      boardId: card.boardId,
+      cardId: card.id,
+      workerId: card.assignee,
+      reason: `card:${card.id}`,
     });
   }
 

@@ -486,3 +486,321 @@ describe('看板与卡片 CAS（T5.1/T5.2）', () => {
     });
   });
 });
+
+/* ---------------- C1：提交 / 验收（doc/plan/acceptance-handoff.md §3） ---------------- */
+
+function submitCard(
+  service: StartedService,
+  boardId: string,
+  cardId: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  return api(service, `/v1/projects/demo/boards/${boardId}/cards/${cardId}/submit`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+function reviewCard(
+  service: StartedService,
+  boardId: string,
+  cardId: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  return api(service, `/v1/projects/demo/boards/${boardId}/cards/${cardId}/review`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+function latestActivity(detail: BoardDetail, cardId: string): CardActivity | undefined {
+  return detail.activity.find((item) => item.cardId === cardId);
+}
+
+const evidence = {
+  commit: 'abc1234',
+  files: ['packages/shared/src/board.ts'],
+  verification: ['pnpm vitest run packages/service/test/board.test.ts → 通过'],
+  unverified: [] as string[],
+};
+
+describe('卡片提交与验收（C1：提交 ≠ 完成）', () => {
+  it('提交证据必填；进「待验收」且位于「已完成」之前；status 仍 open', async () => {
+    const service = await start(tempHome());
+    await createProject(service);
+    const board = await createBoard(service);
+    const alice = await createWorker(service, 'Alice');
+    const card = await createCard(service, board.id, { title: '待提交', assignee: alice.id, detail: '## 目标\n做点什么' });
+
+    // 缺 verification → 400，列不变。
+    const missing = await submitCard(service, board.id, card.id, {
+      rev: 1,
+      evidence: { files: ['a.ts'], unverified: [] },
+      actor: alice.id,
+    });
+    expect(missing.status).toBe(400);
+
+    const response = await submitCard(service, board.id, card.id, { rev: 1, evidence, actor: alice.id });
+    expect(response.status).toBe(200);
+    const submitted = (await response.json()) as Card;
+    expect(submitted.status).toBe('open');
+    expect(submitted.rev).toBe(2);
+
+    const detail = await boardDetail(service, board.id);
+    expect(detail.columns.map((column) => column.name)).toEqual(['待办', '进行中', '待验收', '已完成']);
+    const review = columnByName(detail, '待验收');
+    const done = columnByName(detail, '已完成');
+    expect(review.order).toBeGreaterThan(columnByName(detail, '进行中').order);
+    expect(review.order).toBeLessThan(done.order);
+    expect(detail.cards.find((item) => item.id === card.id)?.columnId).toBe(review.id);
+
+    const after = detail.cards.find((item) => item.id === card.id);
+    expect(after?.detail).toContain('## 提交证据');
+    expect(after?.detail).toContain('- commit：abc1234');
+    expect(after?.detail).toContain('  - packages/shared/src/board.ts');
+    expect(after?.detail).toContain('  - pnpm vitest run packages/service/test/board.test.ts → 通过');
+    expect(after?.detail).toContain('- 未验证：无');
+    expect(after?.detail).toContain('## 目标');
+
+    const submittedActivity = latestActivity(detail, card.id);
+    expect(submittedActivity?.action).toBe('submitted');
+    expect(submittedActivity?.detail).toMatchObject({ evidence });
+  });
+
+  it('已有「待评审」列时复用它，不新建「待验收」', async () => {
+    const service = await start(tempHome());
+    await createProject(service);
+    const board = await createBoard(service, { name: '评审板', columns: ['待办', '进行中', '待评审', '已完成'] });
+    const alice = await createWorker(service, 'Alice');
+    const card = await createCard(service, board.id, { title: '复用评审列', assignee: alice.id });
+
+    const response = await submitCard(service, board.id, card.id, { rev: 1, evidence, actor: alice.id });
+    expect(response.status).toBe(200);
+    const detail = await boardDetail(service, board.id);
+    expect(detail.columns.map((column) => column.name)).toEqual(['待办', '进行中', '待评审', '已完成']);
+    expect(((await response.json()) as Card).columnId).toBe(columnByName(detail, '待评审').id);
+  });
+
+  it('accept：status=done + 移「已完成」+ reviewed(attempt=1)', async () => {
+    const service = await start(tempHome());
+    await createProject(service);
+    const board = await createBoard(service);
+    const alice = await createWorker(service, 'Alice');
+    const bob = await createWorker(service, 'Bob');
+    const card = await createCard(service, board.id, { title: '可验收', assignee: alice.id });
+    const submitted = (await (
+      await submitCard(service, board.id, card.id, { rev: 1, evidence, actor: alice.id })
+    ).json()) as Card;
+
+    const response = await reviewCard(service, board.id, card.id, {
+      rev: submitted.rev,
+      verdict: 'accepted',
+      note: '边界用例已覆盖',
+      evidenceRefs: ['activity:submitted'],
+      actor: bob.id,
+    });
+    expect(response.status).toBe(200);
+    const reviewed = (await response.json()) as Card;
+    expect(reviewed.status).toBe('done');
+    expect(reviewed.rev).toBe(submitted.rev + 1);
+
+    const detail = await boardDetail(service, board.id);
+    expect(reviewed.columnId).toBe(columnByName(detail, '已完成').id);
+    const activity = latestActivity(detail, card.id);
+    expect(activity?.action).toBe('reviewed');
+    expect(activity?.detail).toMatchObject({
+      verdict: 'accepted',
+      note: '边界用例已覆盖',
+      evidenceRefs: ['activity:submitted'],
+      attempt: 1,
+    });
+  });
+
+  it('reject：回「进行中」+ reviewed(attempt=2)；未重新提交不能再次验收；再提交证据替换不重复', async () => {
+    const service = await start(tempHome());
+    await createProject(service);
+    const board = await createBoard(service);
+    const alice = await createWorker(service, 'Alice');
+    const bob = await createWorker(service, 'Bob');
+    const card = await createCard(service, board.id, { title: '会打回', assignee: alice.id });
+    const first = (await (
+      await submitCard(service, board.id, card.id, { rev: 1, evidence, actor: alice.id })
+    ).json()) as Card;
+
+    const rejectedResponse = await reviewCard(service, board.id, card.id, {
+      rev: first.rev,
+      verdict: 'rejected',
+      note: '缺边界用例',
+      actor: bob.id,
+    });
+    expect(rejectedResponse.status).toBe(200);
+    const rejected = (await rejectedResponse.json()) as Card;
+    expect(rejected.status).toBe('open');
+
+    const afterReject = await boardDetail(service, board.id);
+    expect(rejected.columnId).toBe(columnByName(afterReject, '进行中').id);
+    expect(latestActivity(afterReject, card.id)?.detail).toMatchObject({
+      verdict: 'rejected',
+      note: '缺边界用例',
+      attempt: 2,
+    });
+
+    // 最近一次活动是 reviewed，不是 submitted → 不能直接再次验收。
+    const skipped = await reviewCard(service, board.id, card.id, {
+      rev: rejected.rev,
+      verdict: 'accepted',
+      note: '跳过提交',
+      actor: bob.id,
+    });
+    expect(skipped.status).toBe(409);
+    expect(((await skipped.json()) as { error: { details: { code: string } } }).error.details.code).toBe(
+      'submit_required',
+    );
+
+    // 返工后重新提交：证据段替换（只剩一段、旧内容被换掉）。
+    const secondEvidence = {
+      ...evidence,
+      commit: 'def5678',
+      files: ['packages/service/src/domain/board.ts'],
+      unverified: ['未跑全量 e2e'],
+    };
+    const second = (await (
+      await submitCard(service, board.id, card.id, {
+        rev: rejected.rev,
+        evidence: secondEvidence,
+        actor: alice.id,
+      })
+    ).json()) as Card;
+    const afterResubmit = await boardDetail(service, board.id);
+    const detailText = afterResubmit.cards.find((item) => item.id === card.id)?.detail ?? '';
+    expect(detailText.split('## 提交证据')).toHaveLength(2);
+    expect(detailText).toContain('- commit：def5678');
+    expect(detailText).not.toContain('- commit：abc1234');
+    expect(detailText).toContain('- 未验证：\n  - 未跑全量 e2e');
+
+    const acceptedResponse = await reviewCard(service, board.id, card.id, {
+      rev: second.rev,
+      verdict: 'accepted',
+      note: '通过',
+      actor: bob.id,
+    });
+    expect(acceptedResponse.status).toBe(200);
+    const accepted = (await acceptedResponse.json()) as Card;
+    expect(accepted.status).toBe('done');
+    const finalDetail = await boardDetail(service, board.id);
+    expect(latestActivity(finalDetail, card.id)?.detail).toMatchObject({
+      verdict: 'accepted',
+      attempt: 2,
+    });
+  });
+
+  it('作者不能自验：actor === assignee → 403 self_review_forbidden', async () => {
+    const service = await start(tempHome());
+    await createProject(service);
+    const board = await createBoard(service);
+    const alice = await createWorker(service, 'Alice');
+    const card = await createCard(service, board.id, { title: '自验被拒', assignee: alice.id });
+    const submitted = (await (
+      await submitCard(service, board.id, card.id, { rev: 1, evidence, actor: alice.id })
+    ).json()) as Card;
+
+    const response = await reviewCard(service, board.id, card.id, {
+      rev: submitted.rev,
+      verdict: 'accepted',
+      note: '自己说自己行',
+      actor: alice.id,
+    });
+    expect(response.status).toBe(403);
+    expect(((await response.json()) as { error: { details: { code: string } } }).error.details.code).toBe(
+      'self_review_forbidden',
+    );
+
+    const detail = await boardDetail(service, board.id);
+    const unchanged = detail.cards.find((item) => item.id === card.id);
+    expect(unchanged?.status).toBe('open');
+    expect(unchanged?.rev).toBe(submitted.rev);
+    expect(latestActivity(detail, card.id)?.action).toBe('submitted');
+  });
+
+  it('没提交不能验收（最近一次活动不是 submitted）', async () => {
+    const service = await start(tempHome());
+    await createProject(service);
+    const board = await createBoard(service);
+    const alice = await createWorker(service, 'Alice');
+    const bob = await createWorker(service, 'Bob');
+    const card = await createCard(service, board.id, { title: '直接验收', assignee: alice.id });
+
+    const neverSubmitted = await reviewCard(service, board.id, card.id, {
+      rev: 1,
+      verdict: 'accepted',
+      note: '跳步',
+      actor: bob.id,
+    });
+    expect(neverSubmitted.status).toBe(409);
+    expect(
+      ((await neverSubmitted.json()) as { error: { details: { code: string } } }).error.details.code,
+    ).toBe('submit_required');
+
+    // 提交后又被移动：最近一次活动是 moved，仍不能验收。
+    const submitted = (await (
+      await submitCard(service, board.id, card.id, { rev: 1, evidence: { ...evidence, unverified: [] }, actor: alice.id })
+    ).json()) as Card;
+    const detail = await boardDetail(service, board.id);
+    const todo = columnByName(detail, '待办');
+    const moved = await moveCard(service, board.id, card.id, { rev: submitted.rev, columnId: todo.id, actor: alice.id });
+    expect(moved.status).toBe(200);
+    const movedCard = (await moved.json()) as Card;
+    const blocked = await reviewCard(service, board.id, card.id, {
+      rev: movedCard.rev,
+      verdict: 'accepted',
+      note: '不是提交后直接验收',
+      actor: bob.id,
+    });
+    expect(blocked.status).toBe(409);
+    expect(((await blocked.json()) as { error: { details: { code: string } } }).error.details.code).toBe(
+      'submit_required',
+    );
+  });
+
+  it('工人直接置 done 被拒；人工（actor=user）可直接 done；被拒后也不能绕过', async () => {
+    const service = await start(tempHome());
+    await createProject(service);
+    const board = await createBoard(service);
+    const alice = await createWorker(service, 'Alice');
+    const bob = await createWorker(service, 'Bob');
+    const card = await createCard(service, board.id, { title: '不许跳步', assignee: alice.id });
+
+    const direct = await patchCard(service, board.id, card.id, { rev: 1, status: 'done', actor: alice.id });
+    expect(direct.status).toBe(409);
+    expect(((await direct.json()) as { error: { details: { code: string } } }).error.details.code).toBe(
+      'review_required',
+    );
+
+    // 被 reject 之后仍未 accepted，工人再直接 done 还是拒绝。
+    const submitted = (await (
+      await submitCard(service, board.id, card.id, { rev: 1, evidence, actor: alice.id })
+    ).json()) as Card;
+    const rejected = (await (
+      await reviewCard(service, board.id, card.id, {
+        rev: submitted.rev,
+        verdict: 'rejected',
+        note: '还不行',
+        actor: bob.id,
+      })
+    ).json()) as Card;
+    const afterReject = await patchCard(service, board.id, card.id, {
+      rev: rejected.rev,
+      status: 'done',
+      actor: alice.id,
+    });
+    expect(afterReject.status).toBe(409);
+    expect(((await afterReject.json()) as { error: { details: { code: string } } }).error.details.code).toBe(
+      'review_required',
+    );
+
+    // 人工验收放行（actor=user）。
+    const human = await patchCard(service, board.id, card.id, { rev: rejected.rev, status: 'done', actor: 'user' });
+    expect(human.status).toBe(200);
+    expect(((await human.json()) as Card).status).toBe('done');
+  });
+});

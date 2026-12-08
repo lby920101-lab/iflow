@@ -225,6 +225,10 @@ export interface BoardRepository {
 
   insertActivity(activity: NewActivity): CardActivity;
   listActivity(boardId: string, limit: number, cardId?: string): CardActivity[];
+  /** 单卡最近一次活动（可按动作过滤）；没有返回 undefined。 */
+  latestActivity(boardId: string, cardId: string, action?: CardAction): CardActivity | undefined;
+  /** 单卡某类活动计数（验收 attempt 用）。 */
+  countActivity(boardId: string, cardId: string, action: CardAction): number;
 }
 
 export function createBoardRepository(db: DatabaseSync, projectId: string): BoardRepository {
@@ -512,6 +516,34 @@ export function createBoardRepository(db: DatabaseSync, projectId: string): Boar
             )
             .all(boardId, projectId, limit) as unknown as ActivityRow[]);
       return rows.map(toActivity);
+    },
+    countActivity: (boardId, cardId, action) => {
+      const row = db
+        .prepare(
+          `SELECT COUNT(*) AS count FROM card_activity
+            WHERE board_id = ? AND project_id = ? AND card_id = ? AND action = ?`,
+        )
+        .get(boardId, projectId, cardId, action) as unknown as { count: number };
+      return Number(row.count);
+    },
+    latestActivity: (boardId, cardId, action) => {
+      const row =
+        action === undefined
+          ? (db
+              .prepare(
+                `SELECT * FROM card_activity
+                  WHERE board_id = ? AND project_id = ? AND card_id = ?
+                  ORDER BY at DESC, rowid DESC LIMIT 1`,
+              )
+              .get(boardId, projectId, cardId) as unknown as ActivityRow | undefined)
+          : (db
+              .prepare(
+                `SELECT * FROM card_activity
+                  WHERE board_id = ? AND project_id = ? AND card_id = ? AND action = ?
+                  ORDER BY at DESC, rowid DESC LIMIT 1`,
+              )
+              .get(boardId, projectId, cardId, action) as unknown as ActivityRow | undefined);
+      return row ? toActivity(row) : undefined;
     },
   };
 }
