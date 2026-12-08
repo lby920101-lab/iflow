@@ -97,7 +97,7 @@ export class BoardService {
       projects: ProjectService;
       dispatch: DispatchService;
       logger: Logger;
-      /** 验收通过后给 assignee 入队 `session_end`；缺省时只记日志（单测/降级）。 */
+      /** 验收通过后给**最近一次提交人**入队 `session_end`；缺省时只记日志（单测/降级）。 */
       commands?: CommandService;
     },
     options: BoardServiceOptions = {},
@@ -725,7 +725,7 @@ export class BoardService {
       );
       return next;
     });
-    if (input.verdict === 'accepted') this.enqueueSessionEnd(project, reviewed);
+    if (input.verdict === 'accepted') this.enqueueSessionEnd(project, reviewed, latest.actor);
     this.deps.logger.info('card reviewed', {
       project: slug,
       boardId,
@@ -948,13 +948,14 @@ export class BoardService {
   }
 
   /**
-   * 验收通过后的收尾（D6/D8）：给 assignee 入队 `session_end` 指令。
+   * 验收通过后的收尾（D6/D8）：给**最近一次提交人**入队 `session_end` 指令。
    *
+   * 不能用当前 assignee：提交后会把卡改派给 reviewer 去验收，按 assignee 会关掉
+   * 评审会话。作者的唯一来源是最近一次 `submitted` 活动的 actor（与 D3 同源）。
    * 复用现有 `dispatch_command` 列/表，不加字段；`reason='card:<id>'` 供插件
    * 判断会话 taskRef 是否匹配。入队失败不回滚验收（卡已 done），只记错误日志。
    */
-  private enqueueSessionEnd(project: Project, card: Card): void {
-    if (card.assignee === null) return;
+  private enqueueSessionEnd(project: Project, card: Card, workerId: string): void {
     const reason = `card:${card.id}`;
     const commands = this.deps.commands;
     if (!commands) {
@@ -962,14 +963,14 @@ export class BoardService {
         project: project.slug,
         boardId: card.boardId,
         cardId: card.id,
-        workerId: card.assignee,
+        workerId,
         reason,
       });
       return;
     }
     try {
       const command = commands.enqueue(project.slug, {
-        workerId: card.assignee,
+        workerId,
         kind: 'session_end',
         reason,
       });
@@ -978,7 +979,7 @@ export class BoardService {
         project: project.slug,
         boardId: card.boardId,
         cardId: card.id,
-        workerId: card.assignee,
+        workerId,
         commandId: command.id,
         reason,
       });
@@ -987,7 +988,7 @@ export class BoardService {
         project: project.slug,
         boardId: card.boardId,
         cardId: card.id,
-        workerId: card.assignee,
+        workerId,
         reason,
         error: error instanceof Error ? error.message : String(error),
       });

@@ -618,7 +618,7 @@ describe('卡片提交与验收（C1：提交 ≠ 完成）', () => {
     });
   });
 
-  it('accept 给 assignee 入队 session_end（reason=card:<id>）；reject 不入队', async () => {
+  it('accept 给提交人入队 session_end（reason=card:<id>）；reject 不入队', async () => {
     const service = await start(tempHome());
     await createProject(service);
     const board = await createBoard(service);
@@ -736,6 +736,21 @@ describe('卡片提交与验收（C1：提交 ≠ 完成）', () => {
     expect(reviewed.status).toBe('done');
     const finalDetail = await boardDetail(service, board.id);
     expect(latestActivity(finalDetail, card.id)?.detail).toMatchObject({ verdict: 'accepted', attempt: 1 });
+
+    // D6：收尾指令发给提交人 alice，而不是当前 assignee（评审人 bob）。
+    const submitterQueue = await api(service, `/v1/projects/demo/commands?workerId=${alice.id}&waitMs=0`);
+    expect(submitterQueue.status).toBe(200);
+    const { items } = (await submitterQueue.json()) as { items: DispatchCommand[] };
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      workerId: alice.id,
+      kind: 'session_end',
+      reason: `card:${card.id}`,
+      status: 'delivered',
+    });
+    // 评审人 bob 的会话不能被收尾。
+    const reviewerQueue = await api(service, `/v1/projects/demo/commands?workerId=${bob.id}&waitMs=0`);
+    expect(reviewerQueue.status).toBe(204);
   });
 
   it('reject：回「进行中」+ reviewed(attempt=2)；未重新提交不能再次验收；再提交证据替换不重复', async () => {
