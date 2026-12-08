@@ -126,5 +126,5 @@ person_days: 2
 - 评审列名：优先「待评审」，其次「待验收」；都改名会导致找不到 → 报错并提示，不静默回退。
 - 门禁误伤人工流程 → `actor=user`/human 放行。
 - `session_end` 与 perTask 切换重复 end → `end` 幂等。
-- 工人忘记 submit → 工具描述 + 技能约定 + review 工具拒绝未提交卡。
+- 工人忘记 submit → 工具描述 + 技能约定 + review 工具拒绝未提交卡。（实测已发生 2 次：C2 rev6、C3 首提均为「手动移列」缺 `submitted`，C4 必须验这条。）
 - 索引说明：`doc/plan/phases/README.md` 尚未补 P16/P17，本文件先独立存在，待补齐后并入阶段索引。
