@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import type { Dirent } from 'node:fs';
 import path from 'node:path';
-import type { Project, Worker } from '@iflow/shared';
+import type { Card, Project, Worker } from '@iflow/shared';
 import { createBoardRepository } from '../store/board.js';
 import { createChannelRepository } from '../store/channels.js';
 import { createWikiRepository } from '../store/wiki.js';
@@ -15,12 +15,16 @@ import type { ProjectStore } from '../store/project.js';
  * 否则新会话只能重新翻文件、重新探索——那比重读历史更贵。
  *
  * 约束：
- * - 只读已结构化的数据（卡 / wiki 索引 / 频道最近 5 条 / 文件清单），不调用模型；
- * - 总预算 6,000 字符（中文约 1–1.5 字符/token，≈4k tokens），分段裁剪顺序 文件→频道→wiki→卡；
+ * - 只读已结构化的数据（卡 / 上次打回 / wiki 索引 / 频道最近 5 条 / 文件清单），不调用模型；
+ * - 总预算 6,000 字符（中文约 1–1.5 字符/token，≈4k tokens），分段裁剪顺序
+ *   文件→频道→wiki→rework（卡段不裁，卡段本身超限直接 `skipped`）；
  * - 只剩卡段仍超限 → 返回 `skipped`，调用方**不要**切会话。
  */
+export type BootstrapSectionKey = 'card' | 'rework' | 'wiki' | 'channel' | 'files';
+
 export interface BootstrapSectionSizes {
   card: number;
+  rework: number;
   wiki: number;
   channel: number;
   files: number;
@@ -41,6 +45,8 @@ export interface BootstrapSkipped {
 export interface BootstrapLimits {
   total: number;
   card: number;
+  /** 「上次打回」段上限（契约 §3.3）。 */
+  rework: number;
   wiki: number;
   channel: number;
   files: number;
@@ -50,6 +56,7 @@ export interface BootstrapLimits {
 export const DEFAULT_BOOTSTRAP_LIMITS: BootstrapLimits = {
   total: 6_000,
   card: 1_500,
+  rework: 600,
   wiki: 1_200,
   channel: 600,
   files: 700,
@@ -113,18 +120,9 @@ export function buildBootstrap(args: {
 }): BootstrapResult | BootstrapSkipped {
   const limits = args.limits ?? DEFAULT_BOOTSTRAP_LIMITS;
   const refs = parseTaskKey(args.taskKey);
-  const truncated: string[] = [];
-  const sections: BootstrapSectionSizes = { card: 0, wiki: 0, channel: 0, files: 0 };
 
   const card = renderCard(args.store, args.project.id, refs, limits);
   if (card.rawLength > limits.total) return { skipped: 'card_too_long' };
-
-  const parts: Record<'card' | 'wiki' | 'channel' | 'files', string> = {
-    card: card.text,
-    wiki: renderWikiIndex(args.store, args.project.id, limits),
-    channel: renderChannel(args.store, args.project.id, refs, limits),
-    files: renderFileList(args.worker.workspacePath, limits),
-  };
 
   const header = truncate(
     '# 开工引导（自动生成，≤6000 字符）\n' +
@@ -134,23 +132,62 @@ export function buildBootstrap(args: {
     limits.header,
   );
 
+  const assembled = assembleBootstrap(
+    header,
+    {
+      card: card.text,
+      rework: card.card ? renderRework(args.store, args.project.id, card.card, limits) : '',
+      wiki: renderWikiIndex(args.store, args.project.id, limits),
+      channel: renderChannel(args.store, args.project.id, refs, limits),
+      files: renderFileList(args.worker.workspacePath, limits),
+    },
+    limits.total,
+  );
+
+  return {
+    text: assembled.body,
+    chars: assembled.body.length,
+    estTokens: Math.ceil(assembled.body.length / 1.5),
+    sections: assembled.sections,
+    truncated: assembled.truncated,
+  };
+}
+
+/**
+ * 按「文件 → 频道 → wiki → rework」顺序丢段，卡段永不丢。
+ *
+ * 抽成纯函数是为了让裁剪顺序可单测（真实数据下默认预算通常不会触发裁剪）。
+ * 段顺序固定为 卡 → rework → wiki → 频道 → 文件；rework 比 wiki 后删。
+ */
+export function assembleBootstrap(
+  header: string,
+  input: Record<BootstrapSectionKey, string>,
+  totalLimit: number,
+): { body: string; sections: BootstrapSectionSizes; truncated: BootstrapSectionKey[] } {
+  const parts = { ...input };
+  const truncated: BootstrapSectionKey[] = [];
   const total = (): number =>
     header.length + Object.values(parts).reduce((sum, part) => sum + part.length, 0) + 16;
-  for (const key of ['files', 'channel', 'wiki'] as const) {
-    if (total() <= limits.total) break;
+  for (const key of ['files', 'channel', 'wiki', 'rework'] as const) {
+    if (total() <= totalLimit) break;
     if (parts[key].length === 0) continue;
     parts[key] = '';
     truncated.push(key);
   }
-
-  const body = [header, parts.card, parts.wiki, parts.channel, parts.files]
+  const body = [header, parts.card, parts.rework, parts.wiki, parts.channel, parts.files]
     .filter((part) => part.trim().length > 0)
     .join('\n\n');
-  sections.card = parts.card.length;
-  sections.wiki = parts.wiki.length;
-  sections.channel = parts.channel.length;
-  sections.files = parts.files.length;
-  return { text: body, chars: body.length, estTokens: Math.ceil(body.length / 1.5), sections, truncated };
+  return {
+    body,
+    sections: {
+      card: parts.card.length,
+      rework: parts.rework.length,
+      wiki: parts.wiki.length,
+      channel: parts.channel.length,
+      files: parts.files.length,
+    },
+    truncated,
+  };
 }
 
 function renderCard(
@@ -158,7 +195,7 @@ function renderCard(
   projectId: string,
   refs: TaskRefs,
   limits: BootstrapLimits,
-): { text: string; rawLength: number } {
+): { text: string; rawLength: number; card?: Card } {
   if (!refs.cardId) return { text: '', rawLength: 0 };
   const card = createBoardRepository(store.db, projectId).findCard(refs.cardId);
   if (!card) return { text: '', rawLength: 0 };
@@ -166,7 +203,55 @@ function renderCard(
   return {
     text: `## 当前任务卡（${card.id}）\n状态：${card.status}；标题：${card.title}\n${detail}`,
     rawLength: card.title.length + card.detail.length,
+    card,
   };
+}
+
+/**
+ * 「上次打回」段（acceptance-handoff §3.3）：仅当卡仍 open 且最近一次 `reviewed` 为
+ * rejected 时渲染 attempt / 原因 / 证据指针；不贴旧对话。段上限 600 字符，
+ * 超限时优先保留原因（先截断证据指针，再截断原因）。
+ */
+function renderRework(store: ProjectStore, projectId: string, card: Card, limits: BootstrapLimits): string {
+  const limit = limits.rework;
+  if (limit <= 0) return '';
+  if (card.status !== 'open') return '';
+  const review = createBoardRepository(store.db, projectId).latestActivity(card.boardId, card.id, 'reviewed');
+  if (!review || review.detail.verdict !== 'rejected') return '';
+
+  const rawAttempt = review.detail.attempt;
+  const attempt =
+    typeof rawAttempt === 'number' && Number.isFinite(rawAttempt) && rawAttempt > 0 ? Math.trunc(rawAttempt) : 1;
+  const rawNote = typeof review.detail.note === 'string' ? review.detail.note : '';
+  const note = rawNote.replace(/\s+/g, ' ').trim() || '（验收人未填写原因）';
+  const refs = Array.isArray(review.detail.evidenceRefs)
+    ? review.detail.evidenceRefs
+        .filter((ref): ref is string => typeof ref === 'string')
+        .map((ref) => ref.replace(/\s+/g, ' ').trim())
+        .filter((ref) => ref.length > 0)
+    : [];
+  const evidence = refs.length > 0 ? refs.join('、') : '无';
+
+  const header = `## 上次打回（第 ${attempt} 次尝试）`;
+  const reasonPrefix = '- 原因：';
+  const evidencePrefix = '- 证据：';
+  const join = (noteText: string, evidenceText: string | null): string =>
+    [header, `${reasonPrefix}${noteText}`, ...(evidenceText === null ? [] : [`${evidencePrefix}${evidenceText}`])].join(
+      '\n',
+    );
+
+  const full = join(note, evidence);
+  if (full.length <= limit) return full;
+
+  // 原因必须保留：先给原因腾空间，剩余预算再放证据指针。
+  const reasonBase = header.length + 1 + reasonPrefix.length;
+  const noteBudget = limit - reasonBase;
+  if (noteBudget <= 0) return truncate(header, limit);
+  const noteText = truncate(note, noteBudget);
+  const reasonOnly = join(noteText, null);
+  const evidenceBudget = limit - reasonOnly.length - 1 - evidencePrefix.length;
+  if (evidenceBudget <= 0) return reasonOnly;
+  return join(noteText, truncate(evidence, evidenceBudget));
 }
 
 function renderWikiIndex(store: ProjectStore, projectId: string, limits: BootstrapLimits): string {
