@@ -616,6 +616,55 @@ describe('卡片提交与验收（C1：提交 ≠ 完成）', () => {
     });
   });
 
+  it('提交后改派 reviewer：评审人可验收，提交人自验仍被拒（作者按提交人判定）', async () => {
+    const service = await start(tempHome());
+    await createProject(service);
+    const board = await createBoard(service);
+    const alice = await createWorker(service, 'Alice');
+    const bob = await createWorker(service, 'Bob');
+    const card = await createCard(service, board.id, { title: '改派后验收', assignee: alice.id });
+    const submitted = (await (
+      await submitCard(service, board.id, card.id, { rev: 1, evidence, actor: alice.id })
+    ).json()) as Card;
+
+    // 交接协议：提交后把 assignee 改派给评审人。改派是元数据，不应让提交失效。
+    const reassignedResponse = await patchCard(service, board.id, card.id, {
+      rev: submitted.rev,
+      assignee: bob.id,
+      actor: 'user',
+    });
+    expect(reassignedResponse.status).toBe(200);
+    const reassigned = (await reassignedResponse.json()) as Card;
+    expect(reassigned.assignee).toBe(bob.id);
+    const afterReassign = await boardDetail(service, board.id);
+    expect(latestActivity(afterReassign, card.id)?.action).toBe('assigned');
+
+    // 作者（提交人 alice）仍不能自验；即使当前 assignee 已不是 alice。
+    const selfReview = await reviewCard(service, board.id, card.id, {
+      rev: reassigned.rev,
+      verdict: 'accepted',
+      note: '作者自验',
+      actor: alice.id,
+    });
+    expect(selfReview.status).toBe(403);
+    expect(((await selfReview.json()) as { error: { details: { code: string } } }).error.details.code).toBe(
+      'self_review_forbidden',
+    );
+
+    // 评审人 bob（当前 assignee）不是提交人，可以验收。
+    const accepted = await reviewCard(service, board.id, card.id, {
+      rev: reassigned.rev,
+      verdict: 'accepted',
+      note: '改派后正常验收',
+      actor: bob.id,
+    });
+    expect(accepted.status).toBe(200);
+    const reviewed = (await accepted.json()) as Card;
+    expect(reviewed.status).toBe('done');
+    const finalDetail = await boardDetail(service, board.id);
+    expect(latestActivity(finalDetail, card.id)?.detail).toMatchObject({ verdict: 'accepted', attempt: 1 });
+  });
+
   it('reject：回「进行中」+ reviewed(attempt=2)；未重新提交不能再次验收；再提交证据替换不重复', async () => {
     const service = await start(tempHome());
     await createProject(service);

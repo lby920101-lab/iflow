@@ -227,6 +227,15 @@ export interface BoardRepository {
   listActivity(boardId: string, limit: number, cardId?: string): CardActivity[];
   /** 单卡最近一次活动（可按动作过滤）；没有返回 undefined。 */
   latestActivity(boardId: string, cardId: string, action?: CardAction): CardActivity | undefined;
+  /**
+   * 单卡最近一次「影响验收状态」的活动（按给定动作集合过滤）。
+   * 用于区分实质状态变更与改派/编辑等元数据变更；没有返回 undefined。
+   */
+  latestActivityAmong(
+    boardId: string,
+    cardId: string,
+    actions: readonly CardAction[],
+  ): CardActivity | undefined;
   /** 单卡某类活动计数（验收 attempt 用）。 */
   countActivity(boardId: string, cardId: string, action: CardAction): number;
 }
@@ -543,6 +552,18 @@ export function createBoardRepository(db: DatabaseSync, projectId: string): Boar
                   ORDER BY at DESC, rowid DESC LIMIT 1`,
               )
               .get(boardId, projectId, cardId, action) as unknown as ActivityRow | undefined);
+      return row ? toActivity(row) : undefined;
+    },
+    latestActivityAmong: (boardId, cardId, actions) => {
+      if (actions.length === 0) return undefined;
+      const placeholders = actions.map(() => '?').join(', ');
+      const row = db
+        .prepare(
+          `SELECT * FROM card_activity
+            WHERE board_id = ? AND project_id = ? AND card_id = ? AND action IN (${placeholders})
+            ORDER BY at DESC, rowid DESC LIMIT 1`,
+        )
+        .get(boardId, projectId, cardId, ...actions) as unknown as ActivityRow | undefined;
       return row ? toActivity(row) : undefined;
     },
   };

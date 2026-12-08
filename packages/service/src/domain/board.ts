@@ -67,6 +67,19 @@ type MutableCardPatch = {
 };
 
 /**
+ * 影响验收状态的卡片动作：这些动作发生后，旧的提交/验收结论不再代表当前状态。
+ * 改派（assigned）、改内容（updated）、改依赖（deps_changed）只是元数据，
+ * 不使提交失效——交接协议要求在提交后把 assignee 改派给评审人。
+ */
+const REVIEW_GATE_ACTIONS: readonly CardAction[] = [
+  'submitted',
+  'reviewed',
+  'moved',
+  'status_changed',
+  'archived',
+];
+
+/**
  * 看板域（P5 T5.1/T5.2）。
  *
  * - **CAS**：所有卡片写入必须带 `rev`；不匹配 → 409 + `details.current`（当前卡片），不静默覆盖。
@@ -611,8 +624,9 @@ export class BoardService {
   /**
    * 验收人给出结论（D3/D6）。
    *
-   * - `actor === assignee` 拒绝（作者不能自验）；
-   * - 只接受「最近一次活动为 `submitted`」的卡，防止跳过提交直接验收；
+   * - `actor` 等于最近一次提交人时拒绝（作者不能自验；提交后改派 assignee 不影响判定）；
+   * - 只接受「最近一次影响验收状态的活动为 `submitted`」的卡：改派/编辑不使提交失效，
+   *   但移动、状态变更、归档或已验收之后必须重新提交；
    * - accepted → `status=done` + 移「已完成」+ `reviewed(attempt)` + 入队 `session_end`（C3 实现）；
    * - rejected → `status=open` + 移「进行中」+ `reviewed(attempt+1)`。
    *
@@ -629,19 +643,23 @@ export class BoardService {
     if (current.archivedAt !== null) {
       throw DomainError.conflict('卡片已归档，不能验收', { code: 'card_archived', current });
     }
-    if (current.assignee !== null && actor === current.assignee) {
-      throw DomainError.forbidden('作者不能验收自己的卡片（actor 不能等于 assignee）', {
-        code: 'self_review_forbidden',
-        cardId,
-        assignee: current.assignee,
-      });
+    if (current.status === 'done') {
+      throw DomainError.conflict('卡片已完成，不能再次验收', { code: 'card_done', current });
     }
-    const latest = repo.latestActivity(boardId, cardId);
+    const latest = repo.latestActivityAmong(boardId, cardId, REVIEW_GATE_ACTIONS);
     if (!latest || latest.action !== 'submitted') {
-      throw DomainError.conflict('卡片最近一次活动不是提交，不能验收', {
+      throw DomainError.conflict('卡片最近一次影响验收状态的活动不是提交，不能验收', {
         code: 'submit_required',
         cardId,
         latestAction: latest?.action ?? null,
+      });
+    }
+    // 作者 = 最近一次提交人。提交后常把 assignee 改派给评审人，因此不能用当前 assignee 判定作者。
+    if (actor === latest.actor) {
+      throw DomainError.forbidden('作者不能验收自己的卡片（actor 不能等于提交人）', {
+        code: 'self_review_forbidden',
+        cardId,
+        author: latest.actor,
       });
     }
     const attempt = Math.max(1, repo.countActivity(boardId, cardId, 'submitted'));
@@ -911,15 +929,16 @@ export class BoardService {
     return createHumanRepository(store.db, project.id).find(actor) !== undefined;
   }
 
-  /** D3 门禁：工人置 done 之前必须已有 accepted review。 */
+  /** D3 门禁：工人置 done 之前，最近一次实质状态变更必须是 accepted review。 */
   private requireAcceptedReview(repo: BoardRepository, boardId: string, cardId: string): void {
-    const latestReview = repo.latestActivity(boardId, cardId, 'reviewed');
-    if (latestReview?.detail.verdict === 'accepted') return;
+    const latestReview = repo.latestActivityAmong(boardId, cardId, REVIEW_GATE_ACTIONS);
+    if (latestReview?.action === 'reviewed' && latestReview.detail.verdict === 'accepted') return;
     throw DomainError.conflict(
       '工人不能直接把卡片置为 done：需先 board_submit_card 提交、由他人 board_review_card 验收通过',
       {
         code: 'review_required',
         cardId,
+        latestAction: latestReview?.action ?? null,
         latestVerdict: typeof latestReview?.detail.verdict === 'string' ? latestReview.detail.verdict : null,
       },
     );

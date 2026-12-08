@@ -34,7 +34,7 @@ person_days: 2
 
 **D2 提交证据必填。** 结构化字段：commit、改动文件、验证命令与结果、未验证清单（可为空但必须显式）。渲染进卡 detail 的「提交证据」段；缺验证直接拒绝。
 
-**D3 验收人 ≠ 作者。** `board_review_card` 在服务端拒绝 `actor === assignee`；工人不能直接把卡置 `done`（除非已有 accepted review）。人工（`actor=user`/human）可直接置 `done`，视为人工验收。
+**D3 验收人 ≠ 作者。** `board_review_card` 在服务端拒绝 `actor ===` 最近一次 `submitted` 的 actor（提交人）。提交后把 `assignee` 改派给评审人不影响作者判定（改派只是元数据）。工人不能直接把卡置 `done`（除非最近一次实质状态变更是 accepted review）。人工（`actor=user`/human）可直接置 `done`，视为人工验收。
 
 **D4 快审返工不结束会话。** reject 只改卡（回「进行中」+ `reviewed` 活动）。同一卡下一次派工 `taskKey=card:<id>` 不变，`shouldSwitchTask` 不会切（`packages/plugin/src/dispatch/runner.ts:708`），返工自然落回同一会话，完整现场还在。
 
@@ -59,10 +59,10 @@ person_days: 2
 
 - `board_submit_card(boardId, cardId, rev, evidence)`：追加/替换 detail 的「提交证据」段 → 复用「待评审」列（缺失时创建「待验收」）→ 移动 → 写 `submitted`。
 - `board_review_card(boardId, cardId, rev, verdict, note, evidenceRefs?)`：
-  - 拒绝 `actor === assignee`；
+  - 拒绝 `actor ===` 最近一次 `submitted` 的 actor（提交人）；提交后改派 `assignee` 给评审人仍可验收；
   - accepted：`status=done`、移「已完成」、写 `reviewed(attempt)`、入队 `session_end`；
   - rejected：`status=open`、移「进行中」、写 `reviewed(attempt+1)`。
-  - 只接受"最近一次活动是 `submitted`"的卡，防止跳过提交直接验收。
+  - 只接受「最近一次影响验收状态的活动是 `submitted`」的卡：改派/编辑不使提交失效；移动、状态变更、归档或已验收后必须重新提交，防止跳过提交直接验收。
 
 ### 3.3 引导包
 
@@ -93,7 +93,7 @@ person_days: 2
 | 卡 | 内容 | 依赖 | 人日 | 验收 |
 |---|---|---|---|---|
 | C0 会话策略开关 | `worker_update` 暴露 `sessionPolicy`（当前工具没这个参数，perTask 开不了）；给 dev / reviewer 开 `perTask` | — | 0.1 | 工具参数生效；`worker.sessionPolicy.perTask=true` |
-| C1 契约与门禁 | shared 动作枚举；service submit/review 端点与 activity；plugin 两个工具；作者置 done 拒绝；attempt | — | 0.8 | board 单测覆盖三条路径（accept / reject / 作者自验被拒）+ 工人直接 done 被拒 |
+| C1 契约与门禁 | shared 动作枚举；service submit/review 端点与 activity；plugin 两个工具；作者置 done 拒绝；attempt；提交后改派 reviewer 仍可验收 | — | 0.8 | board 单测覆盖三条路径（accept / reject / 作者自验被拒）+ 工人直接 done 被拒 + 改派后 reviewer 可验收 |
 | C2 引导包返工段 | bootstrap 读最近 rejected review；预算与裁剪；单测 | C1 | 0.4 | 有/无 review 两态；超限裁剪顺序正确 |
 | C3 验收收尾 | `session_end` 指令、`phase_done`、manager 延迟 end、runner 按 kind 分支、测试 | C1 | 0.5 | 只结束 taskRef 匹配的会话；跑本卡时 turn 后 end；不打断别的卡 |
 | C4 协议与演练 | 卡片模板、`iflow-collab` 技能补「提交/验收/返工」、模板默认段落、e2e 脚本、度量 | C0–C3 | 0.3 | demo 卡 6 步状态迁移全对；新工人照文档能跑 |

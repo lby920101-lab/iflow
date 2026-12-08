@@ -362,7 +362,7 @@ export function createBoardTools(runtime: ToolRuntime): HostToolDefinition[] {
 
     textTool(
       'board_review_card',
-      'Review a submitted card. You cannot review your own card (actor must differ from assignee), and only a card whose latest activity is a submission is reviewable. verdict=accepted → status=done and the card moves to 已完成; verdict=rejected → status=open, card moves back to 进行中, and the note becomes the rework reason. A note is required.',
+      'Review a submitted card. You cannot review the submission you made (actor must differ from the submitter), and only a card whose latest state-affecting activity is a submission is reviewable (reassignment/edits do not invalidate it; moving, status change, archiving or a prior review does). verdict=accepted → status=done and the card moves to 已完成; verdict=rejected → status=open, card moves back to 进行中, and the note becomes the rework reason. A note is required.',
       {
         type: 'object',
         properties: {
