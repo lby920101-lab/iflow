@@ -1,5 +1,6 @@
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
+import { CLIENT_CHANNELS } from '../src/ui/client/channels.js';
 import { CLIENT_MARKDOWN } from '../src/ui/client/markdown.js';
 import { CLIENT_THEME } from '../src/ui/client/theme.js';
 import { CLIENT_HOME } from '../src/ui/client/home.js';
@@ -68,6 +69,125 @@ function bootTheme(options: { stored?: string; prefersDark?: boolean } = {}) {
   new vm.Script(CLIENT_THEME).runInContext(context);
   (context.initTheme as () => void)();
   return { root, meta, group, buttons, storage };
+}
+
+/** 从客户端脚本里切出函数源码（花括号配对），用于直接跑真实实现。 */
+function sourceBlock(source: string, start: number): string {
+  const open = source.indexOf('{', start);
+  let depth = 0;
+  for (let i = open; i < source.length; i += 1) {
+    if (source[i] === '{') depth += 1;
+    if (source[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(start, i + 1);
+    }
+  }
+  throw new Error('unterminated block at ' + start);
+}
+
+function functionSource(source: string, signature: string): string {
+  const start = source.indexOf(signature);
+  if (start < 0) throw new Error('missing ' + signature);
+  return sourceBlock(source, start);
+}
+
+interface MentionOption {
+  name: string;
+  kind: string;
+  id?: string;
+  token: string;
+  status?: string;
+}
+
+interface MentionWorker {
+  id: string;
+  name: string;
+  status?: string;
+}
+
+interface MentionHuman {
+  id: string;
+  name: string;
+}
+
+/** 跑真实的 mentionCandidateList()，注入全项目名单与频道成员。 */
+function mentionOptions(
+  workers: MentionWorker[],
+  humans: MentionHuman[],
+  members: Array<{ workerId: string; workerName: string }>,
+  humanMembers: Array<{ humanId: string; humanName: string }>,
+): MentionOption[] {
+  const script = `${functionSource(CLIENT_CHANNELS, 'function mentionCandidateList()')}\nmentionCandidateList();`;
+  const context = vm.createContext({ workers, humans, members, humanMembers });
+  return vm.runInContext(script, context) as MentionOption[];
+}
+
+/** 跑真实的 currentMention()，光标在 value 末尾。 */
+function currentMentionAt(value: string, caret = value.length) {
+  const script = `${functionSource(CLIENT_CHANNELS, 'function currentMention()')}\ncurrentMention();`;
+  const context = vm.createContext({ input: { value, selectionStart: caret, selectionEnd: caret } });
+  return vm.runInContext(script, context) as { start: number; end: number; query: string } | null;
+}
+
+/** 跑真实的 closeMention + keydown 处理器，喂假输入框断言 aria 状态。 */
+function bootMentionKeyboard() {
+  const attrs: Record<string, string> = {
+    'aria-activedescendant': 'mention-option-0',
+    'aria-expanded': 'true',
+  };
+  const input = {
+    value: '@',
+    selectionStart: 1,
+    selectionEnd: 1,
+    focus: () => undefined,
+    setSelectionRange: () => undefined,
+    setAttribute: (name: string, value: string) => {
+      attrs[name] = value;
+    },
+    removeAttribute: (name: string) => {
+      delete attrs[name];
+    },
+    getAttribute: (name: string) => (name in attrs ? attrs[name] : null),
+  };
+  const mention = {
+    open: true,
+    items: [{ token: '@all' }, { token: '@dev' }],
+    active: 0,
+    start: 0,
+    end: 1,
+  };
+  const mentionBox = { hidden: false };
+  const picked: number[] = [];
+  const context = vm.createContext({
+    input,
+    mention,
+    mentionBox,
+    renderMention: () => undefined,
+    pickMention: (index: number) => {
+      picked.push(index);
+    },
+  });
+  vm.runInContext(functionSource(CLIENT_CHANNELS, 'function closeMention()'), context);
+  const mentionGuard = CLIENT_CHANNELS.indexOf('if (mention.open && !event.isComposing)');
+  const handlerStart = CLIENT_CHANNELS.lastIndexOf('function (event)', mentionGuard);
+  const handler = vm.runInContext(
+    `(${sourceBlock(CLIENT_CHANNELS, handlerStart)})`,
+    context,
+  ) as (event: Record<string, unknown>) => void;
+  return { handler, attrs, mention, mentionBox, picked };
+}
+
+function pressKey(handler: (event: Record<string, unknown>) => void, key: string): boolean {
+  let prevented = false;
+  handler({
+    key,
+    isComposing: false,
+    shiftKey: false,
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
+  return prevented;
 }
 
 describe('workbench SPA', () => {
@@ -633,5 +753,70 @@ describe('workbench SPA', () => {
     const html = renderWorkbench(model);
     const withoutLocal = html.replaceAll('127.0.0.1', '');
     expect(withoutLocal).not.toMatch(/https?:\/\//u);
+  });
+
+  it('counts duplicates over the whole project roster when choosing @id tokens', () => {
+    const options = mentionOptions(
+      [
+        { id: 'w-alice', name: 'alice', status: 'idle' },
+        // 频道外同名：不在 members 里，但仍参与重名计数。
+        { id: 'w-alice-out', name: 'alice', status: 'working' },
+        { id: 'w-bob', name: 'bob', status: 'idle' },
+      ],
+      [
+        { id: 'h-carol', name: 'carol' },
+        { id: 'h-carol-out', name: 'carol' },
+      ],
+      [
+        { workerId: 'w-alice', workerName: 'alice' },
+        { workerId: 'w-bob', workerName: 'bob' },
+      ],
+      [{ humanId: 'h-carol', humanName: 'carol' }],
+    );
+    const byName = (name: string) => options.find((item) => item.name === name);
+    // 频道外同名也参与计数：插 @id，服务端才能消歧。
+    expect(byName('alice')?.token).toBe('@w-alice');
+    expect(byName('bob')?.token).toBe('@bob');
+    // 工人/人工跨类型同名同样走 id。
+    expect(byName('carol')?.token).toBe('@h-carol');
+    // 候选仍只含频道成员：频道外的 alice 不出现。
+    expect(options.filter((item) => item.name === 'alice')).toHaveLength(1);
+    expect(options[0]).toMatchObject({ kind: 'all', token: '@all' });
+  });
+
+  it('opens mention candidates after Chinese punctuation and rejects word characters', () => {
+    for (const before of [' ', '(', '（', '【', ',', '，', '。', '：', '！', '？', '、', '；']) {
+      expect(currentMentionAt(`${before}@de`)).toMatchObject({ start: 1, query: 'de' });
+    }
+    expect(currentMentionAt('@de')).toMatchObject({ start: 0, query: 'de' });
+    // 句末标点后直接 @：空查询也应给出候选（弹「所有人」+ 全部成员）。
+    expect(currentMentionAt('。@')).toMatchObject({ start: 1, query: '' });
+    for (const before of ['a', '9', '_', '。a']) {
+      expect(currentMentionAt(`${before}@de`)).toBeNull();
+    }
+    expect(currentMentionAt('。@de f')).toBeNull();
+  });
+
+  it('drives aria-activedescendant with ↑/↓ and clears it on close', () => {
+    const harness = bootMentionKeyboard();
+    expect(pressKey(harness.handler, 'ArrowDown')).toBe(true);
+    expect(harness.mention.active).toBe(1);
+    expect(harness.attrs['aria-activedescendant']).toBe('mention-option-1');
+    pressKey(harness.handler, 'ArrowUp');
+    expect(harness.attrs['aria-activedescendant']).toBe('mention-option-0');
+    // 到顶回绕，保证 aria 始终指向存在的选项。
+    pressKey(harness.handler, 'ArrowUp');
+    expect(harness.attrs['aria-activedescendant']).toBe('mention-option-1');
+    pressKey(harness.handler, 'Enter');
+    expect(harness.picked).toEqual([1]);
+    expect(pressKey(harness.handler, 'Escape')).toBe(true);
+    expect(harness.attrs['aria-activedescendant']).toBeUndefined();
+    expect(harness.attrs['aria-expanded']).toBe('false');
+    expect(harness.mentionBox.hidden).toBe(true);
+    expect(harness.mention.open).toBe(false);
+    // 静态断言：候选项稳定 id；打开与键盘路径都设置；关闭移除。
+    expect(CLIENT_CHANNELS).toContain("row.id = 'mention-option-' + index;");
+    expect(CLIENT_CHANNELS.match(/setAttribute\('aria-activedescendant'/gu)).toHaveLength(2);
+    expect(CLIENT_CHANNELS).toContain("removeAttribute('aria-activedescendant')");
   });
 });
