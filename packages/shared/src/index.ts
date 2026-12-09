@@ -104,6 +104,7 @@ export const ERROR_CODES = {
   PROJECT_ARCHIVED: 'project_archived',
   CHANNEL_ARCHIVED: 'channel_archived',
   FORBIDDEN: 'forbidden',
+  MENTION_ALL_FORBIDDEN: 'mention_all_forbidden',
   INTERNAL: 'internal',
   ALREADY_RUNNING: 'already_running',
   VERSION_MISMATCH: 'version_mismatch',

@@ -412,6 +412,14 @@ export class ChannelService {
     }
 
     const mentionAll = hasMentionAll(input.body);
+    // P1：全体广播只允许 user/human；工人误触直接 403，且在事务之前，
+    // 因此不落库、不分配 seq、不 fanOut（定位是防误触，不是鉴权）。
+    if (mentionAll && kind === 'worker') {
+      throw DomainError.mentionAllForbidden('含全体广播标记，工人无权限；删除后逐个 @ 重发', {
+        channelId,
+        workerId: sender,
+      });
+    }
     const broadcastIds = mentionAll
       ? repo.listMembers(channelId).map((member) => member.workerId).filter((id) => id !== sender)
       : [];

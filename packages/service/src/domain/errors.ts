@@ -39,4 +39,9 @@ export class DomainError extends Error {
   static forbidden(message: string, details?: unknown): DomainError {
     return new DomainError(ERROR_CODES.FORBIDDEN, message, 403, details);
   }
+
+  /** 工人发送 `@all` / `@所有人`：防误触，不是鉴权（P1）。 */
+  static mentionAllForbidden(message: string, details?: unknown): DomainError {
+    return new DomainError(ERROR_CODES.MENTION_ALL_FORBIDDEN, message, 403, details);
+  }
 }

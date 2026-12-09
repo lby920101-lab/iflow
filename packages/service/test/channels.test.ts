@@ -7,6 +7,7 @@ import type {
   ChannelMember,
   DispatchQueue,
   EventRecord,
+  Human,
   Message,
   MessageSearchResponse,
   Worker,
@@ -59,6 +60,28 @@ async function createWorker(service: StartedService, name: string, slug = 'demo'
   });
   expect(response.status).toBe(201);
   return (await response.json()) as Worker;
+}
+
+async function createHuman(service: StartedService, name: string, slug = 'demo'): Promise<Human> {
+  const response = await api(service, `/v1/projects/${slug}/humans`, {
+    method: 'POST',
+    body: JSON.stringify({ name }),
+  });
+  expect(response.status).toBe(201);
+  return (await response.json()) as Human;
+}
+
+async function joinHuman(
+  service: StartedService,
+  channelId: string,
+  humanId: string,
+  slug = 'demo',
+): Promise<void> {
+  const response = await api(service, `/v1/projects/${slug}/channels/${channelId}/humans`, {
+    method: 'POST',
+    body: JSON.stringify({ humanId }),
+  });
+  expect(response.status).toBe(201);
 }
 
 async function setRoleplay(
@@ -376,7 +399,7 @@ describe('发送路径与监听级别（T3.2/T3.3）', () => {
     expect(carolPayload.roleplayStyle).toBeNull();
   });
 
-  it('broadcasts @all to worker members with interactive priority but keeps silent silent', async () => {
+  it('broadcasts @all from a human to worker members with interactive priority but keeps silent silent', async () => {
     const home = tempHome();
     const service = await start(home);
     await createProject(service);
@@ -384,30 +407,68 @@ describe('发送路径与监听级别（T3.2/T3.3）', () => {
     const bob = await createWorker(service, 'Bob');
     const carol = await createWorker(service, 'Carol');
     const dave = await createWorker(service, 'Dave');
+    const human = await createHuman(service, 'owner');
     const channel = await createChannel(service, {
       name: '广播',
       createdBy: alice.id,
       memberIds: [bob.id, carol.id, dave.id],
     });
+    await joinHuman(service, channel.id, human.id);
     await patchMember(service, channel.id, carol.id, 'mention');
     await patchMember(service, channel.id, dave.id, 'silent');
 
-    const sent = await send(service, channel.id, { body: '@all 开会了', sender: alice.id });
+    const sent = await send(service, channel.id, { body: '@all 开会了', sender: human.id });
     expect(sent.status).toBe(201);
     const sentBody = (await sent.json()) as { message: Message; deliveredTo: string[] };
-    expect(sentBody.message.mentions.sort()).toEqual([bob.id, carol.id, dave.id].sort());
-    expect(sentBody.deliveredTo.sort()).toEqual([bob.id, carol.id].sort());
+    expect(sentBody.message.kind).toBe('human');
+    expect(sentBody.message.mentions.sort()).toEqual([alice.id, bob.id, carol.id, dave.id].sort());
+    expect(sentBody.deliveredTo.sort()).toEqual([alice.id, bob.id, carol.id].sort());
 
     const view = await queue(service);
     const requests = view.requests.filter((request) => request.sourceRef === sentBody.message.id);
-    expect(requests.map((request) => request.workerId).sort()).toEqual([bob.id, carol.id].sort());
+    expect(requests.map((request) => request.workerId).sort()).toEqual([alice.id, bob.id, carol.id].sort());
     expect(requests.every((request) => request.priority === 'interactive')).toBe(true);
 
-    const aliased = await send(service, channel.id, { body: '@所有人 再提醒一次', sender: alice.id });
+    const aliased = await send(service, channel.id, { body: '@所有人 再提醒一次', sender: human.id });
     expect(aliased.status).toBe(201);
     const aliasedBody = (await aliased.json()) as { message: Message; deliveredTo: string[] };
-    expect(aliasedBody.message.mentions.sort()).toEqual([bob.id, carol.id, dave.id].sort());
-    expect(aliasedBody.deliveredTo.sort()).toEqual([bob.id, carol.id].sort());
+    expect(aliasedBody.message.mentions.sort()).toEqual([alice.id, bob.id, carol.id, dave.id].sort());
+    expect(aliasedBody.deliveredTo.sort()).toEqual([alice.id, bob.id, carol.id].sort());
+  });
+
+  it('blocks @all from workers with 403 and leaves no message, seq or fan-out', async () => {
+    const home = tempHome();
+    const service = await start(home);
+    await createProject(service);
+    const alice = await createWorker(service, 'Alice');
+    const bob = await createWorker(service, 'Bob');
+    const human = await createHuman(service, 'owner');
+    const channel = await createChannel(service, { name: '闸门', createdBy: alice.id, memberIds: [bob.id] });
+    await joinHuman(service, channel.id, human.id);
+    const queueBefore = (await queue(service)).requests.length;
+
+    for (const body of ['@all 开会了', '@所有人 开会了', '注意 @ALL']) {
+      const blocked = await send(service, channel.id, { body, sender: alice.id });
+      expect(blocked.status).toBe(403);
+      expect(((await blocked.json()) as { error: { code: string } }).error.code).toBe('mention_all_forbidden');
+    }
+
+    // 不落库、不占 seq、不 fanOut。
+    expect((await messages(service, channel.id)).items).toHaveLength(0);
+    expect((await queue(service)).requests).toHaveLength(queueBefore);
+    const fresh = (await (await api(service, `/v1/projects/demo/channels/${channel.id}`)).json()) as Channel;
+    expect(fresh.msgCount).toBe(0);
+
+    // human 仍可发；seq=1 说明工人的 403 没有吃掉序号。
+    const humanSent = await send(service, channel.id, { body: '@all 现在开会', sender: human.id });
+    expect(humanSent.status).toBe(201);
+    const sentBody = (await humanSent.json()) as { message: Message; deliveredTo: string[] };
+    expect(sentBody.message.seq).toBe(1);
+    expect(sentBody.message.mentions).toContain(bob.id);
+
+    // 边界：邮箱与 @alliance 不算广播，工人可正常发。
+    expect((await send(service, channel.id, { body: 'a@all.com 不是广播', sender: alice.id })).status).toBe(201);
+    expect((await send(service, channel.id, { body: '@alliance 也不是', sender: alice.id })).status).toBe(201);
   });
 
   it('keeps silent messages searchable but never pushes them', async () => {
