@@ -106,6 +106,7 @@ export function createWorkerTools(runtime: ToolRuntime): HostToolDefinition[] {
           presetId: { type: 'string' },
           model: { type: 'string' },
           templateId: { type: 'string' },
+          skills: { type: 'array', items: { type: 'string' } },
         },
         required: ['name'],
         additionalProperties: false,
@@ -127,6 +128,7 @@ export function createWorkerTools(runtime: ToolRuntime): HostToolDefinition[] {
               ...(stringArg(args, 'presetId') ? { presetId: stringArg(args, 'presetId') } : {}),
               ...(stringArg(args, 'model') ? { model: stringArg(args, 'model') } : {}),
               ...(stringArg(args, 'templateId') ? { templateId: stringArg(args, 'templateId') } : {}),
+              ...(Array.isArray(args.skills) ? { skills: args.skills } : {}),
             },
           });
           return result(true, `已创建工人 ${worker.name}（${worker.id}）。`, {
@@ -152,6 +154,7 @@ export function createWorkerTools(runtime: ToolRuntime): HostToolDefinition[] {
           presetId: { type: 'string' },
           model: { type: 'string' },
           tools: { type: 'object' },
+          skills: { type: 'array', items: { type: 'string' } },
           listenPolicy: { type: 'object' },
           sessionPolicy: {
             type: 'object',
@@ -174,7 +177,7 @@ export function createWorkerTools(runtime: ToolRuntime): HostToolDefinition[] {
           if (permission) return permission;
         }
         const body: Record<string, unknown> = {};
-        for (const key of ['name', 'persona', 'presetId', 'model', 'tools', 'listenPolicy', 'sessionPolicy'] as const) {
+        for (const key of ['name', 'persona', 'presetId', 'model', 'tools', 'skills', 'listenPolicy', 'sessionPolicy'] as const) {
           const value = args[key];
           if (value !== undefined) body[key] = value;
         }

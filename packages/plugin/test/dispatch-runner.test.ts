@@ -217,6 +217,7 @@ function worker(overrides: Partial<Worker> = {}): Worker {
     model: 'deepseek-flash',
     params: {},
     tools: {},
+    skills: [],
     listenPolicy: {},
     roleplay: { enabled: false, style: null },
     sessionPolicy: { perTask: false },
@@ -484,6 +485,27 @@ describe('dispatch runner (T2.11)', () => {
     expect(text).toContain('req-1');
     expect(text).toContain('写一份周报');
     expect(status.state.status).toBe('idle');
+    await manager.disposeAll();
+  });
+
+  it('prefixes the dispatch text with the worker selected skills', async () => {
+    const client = new FakeClient({ skills: ['iflow-collab', 'iflow-board'] });
+    const agents = new RunnerAgents({ autoComplete: true });
+    const status = new RunnerStatus();
+    const sessions = new RunnerSessions();
+    const events: string[] = [];
+    const { runner, manager } = buildRunner(client, agents, status, sessions, events);
+
+    runner.start();
+    await waitFor(() => events.includes('settled'));
+    await runner.stop();
+
+    const message = agents.last.messages[0];
+    const text = Array.isArray(message?.content) ? message.content.map((block) => block.text).join('') : '';
+    expect(text).toContain('【技能配置】');
+    expect(text).toContain('iflow-collab');
+    expect(text).toContain('iflow-board');
+    expect(text).toContain('写一份周报');
     await manager.disposeAll();
   });
 

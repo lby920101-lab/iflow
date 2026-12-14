@@ -93,11 +93,14 @@ describe('roleplay config + migration (P16 A3a)', () => {
          VALUES ('t-old', 'p1', '旧模板', '2026-01-01T00:00:00.000Z')`,
       ).run();
 
-      expect(runMigrations(db, PROJECT_MIGRATIONS)).toBe(19);
+      expect(runMigrations(db, PROJECT_MIGRATIONS)).toBe(20);
       const workerColumns = db.prepare(`PRAGMA table_info(worker)`).all() as unknown as Array<{ name: string }>;
       const templateColumns = db.prepare(`PRAGMA table_info(worker_template)`).all() as unknown as Array<{ name: string }>;
       expect(workerColumns.map((column) => column.name)).toContain('roleplay_json');
       expect(templateColumns.map((column) => column.name)).toContain('roleplay_json');
+      // P18 迁移（v20）：旧工人/模板补 skills_json = '[]'。
+      expect(workerColumns.map((column) => column.name)).toContain('skills_json');
+      expect(templateColumns.map((column) => column.name)).toContain('skills_json');
       expect(
         (db.prepare(`SELECT roleplay_json FROM worker WHERE id = 'w-old'`).get() as unknown as { roleplay_json: string })
           .roleplay_json,
@@ -109,6 +112,17 @@ describe('roleplay config + migration (P16 A3a)', () => {
           }
         ).roleplay_json,
       ).toBe('{}');
+      expect(
+        (db.prepare(`SELECT skills_json FROM worker WHERE id = 'w-old'`).get() as unknown as { skills_json: string })
+          .skills_json,
+      ).toBe('[]');
+      expect(
+        (
+          db.prepare(`SELECT skills_json FROM worker_template WHERE id = 't-old'`).get() as unknown as {
+            skills_json: string;
+          }
+        ).skills_json,
+      ).toBe('[]');
     } finally {
       db.close();
     }

@@ -24,6 +24,7 @@ import type { AdminService } from '../domain/admin.js';
 import type { ScheduleService } from '../domain/schedule.js';
 import type { PriceWindowService, WorkWindowService } from '../domain/windows.js';
 import type { HandoffService, TemplateService } from '../domain/collaboration.js';
+import type { SkillService } from '../domain/skills.js';
 import type { SessionLogService } from '../domain/session-logs.js';
 import type { ApiTokenService } from '../domain/api-tokens.js';
 import type { DiagnosticsService } from '../domain/diagnostics.js';
@@ -89,6 +90,7 @@ export function createProjectsRouter(
   priceWindows: PriceWindowService,
   channels: ChannelService,
   templates: TemplateService,
+  skills: SkillService,
   handoffs: HandoffService,
   logs: SessionLogService,
   boards: BoardService,
@@ -574,6 +576,33 @@ export function createProjectsRouter(
 
   router.add('DELETE', '/v1/projects/:slug/templates/:templateId', ({ res, params }) => {
     templates.delete(params.slug ?? '', params.templateId ?? '');
+    sendJson(res, 200, { ok: true });
+  });
+
+  // 项目技能库（P18）：<projectRoot>/.dsh/skills 读写 + 全局技能只读目录。
+  router.add('GET', '/v1/projects/:slug/skills', ({ res, params }) => {
+    sendJson(res, 200, skills.list(params.slug ?? ''));
+  });
+
+  router.add('POST', '/v1/projects/:slug/skills', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    const skill = skills.create(params.slug ?? '', body);
+    sendJson(res, 201, skill, {
+      location: `/v1/projects/${encodeURIComponent(params.slug ?? '')}/skills/${encodeURIComponent(skill.name)}`,
+    });
+  });
+
+  router.add('GET', '/v1/projects/:slug/skills/:skillName', ({ res, params }) => {
+    sendJson(res, 200, skills.get(params.slug ?? '', params.skillName ?? ''));
+  });
+
+  router.add('PATCH', '/v1/projects/:slug/skills/:skillName', async ({ req, res, params }) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, skills.update(params.slug ?? '', params.skillName ?? '', body));
+  });
+
+  router.add('DELETE', '/v1/projects/:slug/skills/:skillName', ({ res, params }) => {
+    skills.delete(params.slug ?? '', params.skillName ?? '');
     sendJson(res, 200, { ok: true });
   });
 

@@ -10,6 +10,7 @@ interface TemplateRow {
   preset_id: string | null;
   model: string | null;
   tools_json: string;
+  skills_json: string;
   listen_policy_json: string;
   roleplay_json: string;
   default_budget_json: string;
@@ -61,6 +62,7 @@ function toTemplate(row: TemplateRow): WorkerTemplate {
     presetId: row.preset_id,
     model: row.model,
     tools: jsonObject(row.tools_json),
+    skills: jsonStrings(row.skills_json),
     listenPolicy: jsonObject(row.listen_policy_json),
     roleplay: normalizeRoleplay(jsonObject(row.roleplay_json)),
     defaultBudget: jsonObject(row.default_budget_json),
@@ -126,8 +128,8 @@ export function createTemplateRepository(db: DatabaseSync, projectId: string): T
       db.prepare(
         `INSERT INTO worker_template (
            id, project_id, name, kind, persona, preset_id, model,
-           tools_json, listen_policy_json, roleplay_json, default_budget_json, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           tools_json, skills_json, listen_policy_json, roleplay_json, default_budget_json, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(
         template.id,
         projectId,
@@ -137,6 +139,7 @@ export function createTemplateRepository(db: DatabaseSync, projectId: string): T
         template.presetId,
         template.model,
         JSON.stringify(template.tools),
+        JSON.stringify(template.skills),
         JSON.stringify(template.listenPolicy),
         JSON.stringify(template.roleplay),
         JSON.stringify(template.defaultBudget),
@@ -169,6 +172,10 @@ export function createTemplateRepository(db: DatabaseSync, projectId: string): T
       if (patch.tools !== undefined) {
         sets.push('tools_json = ?');
         values.push(JSON.stringify(patch.tools));
+      }
+      if (patch.skills !== undefined) {
+        sets.push('skills_json = ?');
+        values.push(JSON.stringify(patch.skills));
       }
       if (patch.listenPolicy !== undefined) {
         sets.push('listen_policy_json = ?');

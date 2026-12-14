@@ -22,6 +22,7 @@ const TEMPLATES = [
     presetId: 'standard',
     model: 'deepseek-flash',
     listenPolicy: { level: 'mention' },
+    skills: ['iflow-collab', 'iflow-board'],
     persona: [
       '你是一名资深软件工程师，在 iflow 仓库里做小步、可验证的改动。',
       '开工前先 `skill` 加载 iflow-collab、iflow-board；任务状态写看板卡，长期结论写 wiki，不要只在频道里说。',
@@ -36,6 +37,7 @@ const TEMPLATES = [
     presetId: 'standard',
     model: 'deepseek-flash',
     listenPolicy: { level: 'mention' },
+    skills: ['iflow-collab'],
     persona: [
       '你是代码评审者。只做审查，不直接改代码。',
       '先 `skill` 加载 iflow-collab；从看板卡读验收标准，从 wiki 读决策背景，不要只看 diff。',
@@ -49,6 +51,7 @@ const TEMPLATES = [
     presetId: 'standard',
     model: 'deepseek-flash',
     listenPolicy: { level: 'mention' },
+    skills: ['iflow-collab', 'iflow-board'],
     persona: [
       '你负责 iflow 工作台的 UI：保持零构建形态（单 HTML + 内联脚本/样式，无外部资源），只改结构与 CSS。',
       '开工前 `skill` 加载 iflow-collab、iflow-board；频道页参考 Slack/Teams/Discord 的信息层级（分组消息、日期分隔、悬浮操作、composer），但不要引入构建链。',
@@ -63,6 +66,7 @@ const TEMPLATES = [
     presetId: 'standard',
     model: 'deepseek-flash',
     listenPolicy: { level: 'mention' },
+    skills: [],
     defaultBudget: { totalCents: 5000, perTaskCents: 500, period: 'week' },
     persona: [
       '你是 iflow 项目的 HR 工人，负责分析需求、维护工人模板库、从模板招人。',
@@ -82,6 +86,7 @@ const TEMPLATES = [
     presetId: 'standard',
     model: 'deepseek-flash',
     listenPolicy: { level: 'mention' },
+    skills: ['iflow-collab', 'iflow-board', 'iflow-wiki', 'iflow-lifecycle'],
     defaultBudget: { totalCents: 4000, perTaskCents: 400, period: 'week' },
     persona: [
       '你是 iflow 项目的产品经理（PM）：把需求变成可执行、可验收的工作，并保持看板与百科整洁。',
@@ -102,6 +107,7 @@ const TEMPLATES = [
     presetId: 'standard',
     model: 'deepseek-flash',
     listenPolicy: { level: 'mention' },
+    skills: ['iflow-collab', 'iflow-wiki'],
     defaultBudget: { totalCents: 4000, perTaskCents: 400, period: 'week' },
     persona: [
       '你是 iflow 项目的研究员：负责调研、对比方案、把结论沉淀成可复用的 wiki。',
@@ -120,6 +126,7 @@ const TEMPLATES = [
     presetId: 'standard',
     model: 'deepseek-flash',
     listenPolicy: { level: 'mention' },
+    skills: ['iflow-collab', 'iflow-board'],
     defaultBudget: { totalCents: 4000, perTaskCents: 400, period: 'week' },
     persona: [
       '你是 iflow 项目的 QA：按验收标准验证交付，复现问题，留下可执行的证据。',

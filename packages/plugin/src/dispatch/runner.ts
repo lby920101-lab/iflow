@@ -430,7 +430,10 @@ export class DispatchRunner {
       });
       // P0-2：新会话的首条消息带引导包；P0-3：上下文偏高时附一行提醒。
       const taskText = mergeWorkRequests(requests);
-      const withBootstrap = prepared.bootstrap ? `${prepared.bootstrap}\n\n---\n\n${taskText}` : taskText;
+      // P18：模板/工人显式选择的技能，在每次派工时提示优先加载（不改变 DSH 的可用技能目录）。
+      const skillHint = skillInstruction(worker.skills);
+      const withSkills = skillHint ? `${skillHint}\n\n${taskText}` : taskText;
+      const withBootstrap = prepared.bootstrap ? `${prepared.bootstrap}\n\n---\n\n${withSkills}` : withSkills;
       const text = prepared.note ? `${prepared.note}\n\n${withBootstrap}` : withBootstrap;
       await this.options.sessions.send(lease.workerId, text);
       await this.settle(project, lease.workerId, lease.id, 'done');
@@ -773,6 +776,16 @@ export function shouldSwitchTask(from: string | undefined, to: string): boolean 
   if (fromCard && toCard) return from !== to;
   if (fromCard !== toCard) return true;
   return false;
+}
+
+/** 模板/工人选择的技能 → 派工提示；没有选择时返回 undefined（不增加 token）。 */
+export function skillInstruction(skills: readonly string[] | undefined): string | undefined {
+  const names = (skills ?? []).map((name) => name.trim()).filter((name) => name.length > 0);
+  if (names.length === 0) return undefined;
+  return (
+    `【技能配置】请先用 skill 工具加载以下技能（按任务需要选用）：${names.map((name) => `\`${name}\``).join('、')}。` +
+    '若某项当前不可用，说明后继续；其他可用技能也可按需加载。'
+  );
 }
 
 export function mergeWorkRequests(requests: WorkRequest[]): string {

@@ -19,6 +19,7 @@ function worker(overrides: Partial<Worker> = {}): Worker {
     model: 'deepseek-flash',
     params: {},
     tools: {},
+    skills: [],
     listenPolicy: {},
     status: 'idle',
     waitReason: null,
@@ -149,9 +150,14 @@ describe('worker/handoff/template tools (T2.4/T2.7/T2.8)', () => {
     const { client, tools } = setup(worker({ kind: 'hr' }));
     const created = await run(tools, 'worker_create', { name: 'New' });
     expect(created.ok).toBe(true);
-    const template = await run(tools, 'template_create', { name: 'Tpl', presetId: 'standard', kind: 'hr' });
+    const template = await run(tools, 'template_create', {
+      name: 'Tpl',
+      presetId: 'standard',
+      kind: 'hr',
+      skills: ['iflow-collab'],
+    });
     expect(template.ok).toBe(true);
-    expect(client.templates[0]).toMatchObject({ name: 'Tpl', kind: 'hr' });
+    expect(client.templates[0]).toMatchObject({ name: 'Tpl', kind: 'hr', skills: ['iflow-collab'] });
 
     const read = await run(tools, 'template_get', { templateId: 't1' });
     expect(read.ok).toBe(true);
@@ -170,6 +176,7 @@ describe('worker/handoff/template tools (T2.4/T2.7/T2.8)', () => {
         presetId: 'standard',
         model: 'deepseek-flash',
         tools: { bash: false },
+        skills: ['iflow-collab'],
         listenPolicy: { level: 'mention' },
       }),
     );
@@ -182,6 +189,7 @@ describe('worker/handoff/template tools (T2.4/T2.7/T2.8)', () => {
       presetId: 'standard',
       model: 'deepseek-flash',
       tools: { bash: false },
+      skills: ['iflow-collab'],
       listenPolicy: { level: 'mention' },
     });
   });

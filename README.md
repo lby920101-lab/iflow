@@ -22,7 +22,7 @@ dsh 多 Agent 协作扩展：一个 dsh 插件 + 一个本地独立服务，提�
 doc/        需求与阶段计划（doc/p0 调研、doc/p7 P7 记录与证据）
 docs/       ADR 与用户文档（安装/迁移/排障/性能/混沌/安全）
 packages/   plugin（dsh 侧）/ service（独立进程 + SPA）/ shared（协议）
-skills/     随附 DSH skills（iflow-collab/board/wiki），用 scripts/install-skills.mjs 安装
+skills/     随附 DSH skills（iflow-collab/board/wiki/lifecycle），用 scripts/install-skills.mjs 安装
 scripts/    构建、装配、质量门 + P7 运维脚本（backup/restore/upgrade/install/pack/chaos/bench/soak/security）
 dist-portable/  打包产物（gitignore）；`node scripts/pack.mjs` 生成
 ```

@@ -20,7 +20,7 @@
 
 - 只有回环监听；不要把端口暴露到公网。
 - 界面：左侧栏放项目与「新建项目」，顶栏是项目/状态导航、主题三态（跟随系统/浅色/深色，选择存本地）与健康状态；窄屏自动切成单列。频道消息带头像，人工消息带「人」徽标。
-- 页面：项目、项目详情（工人/会话/交接/看板/百科入口）、频道、频道详情、工人管理、调度队列、日志与状态、看板、百科。
+- 页面：项目、项目详情（工人/会话/交接/看板/百科入口）、频道、频道详情、工人管理、员工模板、调度队列、日志与状态、看板、百科。
 - 定时/时间窗/谷时/账户/API token/诊断包目前以 **REST API** 提供（见 §8–§10），工作台没有对应表单。
 
 ## 3. 项目
@@ -32,9 +32,12 @@
 ## 4. 工人
 
 - 新建工人：名称、preset（默认 `standard`）、模型（默认 `deepseek-flash`）、工具集开关（skill / MCP / bash）、监听策略。
-- **模板**：`worker_template` 携带 `kind`、persona、preset、模型、工具策略、监听级别和 `defaultBudget`。从模板建工人（`worker_create --templateId` 或 `POST /workers {templateId}`）时字段合并、显式字段覆盖；`kind` 与默认预算一并生效。HR 可用 `template_from_worker` 把成熟工人的配置固化成模板。
+- **员工模板页**：项目侧栏「员工模板」可新建/编辑/删除模板。可配置名称、类型、人设、preset/model、监听级别、默认预算、**可选技能、工具白名单/黑名单、六项权限覆盖、角色扮演**。模板只作用于当前项目；删除模板不会改动已创建的工人。保存后从模板建工人时，`skills` 会复制到工人；每次派工文本会提示工人优先 `skill` 加载这些技能（其他可用技能仍可见、可按需加载）。
+- **模板**：`worker_template` 携带 `kind`、persona、preset、模型、工具策略、`skills`、监听级别、roleplay 和 `defaultBudget`。从模板建工人（`worker_create --templateId` 或 `POST /workers {templateId}`）时字段合并、显式字段覆盖；`kind` 与默认预算一并生效。HR 可用 `template_from_worker` 把成熟工人的配置固化成模板（含 skills/roleplay）。
 - **HR**：`kind=hr` 的工人默认可创建/中断他人、管模板。HR 侧工具：`template_list/get/create/update/delete/from_worker`、`worker_create`、`worker_budget_set`（设总额/单任务/周期）、`channel_add_member`（新人入频道）。内置模板与 HR 可用 `node scripts/seed-team.mjs` 一键铺好。
-- **模板与技能**：内置 7 个模板：`dev` / `reviewer` / `ui` / `hr` / `pm` / `researcher` / `qa`。随附 3 个技能：`iflow-collab`（频道/看板/百科/交接分工）、`iflow-board`（建卡、验收、assignee/deps、rev CAS）、`iflow-wiki`（先搜后写、页面结构、版本规则）。首次或升级后执行 `node scripts/install-skills.mjs --force`（装到 `~/.dsh/skills`，所有会话可见）；工人开工会先 `skill` 加载它们。
+- **模板与技能**：内置 7 个模板：`dev` / `reviewer` / `ui` / `hr` / `pm` / `researcher` / `qa`。随附技能 `iflow-collab`（频道/看板/百科/交接分工）、`iflow-board`（建卡、验收、assignee/deps、rev CAS）、`iflow-wiki`（先搜后写、页面结构、版本规则）、`iflow-lifecycle`（收尾）。
+- **技能存哪（重要）**：DSH 本身同时支持**项目级** `<projectRoot>/.dsh/skills`（以及 `.agents/skills`）和**用户级** `<DSH_HOME>/skills`，项目级同名优先。iflow 随附技能由 `node scripts/install-skills.mjs --force` 装到 `~/.dsh/skills`，属于全局、所有项目可见。工作台「技能库」新增/编辑的技能存到当前项目的 `.dsh/skills/<name>/SKILL.md`，是项目级；全局技能在 UI 中只读。UI 不允许用项目技能静默覆盖同名全局技能。没有 `.git` 祖先的项目（iflow 默认在 `IFLOW_HOME/projects/<slug>` 建项目）会把项目技能同步到各工人工作区的 `.dsh/skills`，保证 DSH 能发现；删除项目技能时只清理自己同步过的条目。
+- **技能 API**：`GET/POST /v1/projects/{slug}/skills`、`GET/PATCH/DELETE /v1/projects/{slug}/skills/{name}`；PATCH/DELETE 全局技能返回 403。`PATCH` 只改 `description` / `whenToUse` / `instructions`，名称创建后不可改。项目技能文件使用 DSH 可发现的 `SKILL.md`（frontmatter 含 `name`、`description`）。技能正文会成为 AI 指令，只应添加可信内容。
 - **看板工具**：`board_create/list/add_card/update_card/move_card`；`board_update_card` 可改 detail/assignee/deps/status/archived，必须带 `rev`，409 时按提示读最新再重试。
 - **会话可见性**：工人会话以 `origin=subagent` 创建，DSH chat 侧栏不会把它们列成「未分组」。旧会话的 origin 不能原地改；重启宿主后跑 `node scripts/reset-worker-sessions.mjs --slug iflow` 结束旧会话，下次派工创建隐藏的新会话，旧 chat 行可在侧栏归档。
 - **权限**：工人会话默认套 `danger-full-access`（全盘可写 + 从不询问），无人值守不会卡审批；要保留审批门可在插件配置 `dispatch.workerPermissionPreset: workspace-write`。这是安全取舍，见 P13 记录。

@@ -37,6 +37,7 @@ import { AdminService } from './domain/admin.js';
 import { ScheduleService } from './domain/schedule.js';
 import { PriceWindowService, WorkWindowService } from './domain/windows.js';
 import { HandoffService, TemplateService } from './domain/collaboration.js';
+import { SkillService } from './domain/skills.js';
 import { SessionLogService } from './domain/session-logs.js';
 import { UsageService } from './domain/usage.js';
 import { DomainError } from './domain/errors.js';
@@ -235,6 +236,11 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
   const boards = new BoardService({ projects, dispatch, logger, commands });
   const wiki = new WikiService({ projects, logger });
   const templates = new TemplateService({ projects, logger });
+  const skills = new SkillService({
+    projects,
+    logger,
+    ...(options.dshHome === undefined ? {} : { dshHome: options.dshHome }),
+  });
   const handoffs = new HandoffService({ projects, logger });
   const logs = new SessionLogService({
     projects,
@@ -293,6 +299,7 @@ export async function startService(options: StartOptions = {}): Promise<StartedS
     priceWindow,
     channels,
     templates,
+    skills,
     handoffs,
     logs,
     boards,

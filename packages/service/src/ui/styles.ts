@@ -877,6 +877,97 @@ const RAW_STYLES = `
   .admin-avatar-link { display: inline-flex; flex: none; }
   .admin-actions a.ghost { padding: 5px 9px; font-size: 12px; }
 
+  /* 员工模板 / 项目技能库（P18） */
+  .templates-page { display: grid; gap: 16px; min-width: 0; }
+  .templates-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .templates-title { margin: 0; font-size: 24px; line-height: 1.2; }
+  .templates-subtitle { margin: 4px 0 0; color: var(--muted); font-size: 12px; max-width: 760px; }
+  .template-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; min-width: 0; }
+  .template-list-pane, .template-editor-pane, .skills-library {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: var(--radius); box-shadow: var(--shadow); padding: 14px; min-width: 0;
+  }
+  .template-list-pane { display: grid; gap: 8px; }
+  .template-list-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .template-list-head h2 { margin: 0; font-size: 14px; }
+  .template-list { display: grid; gap: 6px; }
+  .template-card {
+    display: grid; gap: 4px; width: 100%; min-width: 0; text-align: left;
+    background: var(--surface); color: var(--fg);
+    border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px;
+  }
+  .template-card:hover { background: var(--surface-2); }
+  .template-card[aria-current="true"] { background: var(--accent-soft); border-color: var(--accent-border); }
+  .template-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+  .template-card-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+  .template-card-meta { display: flex; gap: 4px; flex-wrap: wrap; color: var(--muted); font-size: 11.5px; }
+  .template-card-persona {
+    color: var(--muted); font-size: 11.5px; overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  }
+  .template-editor-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
+  .template-editor-head h2 { margin: 0; font-size: 16px; }
+  .template-form { display: grid; gap: 14px; min-width: 0; }
+  .template-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+  .template-field.wide, .template-fieldset.wide { grid-column: 1 / -1; }
+  .template-field input, .template-field select, .template-field textarea { width: 100%; }
+  .template-field textarea { min-height: 92px; resize: vertical; }
+  .template-fieldset {
+    margin: 0; padding: 10px 12px 12px; border: 1px solid var(--line);
+    border-radius: 12px; display: grid; gap: 8px; min-width: 0;
+  }
+  .template-fieldset > legend { padding: 0 6px; font-size: 12.5px; font-weight: 600; color: var(--fg); }
+  .template-hint { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+  .template-checkline { display: flex; align-items: center; gap: 8px; color: var(--fg); font-size: 13px; }
+  .template-checkline input { width: auto; flex: none; }
+  .template-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .template-section-head .template-hint { flex: 1 1 220px; }
+  .template-skill-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; max-height: 260px; overflow: auto; padding: 2px; }
+  .template-skill-option {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start;
+    padding: 7px 8px; border: 1px solid var(--line); border-radius: 9px;
+    background: var(--surface); color: var(--fg); cursor: pointer;
+  }
+  .template-skill-option:hover { background: var(--surface-2); }
+  .template-skill-option.selected { border-color: var(--accent-border); background: var(--accent-soft); }
+  .template-skill-option.missing { border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+  .template-skill-option input { width: auto; margin-top: 2px; }
+  .template-skill-info { display: grid; gap: 2px; min-width: 0; }
+  .template-skill-name-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+  .template-skill-name { font-weight: 600; font-size: 12px; overflow-wrap: anywhere; }
+  .template-skill-desc { color: var(--muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+  .template-warning { margin: 0; color: var(--bad); font-size: 11.5px; }
+  .template-tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 10px; }
+  .template-tool-option { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--fg); font: 11.5px var(--mono); }
+  .template-tool-option input { width: auto; flex: none; }
+  .template-tool-option span { overflow-wrap: anywhere; }
+  .template-perm-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; }
+  .template-perm-option { display: flex; align-items: center; gap: 6px; color: var(--fg); font-size: 12px; }
+  .template-perm-option input { width: auto; flex: none; }
+  .template-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .template-actions .danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+  .template-actions .danger:hover { background: color-mix(in srgb, var(--bad) 8%, transparent); }
+  .skills-library { display: grid; gap: 12px; }
+  .skills-library-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .skills-library-heading { min-width: 0; }
+  .skills-library-heading h2 { margin: 0 0 4px; font-size: 16px; }
+  .skills-library-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+  .skills-column { display: grid; gap: 8px; min-width: 0; }
+  .skills-column h3 { margin: 0; font-size: 12.5px; }
+  .skills-root { margin: 0; color: var(--muted); font: 11px var(--mono); overflow-wrap: anywhere; }
+  .skill-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+  .skill-row-main { display: grid; gap: 3px; min-width: 0; }
+  .skill-row-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+  .skill-row-name { font-size: 12.5px; overflow-wrap: anywhere; }
+  .skill-row-desc { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
+  .skill-row-actions { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+  .skill-row-actions button { padding: 3px 7px; font-size: 11px; }
+  .modal-card.skill-modal { width: min(700px, 100%); }
+  .skill-form { display: grid; gap: 10px; }
+  .skill-form label { display: grid; gap: 4px; }
+  .skill-form input, .skill-form textarea { width: 100%; }
+  .skill-form textarea { min-height: 220px; resize: vertical; font: 12px/1.55 var(--mono); }
+
   /* ---------- 响应式：<1360 项目栏折图标；<900 两栏都变抽屉 ---------- */
   @media (min-width: 900px) and (max-width: 1359.98px) {
     :root { --w-rail: 240px; }
@@ -988,6 +1079,8 @@ const RAW_STYLES = `
     .wiki-layout { grid-template-columns: 1fr; }
     .wiki-shell { grid-template-columns: 200px minmax(0, 1fr); }
     .home-main { grid-template-columns: minmax(0, 1fr); }
+    .template-layout { grid-template-columns: minmax(0, 1fr); }
+    .template-list { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
   }
   @media (max-width: 899.98px) {
     .app { grid-template-columns: minmax(0, 1fr); }
@@ -1037,6 +1130,8 @@ const RAW_STYLES = `
     .composer { padding-left: 10px; padding-right: 10px; }
     .worker-grid { grid-template-columns: 1fr; }
     .worker-head { padding: 16px; }
+    .template-form-grid, .skills-library-grid, .template-skill-grid { grid-template-columns: minmax(0, 1fr); }
+    .template-tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .wiki-shell { grid-template-columns: minmax(0, 1fr); }
     .wiki-tree-summary { display: block; }
     .home-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1065,6 +1160,8 @@ const RAW_STYLES = `
     .home-project-foot { align-items: flex-start; flex-direction: column; }
     .home-project-actions { width: 100%; }
     .home-action { flex: 1 1 auto; }
+    .template-tool-grid, .template-perm-grid { grid-template-columns: minmax(0, 1fr); }
+    .template-actions .primary, .template-actions .ghost { flex: 1 1 auto; justify-content: center; }
     .modal-card { padding: 16px; }
   }
   /* A5：44px 触控目标只在粗指针 / <900 生效；桌面保持 32–36px 密度。 */
@@ -1072,6 +1169,7 @@ const RAW_STYLES = `
     .rail-row, .rail-nav a, .rail-person, .member-row, .admin-row, .queue-row,
     details.rail-details > summary.rail-group-head { min-height: 44px; }
     .home-actions button, .home-action, .home-continue, .home-alert { min-height: 44px; }
+    .template-card, .skill-row { min-height: 44px; }
     .wiki-tree-toggle, .wiki-tree-action { min-height: 44px; min-width: 44px; }
   }
   @media (prefers-reduced-motion: reduce) {

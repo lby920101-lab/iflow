@@ -38,6 +38,7 @@ import { createDispatchCommandRepository } from '../store/commands.js';
 import { createAccountRepository } from '../store/account.js';
 import { createTemplateRepository } from '../store/collaboration.js';
 import { withTransaction } from '../store/transaction.js';
+import { syncProjectSkillsToWorkspace } from './skill-files.js';
 
 /** 模板 `defaultBudget` 落到 `worker_budget` 的端口（由 server 装配，避免与预算域循环依赖）。 */
 export interface WorkerBudgetPort {
@@ -119,6 +120,16 @@ export class WorkerService {
       input.workspacePath ?? path.join(project.rootPath, IFLOW_PROJECT_WORKSPACES, id),
     );
     fs.mkdirSync(workspacePath, { recursive: true });
+    // 没有 .git 祖先的项目里，DSH 从工人工作区扫描 .dsh/skills；入职时先复制项目技能。
+    try {
+      syncProjectSkillsToWorkspace(project.rootPath, workspacePath);
+    } catch (error) {
+      this.options.logger.warn('project skill sync failed during worker creation', {
+        project: slug,
+        workspacePath,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
 
     const worker: Worker = {
       id,
@@ -130,6 +141,7 @@ export class WorkerService {
       model: input.model ?? template?.model ?? null,
       params: input.params ?? {},
       tools: input.tools ?? template?.tools ?? {},
+      skills: input.skills ?? template?.skills ?? [],
       listenPolicy: input.listenPolicy ?? template?.listenPolicy ?? {},
       roleplay: normalizeRoleplay(input.roleplay ?? template?.roleplay ?? DEFAULT_ROLEPLAY),
       sessionPolicy: normalizeSessionPolicy(input.sessionPolicy ?? DEFAULT_WORKER_SESSION_POLICY),

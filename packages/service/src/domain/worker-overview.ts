@@ -88,7 +88,7 @@ export class WorkerOverviewService {
       worker,
       permissions: workerPermissions(worker),
       tools: { allow: toolPolicy.allow, deny: toolPolicy.deny, source },
-      skills: { declared, available, derivation },
+      skills: { selected: worker.skills, declared, available, derivation },
       budget,
       usage: this.usage(project, workerId),
       costTurns: this.costTurns(project, workerId),

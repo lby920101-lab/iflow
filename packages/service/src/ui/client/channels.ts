@@ -266,7 +266,7 @@ export const CLIENT_CHANNELS = `
     var nav = document.createElement('nav');
     nav.className = 'rail-nav';
     nav.setAttribute('aria-label', '项目导航');
-    [['boards', '看板'], ['wiki', '百科'], ['workers', '工人'], ['dispatch', '调度'], ['logs', '日志']].forEach(function (pair) {
+    [['boards', '看板'], ['wiki', '百科'], ['workers', '工人'], ['templates', '员工模板'], ['dispatch', '调度'], ['logs', '日志']].forEach(function (pair) {
       var link = document.createElement('a');
       link.href = '#/projects/' + enc(slug) + '/' + pair[0];
       link.textContent = pair[1];

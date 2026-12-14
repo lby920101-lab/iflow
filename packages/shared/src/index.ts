@@ -160,6 +160,12 @@ export function apiError(code: ErrorCode, message: string, details?: unknown): A
 /** 项目/事件契约（zod schema 与推导类型）。 */
 export * from './project.js';
 
+/** DSH skill 目录 / 项目级技能库契约（P18）。 */
+export * from './skills.js';
+
+/** iflow 插件工具目录（模板 UI 勾选用）。 */
+export * from './tool-catalog.js';
+
 /** 工人状态模型（5 态 + 原因 + 迁移表 + status_version CAS）。 */
 export * from './worker.js';
 

@@ -71,6 +71,7 @@ export class TemplateService {
       presetId: input.presetId ?? null,
       model: input.model ?? null,
       tools: input.tools ?? {},
+      skills: input.skills ?? [],
       // P3：模板携带保守默认监听级别（skill 可在运行时用工具调整并留审计）。
       listenPolicy: input.listenPolicy ?? { level: DEFAULT_LISTEN_LEVEL },
       roleplay: normalizeRoleplay(input.roleplay ?? DEFAULT_ROLEPLAY),

@@ -17,6 +17,7 @@ import {
 
 const JSON_OBJECT = { type: 'object' } as const;
 const KIND = { type: 'string', enum: ['normal', 'hr'] } as const;
+const SKILLS = { type: 'array', items: { type: 'string' } } as const;
 
 export function createTemplateTools(runtime: ToolRuntime): HostToolDefinition[] {
   return [
@@ -69,7 +70,7 @@ export function createTemplateTools(runtime: ToolRuntime): HostToolDefinition[] 
 
     textTool(
       'template_create',
-      'Create a worker template (HR permission required); it carries kind/preset/tools/listen policy. Recommended listenPolicy: {"level":"mention"} for shared channels, "silent" for noisy ones, "full" only for core collaborators; workers may adjust at runtime via channel_set_listen_level (audited).',
+      'Create a worker template (HR permission required); it carries kind/preset/tools/skills/roleplay/listen policy. skills is a list of kebab-case skill names to prioritize for workers hired from this template; add project skills via the workbench templates page or GET /v1/projects/{slug}/skills. Recommended listenPolicy: {"level":"mention"} for shared channels, "silent" for noisy ones, "full" only for core collaborators; workers may adjust at runtime via channel_set_listen_level (audited).',
       {
         type: 'object',
         properties: {
@@ -79,7 +80,9 @@ export function createTemplateTools(runtime: ToolRuntime): HostToolDefinition[] 
           presetId: { type: 'string' },
           model: { type: 'string' },
           tools: JSON_OBJECT,
+          skills: SKILLS,
           listenPolicy: JSON_OBJECT,
+          roleplay: JSON_OBJECT,
           defaultBudget: JSON_OBJECT,
         },
         required: ['name'],
@@ -115,7 +118,9 @@ export function createTemplateTools(runtime: ToolRuntime): HostToolDefinition[] 
           presetId: { type: 'string' },
           model: { type: 'string' },
           tools: JSON_OBJECT,
+          skills: SKILLS,
           listenPolicy: JSON_OBJECT,
+          roleplay: JSON_OBJECT,
           defaultBudget: JSON_OBJECT,
         },
         required: ['templateId'],
@@ -171,7 +176,7 @@ export function createTemplateTools(runtime: ToolRuntime): HostToolDefinition[] 
 
     textTool(
       'template_from_worker',
-      'Create a worker template from an existing worker (HR permission required): captures persona/preset/model/tools/listen policy and kind, so a proven configuration can be reused for hiring.',
+      'Create a worker template from an existing worker (HR permission required): captures persona/preset/model/tools/skills/roleplay/listen policy and kind, so a proven configuration can be reused for hiring.',
       {
         type: 'object',
         properties: {
@@ -202,6 +207,8 @@ export function createTemplateTools(runtime: ToolRuntime): HostToolDefinition[] 
               presetId: worker.presetId,
               model: worker.model,
               tools: worker.tools,
+              skills: worker.skills,
+              roleplay: worker.roleplay,
               listenPolicy: worker.listenPolicy,
             },
           });

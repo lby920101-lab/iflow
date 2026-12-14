@@ -668,6 +668,8 @@ export const CLIENT_ADMIN = `
       grid.appendChild(permissionSection);
 
       var skillsSection = workerSection(t('skills'));
+      skillsSection.appendChild(text('p', t('selectedSkillsLabel'), 'member-section'));
+      skillsSection.appendChild(workerChipList(data.skills.selected));
       skillsSection.appendChild(text('p', t('declaredSkills'), 'member-section'));
       skillsSection.appendChild(workerChipList(data.skills.declared));
       skillsSection.appendChild(text('p', t('availableSkills'), 'member-section'));

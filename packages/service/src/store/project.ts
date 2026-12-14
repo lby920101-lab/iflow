@@ -14,6 +14,7 @@ import { runMigrations, type Migration } from './migrate.js';
  * v12 = `board` / `board_column` / `card` / `card_activity`（P5 T5.1/T5.2），
  * v13 = `wiki_page` / `wiki_revision` / `wiki_fts`（P5 T5.4/T5.5），
  * v14 = `api_token`（P6 T6.1：对外 API token，只存 sha256、只回前缀）。
+ * v20 = `worker.skills_json` / `worker_template.skills_json`（P18：可选技能）。
  *
  * P7：导出 `PROJECT_MIGRATIONS`，供升级/备份脚本用 `runMigrations(db, list, target)`
  * 构造真实旧库（禁止脚本手写 SQL 猜 schema）。
@@ -546,6 +547,14 @@ export const PROJECT_MIGRATIONS: Migration[] = [
     // P0-1：任务级会话策略；旧行默认 { perTask:false }。
     version: 19,
     statements: [`ALTER TABLE worker ADD COLUMN session_policy_json TEXT NOT NULL DEFAULT '{}'`],
+  },
+  {
+    // P18：模板/工人显式选择的技能（只做优先加载提示；DSH 目录发现逻辑不变）。
+    version: 20,
+    statements: [
+      `ALTER TABLE worker ADD COLUMN skills_json TEXT NOT NULL DEFAULT '[]'`,
+      `ALTER TABLE worker_template ADD COLUMN skills_json TEXT NOT NULL DEFAULT '[]'`,
+    ],
   },
 ];
 

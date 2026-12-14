@@ -28,6 +28,7 @@ export const CLIENT_BOOT = `
     var adminMatch = /^#\\/projects\\/([^/]+)\\/workers$/.exec(hash);
     var dispatchMatch = /^#\\/projects\\/([^/]+)\\/dispatch$/.exec(hash);
     var logsMatch = /^#\\/projects\\/([^/]+)\\/logs$/.exec(hash);
+    var templatesMatch = /^#\\/projects\\/([^/]+)\\/templates$/.exec(hash);
     var boardsMatch = /^#\\/projects\\/([^/]+)\\/boards$/.exec(hash);
     var boardMatch = /^#\\/projects\\/([^/]+)\\/boards\\/([^/]+)$/.exec(hash);
     var wikiMatch = /^#\\/projects\\/([^/]+)\\/wiki\\/([^/]+)$/.exec(hash);
@@ -53,6 +54,10 @@ export const CLIENT_BOOT = `
       var logsSlug = decodeURIComponent(logsMatch[1]);
       prepareProjectPage(logsSlug, 'logs');
       renderLogs(logsSlug);
+    } else if (templatesMatch) {
+      var templatesSlug = decodeURIComponent(templatesMatch[1]);
+      prepareProjectPage(templatesSlug, 'templates');
+      renderTemplates(templatesSlug);
     } else if (boardMatch) {
       var boardSlug = decodeURIComponent(boardMatch[1]);
       prepareProjectPage(boardSlug, 'boards');

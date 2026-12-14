@@ -5,6 +5,7 @@ import { CLIENT_MARKDOWN } from '../src/ui/client/markdown.js';
 import { CLIENT_THEME } from '../src/ui/client/theme.js';
 import { CLIENT_HOME } from '../src/ui/client/home.js';
 import { CLIENT_WIKI } from '../src/ui/client/wiki.js';
+import { CLIENT_TEMPLATES } from '../src/ui/client/templates.js';
 import { renderWorkbench } from '../src/ui/index.js';
 import { renderMarkdown } from '@iflow/shared';
 
@@ -795,6 +796,69 @@ describe('workbench SPA', () => {
       expect(currentMentionAt(`${before}@de`)).toBeNull();
     }
     expect(currentMentionAt('。@de f')).toBeNull();
+  });
+
+  it('ships the employee template page, skill library, and skills/tools/permissions/roleplay editors', () => {
+    const html = renderWorkbench(model);
+    for (const needle of [
+      'templatesMatch',
+      'renderTemplates',
+      "['templates', '员工模板']",
+      "prepareProjectPage(templatesSlug, 'templates')",
+      'template-form',
+      'template-tools-whitelist',
+      'template-tools-grid',
+      'template-permissions-custom',
+      'template-perm-grid',
+      'template-roleplay-enabled',
+      'template-roleplay-style',
+      'template-skills-picker',
+      'template-add-skill',
+      'template-save',
+      'template-delete',
+      'skill-modal',
+      'skill-name',
+      'skill-description',
+      'skill-instructions',
+      'skill-save',
+      'skills-library',
+      'projectSkillsRoot',
+      'globalSkillsRoot',
+      'templateDefaultPermissions',
+      'templateHasCustomPermissions',
+      "t('templateSkillsHint')",
+      "t('permissionsCustomHint')",
+      "t('toolsWhitelistHint')",
+      '/skills'
+    ]) {
+      expect(html).toContain(needle);
+    }
+    expect(CLIENT_TEMPLATES).not.toContain('innerHTML');
+
+    const context = vm.createContext({}) as Record<string, unknown>;
+    new vm.Script(CLIENT_TEMPLATES).runInContext(context);
+    const kebab = context.templateKebab as (value: unknown) => boolean;
+    expect(kebab('code-review')).toBe(true);
+    expect(kebab('iflow-collab-2')).toBe(true);
+    expect(kebab('Bad Name')).toBe(false);
+    expect(kebab('bad--name')).toBe(false);
+    expect(kebab('')).toBe(false);
+
+    const defaults = context.templateDefaultPermissions as (kind: string) => Record<string, boolean>;
+    expect(defaults('normal')).toMatchObject({ createWorker: false, manageHandoffs: true, manageTemplates: false });
+    expect(defaults('hr')).toMatchObject({ createWorker: true, manageHandoffs: true, manageTemplates: true });
+    expect(Object.keys(defaults('normal'))).toHaveLength(6);
+
+    const hasCustom = context.templateHasCustomPermissions as (tools: unknown) => boolean;
+    expect(hasCustom({})).toBe(false);
+    expect(hasCustom({ permissions: {} })).toBe(false);
+    expect(hasCustom({ permissions: { manageHandoffs: false } })).toBe(true);
+
+    const catalog = context.TEMPLATE_TOOL_CATALOG as string[];
+    expect(catalog).toContain('worker_create');
+    expect(catalog).toContain('template_create');
+    expect(catalog).toContain('board_submit_card');
+    expect(catalog).not.toContain('human_post');
   });
 
   it('drives aria-activedescendant with ↑/↓ and clears it on close', () => {

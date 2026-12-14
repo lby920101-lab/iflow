@@ -12,6 +12,7 @@
  */
 import { z } from 'zod';
 import { CardStatusSchema } from './board.js';
+import { SkillNameListSchema } from './skills.js';
 import { BudgetPeriodSchema, UsageTurnCostSchema } from './usage.js';
 
 export const WORKER_STATUSES = ['idle', 'running', 'waiting', 'attention', 'paused'] as const;
@@ -264,6 +265,8 @@ export const WorkerSchema = z
     model: z.string().nullable(),
     params: JsonObjectSchema,
     tools: JsonObjectSchema,
+    /** P18：模板/工人显式选择的技能（只做优先加载提示，不排除 DSH 目录中的其他技能）。 */
+    skills: SkillNameListSchema,
     listenPolicy: JsonObjectSchema,
     roleplay: RoleplaySchema,
     sessionPolicy: WorkerSessionPolicySchema,
@@ -288,6 +291,7 @@ export const WorkerCreateSchema = z
     model: z.string().min(1).max(120).nullable().optional(),
     params: JsonObjectSchema.optional(),
     tools: JsonObjectSchema.optional(),
+    skills: SkillNameListSchema.optional(),
     listenPolicy: JsonObjectSchema.optional(),
     roleplay: RoleplaySchema.optional(),
     sessionPolicy: WorkerSessionPolicySchema.optional(),
@@ -307,6 +311,7 @@ export const WorkerPatchSchema = z
     model: z.string().min(1).max(120).nullable().optional(),
     params: JsonObjectSchema.optional(),
     tools: JsonObjectSchema.optional(),
+    skills: SkillNameListSchema.optional(),
     listenPolicy: JsonObjectSchema.optional(),
     roleplay: RoleplayPatchSchema.optional(),
     sessionPolicy: WorkerSessionPolicySchema.optional(),
@@ -530,7 +535,11 @@ export const WorkerOverviewToolsSchema = z
 
 export const WorkerOverviewSkillsSchema = z
   .object({
+    /** P18：模板/工人显式选择、派工时提示优先加载的技能。 */
+    selected: z.array(z.string()),
+    /** 旧工人兼容：persona 文本里启发式声明的技能。 */
     declared: z.array(z.string()),
+    /** 旧工人兼容：<projectRoot>/skills 目录名。 */
     available: z.array(z.string()),
     derivation: WorkerSkillDerivationSchema,
   })

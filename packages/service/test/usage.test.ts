@@ -189,7 +189,8 @@ describe('usage ledger (T4.1/T4.2)', () => {
 
     const summaryResponse = await api(
       service,
-      `/v1/projects/demo/usage/summary?workerId=${worker.id}&from=2026-12-01T00:00:00.000Z&to=2026-12-10T00:00:00.000Z`,
+      // 调整记录按当前时间落库；用足够宽的右边界避免测试随日历漂移（原固定 12-10 会过期）。
+      `/v1/projects/demo/usage/summary?workerId=${worker.id}&from=2026-12-01T00:00:00.000Z&to=2099-12-31T23:59:59.999Z`,
     );
     expect(summaryResponse.status).toBe(200);
     const summary = (await summaryResponse.json()) as UsageSummary;

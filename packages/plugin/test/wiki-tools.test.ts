@@ -17,6 +17,7 @@ function worker(overrides: Partial<Worker> = {}): Worker {
     model: 'deepseek-flash',
     params: {},
     tools: {},
+    skills: [],
     listenPolicy: {},
     status: 'idle',
     waitReason: null,

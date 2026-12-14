@@ -11,6 +11,7 @@ import { CLIENT_THEME } from './client/theme.js';
 import { CLIENT_PROJECTS } from './client/projects.js';
 import { CLIENT_CHANNELS } from './client/channels.js';
 import { CLIENT_ADMIN } from './client/admin.js';
+import { CLIENT_TEMPLATES } from './client/templates.js';
 import { CLIENT_HOME } from './client/home.js';
 import { CLIENT_LOGS_STATUS } from './client/logs-status.js';
 import { CLIENT_MARKDOWN } from './client/markdown.js';
@@ -100,6 +101,7 @@ ${compactClient(CLIENT_THEME)}
 ${compactClient(CLIENT_PROJECTS)}
 ${compactClient(CLIENT_CHANNELS)}
 ${compactClient(CLIENT_ADMIN)}
+${compactClient(CLIENT_TEMPLATES)}
 ${compactClient(CLIENT_HOME)}
 ${compactClient(CLIENT_LOGS_STATUS)}
 ${compactClient(CLIENT_MARKDOWN)}

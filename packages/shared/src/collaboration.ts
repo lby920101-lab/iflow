@@ -5,6 +5,7 @@
  * preset/模型/工具策略/监听级别，供 HR 场景复用。
  */
 import { z } from 'zod';
+import { SkillNameListSchema } from './skills.js';
 import { RoleplayPatchSchema, RoleplaySchema, WorkerKindSchema } from './worker.js';
 
 const JsonObjectSchema = z.record(z.string(), z.unknown());
@@ -58,6 +59,8 @@ export const WorkerTemplateSchema = z
     presetId: z.string().nullable(),
     model: z.string().nullable(),
     tools: JsonObjectSchema,
+    /** P18：可选技能（工人入职时复制，派工前提示优先加载）。 */
+    skills: SkillNameListSchema,
     listenPolicy: JsonObjectSchema,
     roleplay: RoleplaySchema,
     defaultBudget: JsonObjectSchema,
@@ -73,6 +76,7 @@ export const WorkerTemplateCreateSchema = z
     presetId: z.string().min(1).max(120).nullable().optional(),
     model: z.string().min(1).max(120).nullable().optional(),
     tools: JsonObjectSchema.optional(),
+    skills: SkillNameListSchema.optional(),
     listenPolicy: JsonObjectSchema.optional(),
     roleplay: RoleplaySchema.optional(),
     defaultBudget: JsonObjectSchema.optional(),
@@ -87,6 +91,7 @@ export const WorkerTemplatePatchSchema = z
     presetId: z.string().min(1).max(120).nullable().optional(),
     model: z.string().min(1).max(120).nullable().optional(),
     tools: JsonObjectSchema.optional(),
+    skills: SkillNameListSchema.optional(),
     listenPolicy: JsonObjectSchema.optional(),
     roleplay: RoleplayPatchSchema.optional(),
     defaultBudget: JsonObjectSchema.optional(),
